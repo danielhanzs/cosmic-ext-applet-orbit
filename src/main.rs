@@ -79,5 +79,24 @@ fn main() -> cosmic::iced::Result {
         // SAFETY: before any thread is started.
         unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
     }
+    exit_with_code_on_sigterm();
     cosmic::applet::run::<app::App>(())
+}
+
+/// cosmic-panel only restarts an applet that exits with a code. Killed by a
+/// signal there is none, and the panel tells its process manager to stop
+/// it, racing the restart that manager has already begun: sometimes Orbit
+/// comes back, sometimes it's gone until the next login (install.sh's
+/// `pkill`, or anyone's `kill`). Exiting with 128 + SIGTERM, as a shell
+/// reports it, takes the panel's crash path, which always restarts it.
+/// When the panel itself stops Orbit (removed from the panel, logout) it
+/// doesn't restart whatever the code.
+fn exit_with_code_on_sigterm() {
+    extern "C" fn on_sigterm(_: libc::c_int) {
+        // SAFETY: _exit is async-signal-safe. Nothing is left to flush that
+        // the default action (dying on the spot) would have flushed.
+        unsafe { libc::_exit(128 + libc::SIGTERM) };
+    }
+    // SAFETY: still single-threaded, and the handler only calls _exit.
+    unsafe { libc::signal(libc::SIGTERM, on_sigterm as *const () as libc::sighandler_t) };
 }
