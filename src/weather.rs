@@ -169,17 +169,16 @@ fn encoded(text: &str) -> String {
 }
 
 /// Places matching a name, for picking one. `language`: for their names.
-pub async fn search(query: String, language: String) -> Vec<Place> {
-    let Some(found) = fetch(&format!(
+/// None: the service couldn't be reached (an empty list is no match).
+pub async fn search(query: String, language: String) -> Option<Vec<Place>> {
+    let found = fetch(&format!(
         "https://geocoding-api.open-meteo.com/v1/search?name={}&count=6&language={}&format=json",
         encoded(query.trim()),
         encoded(&language),
     ))
-    .await
-    else {
-        return Vec::new();
-    };
-    found["results"]
+    .await?;
+    // No matches: the reply has no "results" at all.
+    let places = found["results"]
         .as_array()
         .map(|results| {
             results
@@ -205,7 +204,8 @@ pub async fn search(query: String, language: String) -> Vec<Place> {
                     places
                 })
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    Some(places)
 }
 
 /// The weather at `place`, or, without one, at the time zone's city;
@@ -224,7 +224,7 @@ impl Weather {
 pub async fn read(place: Option<Place>, language: String, (fahrenheit, ms): (bool, bool), air: bool) -> Option<Weather> {
     let place = match place {
         Some(place) => place,
-        None => search(time_zone_city()?, language).await.into_iter().next()?,
+        None => search(time_zone_city()?, language).await?.into_iter().next()?,
     };
     let units = match (fahrenheit, ms) {
         (true, _) => "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch",

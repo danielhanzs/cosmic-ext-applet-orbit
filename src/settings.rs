@@ -124,6 +124,18 @@ fn set(change: impl Fn(&mut Prefs) + Send + Sync + 'static) -> Message {
     Message::Set(Change(Arc::new(change)))
 }
 
+/// Where a place search is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CityStatus {
+    Idle,
+    /// Asked, not yet answered. Fast answers come before the spinner would.
+    Asking,
+    /// Asked a while ago: the spinner shows, the old matches can't be picked.
+    Spinning,
+    NoMatch,
+    Offline,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Set(Change),
@@ -134,7 +146,10 @@ pub enum Message {
     City(String),
     /// Which field's search (the more places' or the city's), and which search.
     SearchCity(bool, u64),
-    Places(bool, u64, Vec<weather::Place>),
+    /// A search still out a moment after it began: show it's working.
+    CitySpinner(bool, u64),
+    /// None: the service couldn't be reached.
+    Places(bool, u64, Option<Vec<weather::Place>>),
     PickPlace(weather::Place),
     CitySubmit,
     MoreCity(String),
@@ -302,6 +317,8 @@ pub struct Settings {
     /// The latest search: older ones' answers are dropped.
     city_search: u64,
     places: Vec<weather::Place>,
+    /// Which field's search (the more places' or the city's), and where it is.
+    city_status: (bool, CityStatus),
     /// The more places' field, and what its search found.
     more_input: String,
     more_places: Vec<weather::Place>,
@@ -1484,26 +1501,37 @@ impl Settings {
     /// Searched once typing pauses; `more`: the more places' field.
     fn search_soon(&mut self, more: bool) -> app::Task<Message> {
         self.city_search += 1;
+        self.city_status = (more, CityStatus::Idle);
         let search = self.city_search;
         Task::perform(tokio::time::sleep(std::time::Duration::from_millis(350)), move |()| {
             cosmic::Action::App(Message::SearchCity(more, search))
         })
     }
 
+    /// Where the search of one field (`more`: the more places') is.
+    fn city_status(&self, more: bool) -> CityStatus {
+        if self.city_status.0 == more { self.city_status.1 } else { CityStatus::Idle }
+    }
+
     /// The weather card's: where, what its line says, the hours and the days.
     fn weather(&self) -> Vec<Element<'_, Message>> {
         use crate::config::Units;
         let p = &self.prefs;
-        let mut place = settings::section().title(T.city).add(
+        let spinning = self.city_status(false) == CityStatus::Spinning;
+        let mut place = settings::section().title(T.city).add(searching(
             widget::text_input(T.city_auto, self.city_input.as_str())
                 .on_input(Message::City)
                 .on_submit(|_| Message::CitySubmit),
-        );
+            spinning,
+        ));
         for found in &self.places {
             place = place.add(
                 widget::list::button(text::body(found.label()))
-                    .on_press(Message::PickPlace(found.clone())),
+                    .on_press_maybe((!spinning).then(|| Message::PickPlace(found.clone()))),
             );
+        }
+        if let Some(note) = search_note(self.city_status(false)) {
+            place = place.add(note);
         }
         let mut more = settings::section().title(T.more_places);
         for (i, other) in p.weather_places.iter().enumerate() {
@@ -1517,13 +1545,20 @@ impl Settings {
             ));
         }
         if p.weather_places.len() < MORE_PLACES {
-            more = more.add(
+            let spinning = self.city_status(true) == CityStatus::Spinning;
+            more = more.add(searching(
                 widget::text_input(T.add_place, self.more_input.as_str())
                     .on_input(Message::MoreCity)
                     .on_submit(|_| Message::MoreSubmit),
-            );
+                spinning,
+            ));
             for found in &self.more_places {
-                more = more.add(widget::list::button(text::body(found.label())).on_press(Message::AddPlace(found.clone())));
+                more = more.add(
+                    widget::list::button(text::body(found.label())).on_press_maybe((!spinning).then(|| Message::AddPlace(found.clone()))),
+                );
+            }
+            if let Some(note) = search_note(self.city_status(true)) {
+                more = more.add(note);
             }
         }
         let mut details = settings::section().title(T.weather_details);
@@ -1957,6 +1992,7 @@ impl Application for Settings {
             grip_at: iced::Point::ORIGIN,
             city_search: 0,
             places: Vec::new(),
+            city_status: (false, CityStatus::Idle),
             more_input: String::new(),
             more_places: Vec::new(),
             clock_input: String::new(),
@@ -2343,17 +2379,38 @@ impl Application for Settings {
                     }
                     return Task::none();
                 }
+                self.city_status = (more, CityStatus::Asking);
                 let language = i18n::language();
-                return Task::perform(weather::search(query, language), move |places| cosmic::Action::App(Message::Places(more, search, places)));
+                return Task::batch([
+                    Task::perform(weather::search(query, language), move |places| cosmic::Action::App(Message::Places(more, search, places))),
+                    Task::perform(tokio::time::sleep(std::time::Duration::from_millis(150)), move |()| {
+                        cosmic::Action::App(Message::CitySpinner(more, search))
+                    }),
+                ]);
+            }
+            Message::CitySpinner(more, search) => {
+                if search == self.city_search && self.city_status == (more, CityStatus::Asking) {
+                    self.city_status = (more, CityStatus::Spinning);
+                }
             }
             Message::Places(more, search, places) => {
                 if search == self.city_search {
-                    *if more { &mut self.more_places } else { &mut self.places } = places;
+                    // Offline: the last matches stay, they still work.
+                    let status = match &places {
+                        None => CityStatus::Offline,
+                        Some(places) if places.is_empty() => CityStatus::NoMatch,
+                        Some(_) => CityStatus::Idle,
+                    };
+                    self.city_status = (more, status);
+                    if let Some(places) = places {
+                        *if more { &mut self.more_places } else { &mut self.places } = places;
+                    }
                 }
             }
             Message::AddPlace(place) => {
                 self.more_input.clear();
                 self.city_search += 1;
+                self.city_status = (true, CityStatus::Idle);
                 self.more_places.clear();
                 self.change(|p| {
                     if p.weather_places.len() < MORE_PLACES && !p.weather_places.contains(&place) {
@@ -2362,7 +2419,9 @@ impl Application for Settings {
                 });
             }
             Message::MoreSubmit => {
-                if let Some(place) = self.more_places.first().cloned() {
+                if self.city_status(true) != CityStatus::Spinning
+                    && let Some(place) = self.more_places.first().cloned()
+                {
                     return self.update(Message::AddPlace(place));
                 }
             }
@@ -2370,6 +2429,7 @@ impl Application for Settings {
                 self.city_input = place.name.clone();
                 // A search still on its way shows no list under the city picked.
                 self.city_search += 1;
+                self.city_status = (false, CityStatus::Idle);
                 self.places.clear();
                 self.change(|p| p.weather_place = Some(place));
             }
@@ -2377,9 +2437,12 @@ impl Application for Settings {
                 // Enter takes the first match; an empty field, the time zone's city.
                 if self.city_input.trim().is_empty() {
                     self.city_search += 1;
+                    self.city_status = (false, CityStatus::Idle);
                     self.places.clear();
                     self.change(|p| p.weather_place = None);
-                } else if let Some(place) = self.places.first().cloned() {
+                } else if self.city_status(false) != CityStatus::Spinning
+                    && let Some(place) = self.places.first().cloned()
+                {
                     return self.update(Message::PickPlace(place));
                 }
             }
@@ -3313,6 +3376,22 @@ pub fn open(card: Option<&str>) {
         }
         Err(err) => tracing::warn!("cannot open the settings: {err}"),
     }
+}
+
+
+/// A place search's field, with a spinner in it while the search is slow.
+fn searching<'a>(input: widget::TextInput<'a, Message>, spinning: bool) -> Element<'a, Message> {
+    if spinning { input.trailing_icon(widget::progress_bar::indeterminate_circular().size(16.0).into()).into() } else { input.into() }
+}
+
+/// Under a place search: nothing found, or no answer at all.
+fn search_note<'a>(status: CityStatus) -> Option<Element<'a, Message>> {
+    let note = match status {
+        CityStatus::NoMatch => T.city_none,
+        CityStatus::Offline => T.city_offline,
+        _ => return None,
+    };
+    Some(widget::container(text::caption(note)).padding([6, 10]).into())
 }
 
 #[cfg(test)]

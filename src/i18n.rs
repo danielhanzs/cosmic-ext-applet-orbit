@@ -147,6 +147,8 @@ strings!(
     weather_storm,
     city,
     city_auto,
+    city_none,
+    city_offline,
     notifications,
     clear_all,
     columns,
