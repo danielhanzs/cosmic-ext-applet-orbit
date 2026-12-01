@@ -1673,13 +1673,18 @@ impl App {
             let mut row = widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
-                .push(match name {
-                    // Drawn to the level: more waves the louder.
-                    name if name.starts_with("audio-volume") && self.prefs.animate => {
-                        let bump = self.full.map_or(1.0, |at| flourish::bump(at.elapsed()));
-                        drawn(sky::Level { level, muted: self.audio.muted, bump }, mute)
-                    }
-                    name => button::icon(icon::from_name(name)).padding(6).on_press_maybe(mute).into(),
+                .push({
+                    // COSMIC's own icon for the level, a little bigger for a
+                    // moment as the volume comes to 100%, like a spring.
+                    let bump = match self.full {
+                        Some(at) if self.prefs.animate && name.starts_with("audio-volume") => flourish::bump(at.elapsed()),
+                        _ => 1.0,
+                    };
+                    let glyph = icon::from_name(name).icon().width(Length::Fixed(16.0 * bump)).height(Length::Fixed(16.0 * bump));
+                    button::custom(container(glyph).center(Length::Fixed(16.0)))
+                        .class(theme::Button::Icon)
+                        .padding(6)
+                        .on_press_maybe(mute)
                 })
                 .push(slider)
                 .push(percent(level));
@@ -2421,15 +2426,6 @@ impl App {
             .into()
     }
 
-}
-
-/// A slider's icon drawn to its level, as a button.
-fn drawn(level: sky::Level, press: Option<Message>) -> Element<'static, Message> {
-    button::custom(iced::widget::canvas(level).width(Length::Fixed(16.0)).height(Length::Fixed(16.0)))
-        .class(style::flat())
-        .padding(8)
-        .on_press_maybe(press)
-        .into()
 }
 
 /// The popup's own surface, for the layouts that draw it themselves.

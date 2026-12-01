@@ -388,53 +388,6 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Curve {
     }
 }
 
-/// The volume's icon, drawn to its level: a speaker with as many waves as
-/// it's loud, crossed out when muted.
-pub struct Level {
-    pub level: f32,
-    pub muted: bool,
-    /// Its size, around the middle: 1 as drawn (see `flourish::bump`).
-    pub bump: f32,
-}
-
-impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Level {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &Renderer, theme: &cosmic::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
-        let fg: Color = theme.cosmic().on_bg_color().into();
-        let mut frame = Frame::new(renderer, bounds.size());
-        frame.scale(bounds.width.min(bounds.height) / 16.0);
-        frame.translate(cosmic::iced::Vector::new(8.0, 8.0));
-        frame.scale(self.bump);
-        frame.translate(cosmic::iced::Vector::new(-8.0, -8.0));
-        let level = self.level.clamp(0.0, 1.0);
-        let body = Path::new(|b| {
-            b.move_to(Point::new(1.5, 6.0));
-            b.line_to(Point::new(4.0, 6.0));
-            b.line_to(Point::new(7.5, 3.0));
-            b.line_to(Point::new(7.5, 13.0));
-            b.line_to(Point::new(4.0, 10.0));
-            b.line_to(Point::new(1.5, 10.0));
-            b.close();
-        });
-        frame.fill(&body, fg);
-        if self.muted {
-            frame.stroke(&Path::line(Point::new(10.0, 6.0), Point::new(14.0, 10.0)), stroke(fg, 1.4));
-            frame.stroke(&Path::line(Point::new(14.0, 6.0), Point::new(10.0, 10.0)), stroke(fg, 1.4));
-        } else {
-            // Each wave comes in over its third of the way up.
-            for i in 0..3 {
-                let lit = ((level - i as f32 / 3.0) * 3.0).clamp(0.0, 1.0);
-                let wave = Path::new(|b| {
-                    b.arc(Arc { center: Point::new(7.5, 8.0), radius: 2.6 + i as f32 * 2.2, start_angle: Radians(-PI / 4.0), end_angle: Radians(PI / 4.0) });
-                });
-                frame.stroke(&wave, stroke(faded(fg, 0.18 + 0.82 * lit), 1.3));
-            }
-        }
-        vec![frame.into_geometry()]
-    }
-}
-
 /// A ring filled as far as `done` (0 to 1), in the accent: a timer's;
 /// `confetti` seconds into a burst from it, a focus done.
 pub struct Ring {
