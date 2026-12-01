@@ -49,6 +49,8 @@ const POPUP: &str = "orbit-popup";
 const FIRST_TILE: &str = "orbit-first-tile";
 /// Between the popup's columns.
 const GAP: f32 = 24.0;
+/// The panel button's name, for `frost::anchor`.
+const PANEL_BUTTON: &str = "panel-button";
 const SLIDE: Duration = Duration::from_millis(220);
 /// ponytail: how long a Wi-Fi scan is shown as running, about what one takes;
 /// NetworkManager's LastScan changing would say when it really ends.
@@ -434,6 +436,9 @@ pub struct App {
     password: Option<(agent::Request, String)>,
     remember: bool,
     screen: (u32, u32),
+    /// What panels at the screen's far edge take (a dock under a top
+    /// panel), read as the popup opens.
+    far_panels: f32,
     /// The hotspot's password, read when its page opens.
     hotspot_password: Option<String>,
     /// Updates waiting.
@@ -1420,6 +1425,7 @@ impl App {
         let id = window::Id::unique();
         self.popup = Some(id);
         self.opened = Instant::now();
+        self.far_panels = self.read_far_panels();
         // The icon's tooltip goes: libcosmic leaves it under the popup.
         let untip = cosmic::task::message(cosmic::Action::Surface(surface::Action::DestroyTooltipPopup));
         if self.page != Page::Password {
@@ -1450,9 +1456,23 @@ impl App {
             move |app: &mut Self| {
                 let applet = &app.core.applet;
                 let mut settings = applet.get_popup_settings(parent, id, None, None, None);
+                // COSMIC's anchor is one icon wide, at the button's start.
+                // Orbit's button holds many, so the popup would sit under the
+                // first. Under the whole button it's centred on all of them,
+                // and slides to the screen's edge when that runs past it.
+                if let Some(at) = frost::anchored(PANEL_BUTTON).filter(|r| r.width >= 1.0 && r.height >= 1.0) {
+                    settings.positioner.anchor_rect = iced::Rectangle {
+                        x: at.x.round() as i32,
+                        y: at.y.round() as i32,
+                        width: at.width.round() as i32,
+                        height: at.height.round() as i32,
+                    };
+                }
                 let (w, h) = app.screen;
                 // What the panel takes, and a little air.
                 let panel = app.panel_room() as u32;
+                // And a dock at the far edge too, but full screen covers it.
+                let docked = (app.panel_room() + app.far_panels) as u32;
                 let p = &mut settings.positioner;
                 let width = app.main_width();
                 match app.prefs.layout {
@@ -1461,10 +1481,10 @@ impl App {
                             .min_width(WIDTH)
                             .max_width(width)
                             .min_height(1.0)
-                            .max_height(h.saturating_sub(panel) as f32);
+                            .max_height(h.saturating_sub(docked) as f32);
                     }
                     Layout::Side => {
-                        let size = (width as u32 + 40, h.saturating_sub(panel));
+                        let size = (width as u32 + 40, h.saturating_sub(docked));
                         // Far to the right: the compositor slides it back to the edge.
                         p.offset.0 = w as i32;
                         p.size = Some(size);
@@ -1954,6 +1974,28 @@ impl App {
         if pomodoro::log(&mut self.focus_days, self.now.date(), focused) && !private() {
             crate::config::save_focus(&self.focus_days);
         }
+    }
+
+    /// How much the panels at the opposite edge take on this screen: the
+    /// dock under a top panel, say. Worked out from their settings the way
+    /// cosmic-panel sizes them (its padding each side of its tallest applet,
+    /// and its gap from the edge). Ones that hide aren't counted, nor any
+    /// for a panel at the side, where the popup's height doesn't meet them.
+    fn read_far_panels(&self) -> f32 {
+        use cosmic::applet::cosmic_panel_config::{CosmicPanelContainerConfig, PanelAnchor};
+        let applet = &self.core.applet;
+        let far = match applet.anchor {
+            PanelAnchor::Top => PanelAnchor::Bottom,
+            PanelAnchor::Bottom => PanelAnchor::Top,
+            PanelAnchor::Left | PanelAnchor::Right => return 0.0,
+        };
+        let panels = CosmicPanelContainerConfig::load().unwrap_or_else(|(_, partial)| partial);
+        panels
+            .configs_for_output(&applet.output_name)
+            .into_iter()
+            .filter(|p| p.anchor == far && !p.autohide_enabled())
+            .map(|p| (2 * p.padding + p.size.get_applet_icon_size_with_padding(false) + p.get_effective_anchor_gap()) as f32)
+            .sum()
     }
 
     /// What the panel takes of the screen's height, and a little air.
@@ -2869,6 +2911,7 @@ impl cosmic::Application for App {
             password: None,
             remember: true,
             screen: (1920, 1080),
+            far_panels: 0.0,
             hotspot_password: None,
             updates: 0,
             updated: None,
@@ -5078,7 +5121,8 @@ impl cosmic::Application for App {
             .padding(if horizontal { [minor, major] } else { [major, minor] })
             .class(theme::Button::AppletIcon)
             .on_press_down(Message::Toggle);
-        applet.autosize_window(button).into()
+        // Measured for the popup, which opens under the whole button.
+        applet.autosize_window(frost::anchor(button, PANEL_BUTTON)).into()
     }
 
     fn view_window(&self, id: window::Id) -> Element<'_, Message> {
@@ -5125,7 +5169,7 @@ impl cosmic::Application for App {
                 widget::Id::new("orbit-autosize"),
             )
             // No taller than the popup may be, so what's more scrolls.
-            .limits(Limits::NONE.width(width).min_height(1.0).max_height(self.screen.1 as f32 - self.panel_room()))
+            .limits(Limits::NONE.width(width).min_height(1.0).max_height(self.screen.1 as f32 - self.panel_room() - self.far_panels))
             .into(),
             Layout::Side => {
                 let t = (self.opened.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.0);

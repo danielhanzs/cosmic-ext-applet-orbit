@@ -20,6 +20,8 @@
 //! - [`moved`] is for widgets that draw their content somewhere else than
 //!   laid out (see `shift`).
 //! - [`pane`] wraps one surface and reports where it's drawn.
+//! - [`anchor`] wraps something a popup opens from (the panel button) and
+//!   keeps where it's drawn, for [`anchored`].
 //!
 //! The passing between them goes through a thread local, set for the length
 //! of one `update` call down the tree: nothing outlives the call.
@@ -55,6 +57,24 @@ struct Gathering {
 
 thread_local! {
     static GATHERING: RefCell<Option<Gathering>> = const { RefCell::new(None) };
+    /// Where each [`anchor`] was last drawn, by its name.
+    static ANCHORS: RefCell<Vec<(&'static str, Rectangle)>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Gathering {
+    /// Where something laid out at `bounds` is drawn, and what of the popup
+    /// it can show in.
+    fn drawn(&self, bounds: Rectangle, viewport: &Rectangle) -> Pane {
+        match self.frames.last() {
+            // Inside scrolling: the viewport is the content's visible part,
+            // the frame where that shows.
+            Some(&frame) => {
+                let scrolled = Vector::new(viewport.x - frame.x, viewport.y - frame.y);
+                Pane { bounds: bounds - scrolled + self.moved, clip: frame }
+            }
+            None => Pane { bounds: bounds + self.moved, clip: *viewport },
+        }
+    }
 }
 
 /// With the gathering, if a frame is being gathered.
@@ -404,15 +424,7 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
     ) {
         if redraw(event) {
             gathering(|g| {
-                let pane = match g.frames.last() {
-                    // Inside scrolling: the viewport is the content's
-                    // visible part, the frame where that shows.
-                    Some(&frame) => {
-                        let scrolled = Vector::new(viewport.x - frame.x, viewport.y - frame.y);
-                        Pane { bounds: layout.bounds() - scrolled + g.moved, clip: frame }
-                    }
-                    None => Pane { bounds: layout.bounds() + g.moved, clip: *viewport },
-                };
+                let pane = g.drawn(layout.bounds(), viewport);
                 g.panes.push(pane);
             });
         }
@@ -421,6 +433,52 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
 }
 
 element!(PaneWidget);
+
+/// Something a popup opens from: keeps where it's drawn, for [`anchored`].
+/// Outside a [`collect`] (the panel button, a full screen popup), where
+/// it's laid out.
+pub struct Anchor<'a, Message, Theme, Renderer>(Content<'a, Message, Theme, Renderer>, &'static str);
+
+pub fn anchor<'a, Message, Theme, Renderer>(
+    content: impl Into<Content<'a, Message, Theme, Renderer>>,
+    name: &'static str,
+) -> Anchor<'a, Message, Theme, Renderer> {
+    Anchor(content.into(), name)
+}
+
+/// Where the [`anchor`] of that name was last drawn.
+pub fn anchored(name: &str) -> Option<Rectangle> {
+    ANCHORS.with_borrow(|anchors| anchors.iter().find(|(n, _)| *n == name).map(|(_, r)| *r))
+}
+
+impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Anchor<'_, Message, Theme, Renderer> {
+    passthrough!(0);
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if redraw(event) {
+            let mut bounds = layout.bounds();
+            gathering(|g| bounds = g.drawn(bounds, viewport).bounds);
+            let name = self.1;
+            ANCHORS.with_borrow_mut(|anchors| {
+                anchors.retain(|(n, _)| *n != name);
+                anchors.push((name, bounds));
+            });
+        }
+        self.0.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+}
+
+element!(Anchor);
 
 #[cfg(test)]
 mod tests {
