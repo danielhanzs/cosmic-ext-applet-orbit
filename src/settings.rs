@@ -57,7 +57,6 @@ impl app::CosmicFlags for Flags {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Popup,
-    Tiles,
     Panel,
     About,
 }
@@ -66,7 +65,6 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::Popup => T.popup,
-            Page::Tiles => T.tiles,
             Page::Panel => T.panel,
             Page::About => T.about,
         }
@@ -330,14 +328,8 @@ impl Settings {
 
     /// To a card's page, by its name ("weather").
     fn open_card(&mut self, name: &str) {
-        // "tiles": their page.
-        if name.eq_ignore_ascii_case("tiles") {
-            let tiles = self.nav.iter().find(|id| self.nav.data::<Page>(*id) == Some(&Page::Tiles));
-            if let Some(id) = tiles {
-                self.nav.activate(id);
-            }
-            return;
-        }
+        // "tiles": the controls card's page, where they're edited.
+        let name = if name.eq_ignore_ascii_case("tiles") { "controls" } else { name };
         let Some(section) = Section::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(name)) else { return };
         let popup = self.nav.iter().find(|id| self.nav.data::<Page>(*id) == Some(&Page::Popup));
         if let Some(id) = popup {
@@ -1863,7 +1855,6 @@ impl Application for Settings {
         let mut nav = nav_bar::Model::default();
         for (page, icon_name) in [
             (Page::Popup, "view-app-grid-symbolic"),
-            (Page::Tiles, "view-grid-symbolic"),
             (Page::Panel, "preferences-panel-symbolic"),
             (Page::About, "help-about-symbolic"),
         ] {
@@ -2459,7 +2450,6 @@ impl Application for Settings {
                 let page = self.page();
                 let body = match page {
                     Page::Popup => self.popup(),
-                    Page::Tiles => self.tiles_page(),
                     Page::Panel => self.panel(),
                     Page::About => self.about(),
                 };
