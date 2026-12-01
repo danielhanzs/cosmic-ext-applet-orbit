@@ -538,6 +538,8 @@ pub struct BatteryState {
     pub percent: f64,
     /// Plugged in: charging, or full.
     pub charging: bool,
+    /// Charge going in now: not full, nor held at a charge limit.
+    pub filling: bool,
     /// Until empty, or (charging) full; None while UPower can't tell.
     pub left: Option<std::time::Duration>,
 }
@@ -558,6 +560,7 @@ pub async fn battery() -> zbus::Result<Option<BatteryState>> {
     Ok(Some(BatteryState {
         percent: battery.percentage().await?,
         charging: matches!(state, 1 | 4 | 5),
+        filling: state == 1,
         left: (left > 0).then(|| std::time::Duration::from_secs(left as u64)),
     }))
 }

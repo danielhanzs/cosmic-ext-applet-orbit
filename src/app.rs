@@ -1580,7 +1580,10 @@ impl App {
                 .push({
                     // Charging: filling up to where it is, again and again. Low: fading in and out.
                     let (fill, opacity) = match self.moving() {
-                        Some(t) if b.charging => (b.percent * (0.25 + 0.75 * (t * 0.6).fract() as f64).min(1.0), 1.0),
+                        // Not once it can't go further: full, or at the charge limit.
+                        Some(t) if b.filling && b.percent < f64::from(self.charged_at()) => {
+                            (b.percent * (0.25 + 0.75 * (t * 0.6).fract() as f64).min(1.0), 1.0)
+                        }
                         Some(t) if b.percent <= 20.0 => (b.percent, 0.55 + 0.45 * (t * 3.0).sin().abs()),
                         _ => (b.percent, 1.0),
                     };
