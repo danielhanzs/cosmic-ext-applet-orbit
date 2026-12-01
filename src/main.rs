@@ -19,6 +19,7 @@ mod dev;
 mod displays;
 mod flourish;
 mod docker;
+mod frost;
 mod host;
 mod i18n;
 mod icons;

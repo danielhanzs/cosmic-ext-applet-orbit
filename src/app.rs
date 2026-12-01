@@ -25,7 +25,7 @@ use crate::{
     icons,
     desktop,
     style,
-    ddc, dev, displays, docker, flourish, keyboard, phone, script, services, usage, shift::shift, swipe::swipe, system, tasks, workspaces,
+    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::shift, swipe::swipe, system, tasks, workspaces,
     i18n::{self, T},
     media::{self, Media},
     notifications::{self, Notification},
@@ -276,6 +276,8 @@ pub struct App {
     page: Page,
     /// Typed on the main page: what's shown is what matches.
     query: String,
+    /// Bumped when the theme changes, so the popup's blur is asked for again.
+    frost_epoch: u64,
     net: Network,
     bt: Bluetooth,
     battery: Option<BatteryState>,
@@ -602,6 +604,8 @@ pub enum Message {
     Screen(String, Option<(u32, u32)>),
     OutputGone,
     Tick,
+    /// Where the popup's surfaces are drawn: the frost goes behind them only.
+    Frost(Vec<frost::Pane>),
     KeepAwake(Option<u32>),
     Details(Option<sys::Details>),
     /// The network's name and its password, if it could be read.
@@ -1437,7 +1441,12 @@ impl App {
             tasks.extend(self.read_shown());
         }
         tasks.push(cosmic::surface::surface_task(surface::action::app_popup(
-            |_: &Self| Default::default(),
+            // Orbit asks for the blur itself, behind its surfaces only (see
+            // frost.rs). Full screen, the whole of it is frosted as before.
+            |app: &Self| surface::action::LiveSettings {
+                blur: (app.prefs.layout != Layout::Fullscreen).then_some(false),
+                ..Default::default()
+            },
             move |app: &mut Self| {
                 let applet = &app.core.applet;
                 let mut settings = applet.get_popup_settings(parent, id, None, None, None);
@@ -2523,10 +2532,11 @@ const RELEASES: &str = "https://github.com/danielhanzs/cosmic-ext-applet-orbit/r
 /// A section on its own surface (islands), or as part of the one.
 fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool, dense: bool) -> Element<'a, Message> {
     match (look, islands) {
-        (Look::Own, _) => element,
-        (Look::Padded, true) => panel(container(element).padding(if dense { 9 } else { 14 }).into(), WIDTH).into(),
+        (Look::Own, true) => frost::pane(element).into(),
+        (Look::Own, false) => element,
+        (Look::Padded, true) => frost::pane(panel(container(element).padding(if dense { 9 } else { 14 }).into(), WIDTH)).into(),
         (Look::Padded, false) => element,
-        (Look::Flush, true) => panel(element, WIDTH).padding(0).into(),
+        (Look::Flush, true) => frost::pane(panel(element, WIDTH).padding(0)).into(),
         (Look::Flush, false) => container(element).width(Length::Fill).class(theme::Container::Card).into(),
     }
 }
@@ -2761,6 +2771,7 @@ impl cosmic::Application for App {
             read_on_open: None,
             page: Page::Main,
             query: String::new(),
+            frost_epoch: 0,
             net: Network::default(),
             bt: Bluetooth::default(),
             battery: None,
@@ -3067,6 +3078,13 @@ impl cosmic::Application for App {
 
     fn style(&self) -> Option<iced::theme::Style> {
         Some(cosmic::applet::style())
+    }
+
+    // libcosmic turns the popup's blur off as the theme changes (Orbit has
+    // it off for libcosmic): the popup asks for its own again once redrawn.
+    fn system_theme_update(&mut self, _keys: &[&'static str], _theme: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
+        self.frost_epoch += 1;
+        Task::none()
     }
 
     fn update(&mut self, message: Message) -> app::Task<Message> {
@@ -3622,6 +3640,17 @@ impl cosmic::Application for App {
                         self.screen = size;
                     }
                 }
+            }
+            Message::Frost(panes) => {
+                let Some(id) = self.popup else { return Task::none() };
+                let theme = cosmic::theme::active();
+                // Frosted applets off: no blur at all.
+                let region = theme.transparent.then(|| frost::region(&panes, theme.cosmic().corner_radii.radius_m[0]));
+                return cosmic::iced::runtime::task::effect(cosmic::iced::runtime::Action::PlatformSpecific(
+                    cosmic::iced::runtime::platform_specific::Action::Wayland(
+                        cosmic::iced::runtime::platform_specific::wayland::Action::BlurSurface(id, region),
+                    ),
+                ));
             }
             Message::Tick => {
                 let mut tasks = Vec::new();
@@ -5070,11 +5099,12 @@ impl cosmic::Application for App {
         // shorter than what it shows for a moment.
         let scroll = |content| {
             let scrollable = widget::scrollable(content);
-            if self.opened.elapsed() < INTRO {
+            let scrollable = if self.opened.elapsed() < INTRO {
                 scrollable.direction(iced::widget::scrollable::Direction::Vertical(iced::widget::scrollable::Scrollbar::hidden()))
             } else {
                 scrollable
-            }
+            };
+            frost::scrolled(scrollable)
         };
         let body: Element<'_, Message> = if self.prefs.islands && self.page == Page::Main {
             swipe(scroll(content)).into()
@@ -5082,8 +5112,11 @@ impl cosmic::Application for App {
             // One surface, outside the scrolling, so a side panel runs the
             // screen's full height.
             let surface = panel(swipe(scroll(content)).into(), width);
-            if layout == Layout::Side { surface.height(Length::Fill).into() } else { surface.into() }
+            frost::pane(if layout == Layout::Side { surface.height(Length::Fill) } else { surface }).into()
         };
+        // Full screen keeps libcosmic's blur of the whole popup.
+        let body: Element<'_, Message> =
+            if layout == Layout::Fullscreen { body } else { frost::collect(body, self.frost_epoch, Message::Frost).into() };
         let body: Element<'_, Message> = if preview().is_some() { preview_frame(body) } else { body };
         let body = container(body).id(widget::Id::new(POPUP));
         match layout {

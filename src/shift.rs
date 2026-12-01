@@ -95,7 +95,10 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        // Input as if in place, but the frost behind goes where it's drawn.
+        crate::frost::moved(self.by, || {
+            self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        });
     }
 
     fn mouse_interaction(
