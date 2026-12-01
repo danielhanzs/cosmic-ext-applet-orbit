@@ -359,6 +359,7 @@ good-morning = സുപ്രഭാതം
 good-afternoon = ശുഭ ഉച്ചതിരിഞ്ഞ്
 good-evening = ശുഭ സായാഹ്നം
 good-night = ശുഭരാത്രി
+greeting-comma = ,
 scenery-hint = തുറന്നശേഷം കുറച്ചുനേരം കാർഡിൽ ചലിക്കുന്നത്: ആകാശം, മാസത്തിന്റെ ചിത്രം.
 scenery-head = ഹെഡർ മാത്രം
 scenery-card = മുഴുവൻ കാർഡ്

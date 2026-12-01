@@ -359,6 +359,7 @@ good-morning = Godmorgen
 good-afternoon = God eftermiddag
 good-evening = Godaften
 good-night = Godnat
+greeting-comma = ,
 scenery-hint = Hvad der bevæger sig på kortet et stykke tid efter åbning: himlen, månedens billede.
 scenery-head = Kun overskriften
 scenery-card = Hele kortet

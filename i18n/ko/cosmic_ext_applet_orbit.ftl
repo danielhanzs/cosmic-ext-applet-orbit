@@ -359,6 +359,7 @@ good-morning = 좋은 아침이에요
 good-afternoon = 좋은 오후예요
 good-evening = 좋은 저녁이에요
 good-night = 좋은 밤이에요
+greeting-comma = ,
 scenery-hint = 열고 나서 잠시 동안 카드에서 움직이는 것: 하늘, 이달의 그림.
 scenery-head = 헤더만
 scenery-card = 카드 전체

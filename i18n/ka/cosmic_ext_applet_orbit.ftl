@@ -359,6 +359,7 @@ good-morning = დილა მშვიდობისა
 good-afternoon = დღე მშვიდობისა
 good-evening = საღამო მშვიდობისა
 good-night = ღამე მშვიდობისა
+greeting-comma = ,
 scenery-hint = რა მოძრაობს ბარათზე გახსნიდან ცოტა ხნით: ცა, თვის სურათი.
 scenery-head = მხოლოდ სათაური
 scenery-card = მთელი ბარათი

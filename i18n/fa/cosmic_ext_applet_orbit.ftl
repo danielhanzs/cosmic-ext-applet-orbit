@@ -359,6 +359,7 @@ good-morning = صبح بخیر
 good-afternoon = عصر بخیر
 good-evening = عصر بخیر
 good-night = شب بخیر
+greeting-comma = ،
 scenery-hint = آنچه پس از باز شدن تا مدتی روی کارت حرکت می‌کند: آسمان، تصویر ماه.
 scenery-head = فقط سرصفحه
 scenery-card = کل کارت

@@ -359,6 +359,7 @@ good-morning = Hyvää huomenta
 good-afternoon = Hyvää iltapäivää
 good-evening = Hyvää iltaa
 good-night = Hyvää yötä
+greeting-comma = ,
 scenery-hint = Mikä liikkuu kortilla hetken avaamisen jälkeen: taivas, kuukauden kuva.
 scenery-head = Vain otsake
 scenery-card = Koko kortti

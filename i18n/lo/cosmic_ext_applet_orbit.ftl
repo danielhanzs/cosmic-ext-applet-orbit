@@ -359,6 +359,7 @@ good-morning = ສະບາຍດີຕອນເຊົ້າ
 good-afternoon = ສະບາຍດີຕອນບ່າຍ
 good-evening = ສະບາຍດີຕອນແລງ
 good-night = ລາຕີສະຫວັດ
+greeting-comma = { "" }
 scenery-hint = ສິ່ງທີ່ເຄື່ອນໄຫວເທິງບັດໄລຍະໜຶ່ງຫຼັງຈາກເປີດ: ທ້ອງຟ້າ, ຮູບຂອງເດືອນ.
 scenery-head = ສະເພາະສ່ວນຫົວ
 scenery-card = ທັງບັດ

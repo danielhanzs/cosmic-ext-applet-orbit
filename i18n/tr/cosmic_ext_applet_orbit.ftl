@@ -359,6 +359,7 @@ good-morning = Günaydın
 good-afternoon = İyi günler
 good-evening = İyi akşamlar
 good-night = İyi geceler
+greeting-comma = ,
 scenery-hint = Açıldıktan sonra bir süre kartta hareket edenler: gökyüzü, ayın resmi.
 scenery-head = Yalnızca başlık
 scenery-card = Tüm kart

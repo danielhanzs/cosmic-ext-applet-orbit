@@ -359,6 +359,7 @@ good-morning = Bună dimineața
 good-afternoon = Bună ziua
 good-evening = Bună seara
 good-night = Noapte bună
+greeting-comma = ,
 scenery-hint = Ce se mișcă pe card o vreme după deschidere: cerul, imaginea lunii.
 scenery-head = Doar antetul
 scenery-card = Tot cardul

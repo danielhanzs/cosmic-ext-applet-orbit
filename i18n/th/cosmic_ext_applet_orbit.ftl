@@ -359,6 +359,7 @@ good-morning = สวัสดีตอนเช้า
 good-afternoon = สวัสดีตอนบ่าย
 good-evening = สวัสดีตอนเย็น
 good-night = ราตรีสวัสดิ์
+greeting-comma = { "" }
 scenery-hint = สิ่งที่เคลื่อนไหวบนการ์ดสักพักหลังเปิด: ท้องฟ้า ภาพประจำเดือน
 scenery-head = เฉพาะส่วนหัว
 scenery-card = ทั้งการ์ด

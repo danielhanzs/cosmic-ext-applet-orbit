@@ -359,6 +359,7 @@ good-morning = Góðan daginn
 good-afternoon = Góðan dag
 good-evening = Gott kvöld
 good-night = Góða nótt
+greeting-comma = ,
 scenery-hint = Hvað hreyfist á spjaldinu um stund eftir opnun: himinninn, mynd mánaðarins.
 scenery-head = Aðeins haus
 scenery-card = Allt spjaldið

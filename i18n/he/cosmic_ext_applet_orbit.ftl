@@ -359,6 +359,7 @@ good-morning = בוקר טוב
 good-afternoon = צהריים טובים
 good-evening = ערב טוב
 good-night = לילה טוב
+greeting-comma = ,
 scenery-hint = מה זז בכרטיס לזמן מה אחרי הפתיחה: השמיים, התמונה של החודש.
 scenery-head = הכותרת בלבד
 scenery-card = הכרטיס כולו

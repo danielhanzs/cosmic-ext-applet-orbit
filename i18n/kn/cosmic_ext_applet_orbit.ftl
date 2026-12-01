@@ -359,6 +359,7 @@ good-morning = ಶುಭೋದಯ
 good-afternoon = ಶುಭ ಮಧ್ಯಾಹ್ನ
 good-evening = ಶುಭ ಸಂಜೆ
 good-night = ಶುಭ ರಾತ್ರಿ
+greeting-comma = ,
 scenery-hint = ತೆರೆದ ನಂತರ ಸ್ವಲ್ಪ ಹೊತ್ತು ಕಾರ್ಡ್‌ನಲ್ಲಿ ಏನು ಚಲಿಸುತ್ತದೆ: ಆಕಾಶ, ತಿಂಗಳ ಚಿತ್ರ.
 scenery-head = ಹೆಡರ್ ಮಾತ್ರ
 scenery-card = ಇಡೀ ಕಾರ್ಡ್

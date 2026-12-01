@@ -359,6 +359,7 @@ good-morning = Tifawin
 good-afternoon = Azul
 good-evening = Timeddit n lxir
 good-night = Iḍ ameggaz
+greeting-comma = ,
 scenery-hint = Ayen yettembiwilen ɣef tkarḍa kra n wakud seld alday: igenni, tugna n wayyur.
 scenery-head = Aqerru kan
 scenery-card = Takarḍa meṛṛa

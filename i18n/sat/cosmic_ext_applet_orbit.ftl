@@ -359,6 +359,7 @@ good-morning = ᱥᱮᱛᱟᱜ ᱡᱚᱦᱟᱨ
 good-afternoon = ᱛᱤᱥ ᱡᱚᱦᱟᱨ
 good-evening = ᱟᱭᱩᱵ ᱡᱚᱦᱟᱨ
 good-night = ᱧᱤᱫᱟᱹ ᱡᱚᱦᱟᱨ
+greeting-comma = ,
 scenery-hint = ᱡᱷᱤᱡᱽ ᱛᱟᱭᱚᱢ ᱛᱤᱥ ᱦᱟᱹᱵᱤᱡ ᱠᱟᱰ ᱨᱮ ᱡᱟᱦᱟᱱ ᱦᱤᱞᱚᱜᱼᱟ: ᱥᱮᱨᱢᱟ, ᱪᱟᱸᱫᱚ ᱨᱮᱭᱟᱜ ᱪᱤᱛᱟᱹᱨ᱾
 scenery-head = ᱦᱮᱰᱟᱨ ᱜᱮ
 scenery-card = ᱥᱟᱱᱟᱢ ᱠᱟᱰ

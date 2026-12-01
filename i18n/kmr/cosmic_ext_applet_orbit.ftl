@@ -359,6 +359,7 @@ good-morning = Beyanî baş
 good-afternoon = Nîvro baş
 good-evening = Êvar baş
 good-night = Şev baş
+greeting-comma = ,
 scenery-hint = Piştî vekirinê demekê çi li ser kartê dilive: ezman, wêneyê mehê.
 scenery-head = Tenê serî
 scenery-card = Hemû kart

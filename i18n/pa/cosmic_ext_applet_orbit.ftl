@@ -359,6 +359,7 @@ good-morning = ਸ਼ੁਭ ਸਵੇਰ
 good-afternoon = ਸ਼ੁਭ ਦੁਪਹਿਰ
 good-evening = ਸ਼ੁਭ ਸ਼ਾਮ
 good-night = ਸ਼ੁਭ ਰਾਤ
+greeting-comma = ,
 scenery-hint = ਖੁੱਲ੍ਹਣ ਤੋਂ ਬਾਅਦ ਕੁਝ ਦੇਰ ਕਾਰਡ 'ਤੇ ਕੀ ਹਿੱਲਦਾ ਹੈ: ਅਸਮਾਨ, ਮਹੀਨੇ ਦੀ ਤਸਵੀਰ।
 scenery-head = ਸਿਰਫ਼ ਹੈਡਰ
 scenery-card = ਪੂਰਾ ਕਾਰਡ

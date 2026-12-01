@@ -359,6 +359,7 @@ good-morning = Maidin mhaith
 good-afternoon = Tráthnóna maith
 good-evening = Oíche mhaith
 good-night = Oíche mhaith
+greeting-comma = ,
 scenery-hint = Cad a ghluaiseann ar an gcárta ar feadh tamaill tar éis é a oscailt: an spéir, pictiúr na míosa.
 scenery-head = An ceanntásc amháin
 scenery-card = An cárta ar fad

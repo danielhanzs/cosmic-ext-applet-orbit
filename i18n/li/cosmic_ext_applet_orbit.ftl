@@ -359,6 +359,7 @@ good-morning = Gooje mörge
 good-afternoon = Gooje middig
 good-evening = Goojenaovend
 good-night = Goojenach
+greeting-comma = ,
 scenery-hint = Wat d'r 'n tiedsje nao 't opene op de kaart beweegt: de loch, 't plaetje vaan de maond.
 scenery-head = Allein de kop
 scenery-card = Hiel de kaart

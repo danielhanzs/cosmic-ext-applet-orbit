@@ -359,6 +359,7 @@ good-morning = Madainn mhath
 good-afternoon = Feasgar math
 good-evening = Feasgar math
 good-night = Oidhche mhath
+greeting-comma = ,
 scenery-hint = Na ghluaiseas air a' chairt greis às dèidh fosgladh: an speur, dealbh a' mhìosa.
 scenery-head = Am bann-cinn a-mhàin
 scenery-card = A' chairt gu lèir

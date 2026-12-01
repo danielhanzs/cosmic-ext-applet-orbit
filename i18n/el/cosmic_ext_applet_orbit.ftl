@@ -359,6 +359,7 @@ good-morning = Καλημέρα
 good-afternoon = Καλό απόγευμα
 good-evening = Καλησπέρα
 good-night = Καληνύχτα
+greeting-comma = ,
 scenery-hint = Τι κινείται στην κάρτα για λίγο μετά το άνοιγμα: ο ουρανός, η εικόνα του μήνα.
 scenery-head = Μόνο η κεφαλίδα
 scenery-card = Ολόκληρη η κάρτα

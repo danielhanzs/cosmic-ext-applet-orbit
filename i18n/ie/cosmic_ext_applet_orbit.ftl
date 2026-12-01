@@ -359,6 +359,7 @@ good-morning = Bon matin
 good-afternoon = Bon pos-midí
 good-evening = Bon vésper
 good-night = Bon nocte
+greeting-comma = ,
 scenery-hint = Quo move se sur li carte un témpor pos li apertion: li ciel, li image del mensu.
 scenery-head = Solmen li cap
 scenery-card = Li tot carte

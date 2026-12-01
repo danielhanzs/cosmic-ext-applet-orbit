@@ -359,6 +359,7 @@ good-morning = Chào buổi sáng
 good-afternoon = Chào buổi chiều
 good-evening = Chào buổi tối
 good-night = Chào buổi tối
+greeting-comma = ,
 scenery-hint = Những gì chuyển động trên thẻ một lúc sau khi mở: bầu trời, hình ảnh của tháng.
 scenery-head = Chỉ phần đầu
 scenery-card = Toàn bộ thẻ

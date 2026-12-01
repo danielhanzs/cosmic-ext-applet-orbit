@@ -359,6 +359,7 @@ good-morning = おはようございます
 good-afternoon = こんにちは
 good-evening = こんばんは
 good-night = こんばんは
+greeting-comma = 、
 scenery-hint = 開いた後しばらくカードで動くもの：空、月ごとの絵。
 scenery-head = ヘッダーのみ
 scenery-card = カード全体

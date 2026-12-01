@@ -359,6 +359,7 @@ good-morning = Xayrli tong
 good-afternoon = Xayrli kun
 good-evening = Xayrli kech
 good-night = Xayrli tun
+greeting-comma = ,
 scenery-hint = Ochilgandan keyin bir muddat kartada nima harakatlanadi: osmon, oyning rasmi.
 scenery-head = Faqat sarlavha
 scenery-card = Butun karta

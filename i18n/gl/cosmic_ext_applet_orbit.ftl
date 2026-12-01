@@ -359,6 +359,7 @@ good-morning = Bos días
 good-afternoon = Boas tardes
 good-evening = Boas noites
 good-night = Boas noites
+greeting-comma = ,
 scenery-hint = O que se move na tarxeta un anaco despois de abrila: o ceo, a imaxe do mes.
 scenery-head = Só a cabeceira
 scenery-card = Toda a tarxeta

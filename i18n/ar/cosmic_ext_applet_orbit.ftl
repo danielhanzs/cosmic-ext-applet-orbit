@@ -359,6 +359,7 @@ good-morning = صباح الخير
 good-afternoon = مساء الخير
 good-evening = مساء الخير
 good-night = طابت ليلتك
+greeting-comma = ،
 scenery-hint = ما يتحرك على البطاقة لبعض الوقت بعد الفتح: السماء، وصورة الشهر.
 scenery-head = الترويسة فقط
 scenery-card = البطاقة كاملة

@@ -359,6 +359,7 @@ good-morning = ከመይ ሓዲርኩም
 good-afternoon = ከመይ ውዒልኩም
 good-evening = ከመይ ኣምሲኹም
 good-night = ደሓን ሕደሩ
+greeting-comma = ፣
 scenery-hint = ድሕሪ ምኽፋት ንቕሩብ እዋን ኣብ ካርድ ዝንቀሳቐስ፦ ሰማይ፣ ስእሊ ወርሒ።
 scenery-head = ርእሲ ጥራይ
 scenery-card = ምሉእ ካርድ

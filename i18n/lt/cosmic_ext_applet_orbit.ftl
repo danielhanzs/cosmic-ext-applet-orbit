@@ -359,6 +359,7 @@ good-morning = Labas rytas
 good-afternoon = Laba diena
 good-evening = Labas vakaras
 good-night = Labanakt
+greeting-comma = ,
 scenery-hint = Kas kurį laiką po atidarymo juda kortelėje: dangus, mėnesio paveikslėlis.
 scenery-head = Tik antraštė
 scenery-card = Visa kortelė

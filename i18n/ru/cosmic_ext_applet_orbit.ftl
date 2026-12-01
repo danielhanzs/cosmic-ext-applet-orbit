@@ -359,6 +359,7 @@ good-morning = Доброе утро
 good-afternoon = Добрый день
 good-evening = Добрый вечер
 good-night = Доброй ночи
+greeting-comma = ,
 scenery-hint = Что движется на карточке некоторое время после открытия: небо, картинка месяца.
 scenery-head = Только заголовок
 scenery-card = Вся карточка

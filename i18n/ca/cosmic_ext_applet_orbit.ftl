@@ -359,6 +359,7 @@ good-morning = Bon dia
 good-afternoon = Bona tarda
 good-evening = Bon vespre
 good-night = Bona nit
+greeting-comma = ,
 scenery-hint = Què es mou a la targeta una estona després d'obrir-la: el cel, la imatge del mes.
 scenery-head = Només la capçalera
 scenery-card = Tota la targeta

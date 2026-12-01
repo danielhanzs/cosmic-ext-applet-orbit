@@ -359,6 +359,7 @@ good-morning = Қайырлы таң
 good-afternoon = Қайырлы күн
 good-evening = Қайырлы кеш
 good-night = Қайырлы түн
+greeting-comma = ,
 scenery-hint = Ашылғаннан кейін біраз уақыт картада не қозғалады: аспан, айдың суреті.
 scenery-head = Тек тақырып
 scenery-card = Бүкіл карта

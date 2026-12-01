@@ -1775,9 +1775,9 @@ impl App {
 
         // Who's logged in: their picture, and their whole name (which part is
         // the given one differs by language) under the time of day's
-        // greeting, with the charge under it. Pressed, it opens their
-        // account's menu: locking, logging out, their settings. Without them
-        // (a preview), the greeting alone.
+        // greeting (with the language's comma), with the charge under it.
+        // Pressed, it opens their account's menu: locking, logging out, their
+        // settings. Without them (a preview), the greeting alone.
         let greeting = i18n::greeting(self.now.hour());
         let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center);
         match &self.user {
@@ -1787,7 +1787,7 @@ impl App {
                     None => icon::from_name("avatar-default-symbolic").size(32).into(),
                 };
                 let mut lines = widget::Column::new()
-                    .push(text::caption(greeting))
+                    .push(text::caption(format!("{greeting}{}", i18n::T.greeting_comma)))
                     .push(text::heading(user.name.clone()).wrapping(iced::widget::text::Wrapping::None));
                 if has_charge {
                     lines = lines.push(container(charge).padding([2, 0, 0, 0]));

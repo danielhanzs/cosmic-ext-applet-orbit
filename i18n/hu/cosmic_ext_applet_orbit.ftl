@@ -359,6 +359,7 @@ good-morning = Jó reggelt
 good-afternoon = Jó napot
 good-evening = Jó estét
 good-night = Jó éjszakát
+greeting-comma = ,
 scenery-hint = Mi mozog a kártyán egy ideig a megnyitás után: az égbolt, a hónap képe.
 scenery-head = Csak a fejléc
 scenery-card = Az egész kártya

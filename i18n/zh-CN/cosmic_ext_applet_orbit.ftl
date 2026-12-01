@@ -359,6 +359,7 @@ good-morning = 早上好
 good-afternoon = 下午好
 good-evening = 晚上好
 good-night = 晚安
+greeting-comma = ，
 scenery-hint = 打开后一段时间内卡片上动起来的内容：天空、每月的图画。
 scenery-head = 仅标题栏
 scenery-card = 整张卡片

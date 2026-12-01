@@ -359,6 +359,7 @@ good-morning = Bonan matenon
 good-afternoon = Bonan posttagmezon
 good-evening = Bonan vesperon
 good-night = Bonan nokton
+greeting-comma = ,
 scenery-hint = Kio moviĝas sur la karto dum iom da tempo post malfermo: la ĉielo, la bildo de la monato.
 scenery-head = Nur la kapo
 scenery-card = Tuta karto

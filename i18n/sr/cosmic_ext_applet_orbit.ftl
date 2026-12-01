@@ -359,6 +359,7 @@ good-morning = Добро јутро
 good-afternoon = Добар дан
 good-evening = Добро вече
 good-night = Лаку ноћ
+greeting-comma = ,
 scenery-hint = Шта се неко време после отварања помера на картици: небо, слика месеца.
 scenery-head = Само заглавље
 scenery-card = Цела картица

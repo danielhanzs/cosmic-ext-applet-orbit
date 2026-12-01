@@ -359,6 +359,7 @@ good-morning = Tere hommikust
 good-afternoon = Tere päevast
 good-evening = Tere õhtust
 good-night = Head ööd
+greeting-comma = ,
 scenery-hint = Mis liigub kaardil mõnda aega pärast avamist: taevas, kuu pilt.
 scenery-head = Ainult päis
 scenery-card = Kogu kaart

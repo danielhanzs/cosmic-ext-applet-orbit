@@ -359,6 +359,7 @@ good-morning = காலை வணக்கம்
 good-afternoon = மதிய வணக்கம்
 good-evening = மாலை வணக்கம்
 good-night = இரவு வணக்கம்
+greeting-comma = ,
 scenery-hint = திறந்த பின் சிறிது நேரம் அட்டையில் அசைவது: வானம், மாதத்தின் படம்.
 scenery-head = தலைப்பு மட்டும்
 scenery-card = முழு அட்டை

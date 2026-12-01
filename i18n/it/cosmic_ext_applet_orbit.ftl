@@ -359,6 +359,7 @@ good-morning = Buongiorno
 good-afternoon = Buon pomeriggio
 good-evening = Buonasera
 good-night = Buonanotte
+greeting-comma = ,
 scenery-hint = Cosa si muove sulla scheda per un po' dopo l'apertura: il cielo, l'immagine del mese.
 scenery-head = Solo l'intestazione
 scenery-card = Tutta la scheda

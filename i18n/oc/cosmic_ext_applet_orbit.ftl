@@ -359,6 +359,7 @@ good-morning = Bon jorn
 good-afternoon = Bona tarda
 good-evening = Bon vèspre
 good-night = Bona nuèch
+greeting-comma = ,
 scenery-hint = Çò que se bolega sus la carta un momenton aprèp la dobertura : lo cèl, l'imatge del mes.
 scenery-head = Sonque l'entèsta
 scenery-card = Tota la carta

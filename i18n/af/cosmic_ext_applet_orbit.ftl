@@ -359,6 +359,7 @@ good-morning = Goeiemôre
 good-afternoon = Goeiemiddag
 good-evening = Goeienaand
 good-night = Goeienag
+greeting-comma = ,
 scenery-hint = Wat ná oopmaak 'n rukkie op die kaart beweeg: die lug, die maand se prent.
 scenery-head = Net die kopstuk
 scenery-card = Hele kaart

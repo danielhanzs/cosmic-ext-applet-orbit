@@ -359,6 +359,7 @@ good-morning = Bonjour
 good-afternoon = Bon après-midi
 good-evening = Bonsoir
 good-night = Bonne nuit
+greeting-comma = ,
 scenery-hint = Ce qui bouge sur la carte un moment après l’ouverture : le ciel, l’image du mois.
 scenery-head = En-tête seulement
 scenery-card = Toute la carte

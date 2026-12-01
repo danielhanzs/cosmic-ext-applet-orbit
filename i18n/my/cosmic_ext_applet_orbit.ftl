@@ -359,6 +359,7 @@ good-morning = မင်္ဂလာနံနက်ခင်းပါ
 good-afternoon = မင်္ဂလာနေ့လယ်ခင်းပါ
 good-evening = မင်္ဂလာညနေခင်းပါ
 good-night = မင်္ဂလာညပါ
+greeting-comma = ၊
 scenery-hint = ဖွင့်ပြီးနောက် ခဏကြာ ကတ်ပေါ်တွင် လှုပ်ရှားသည့်အရာ- ကောင်းကင်၊ လ၏ပုံ။
 scenery-head = ခေါင်းစီးသာ
 scenery-card = ကတ်တစ်ခုလုံး

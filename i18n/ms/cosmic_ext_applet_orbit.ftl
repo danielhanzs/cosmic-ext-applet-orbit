@@ -359,6 +359,7 @@ good-morning = Selamat pagi
 good-afternoon = Selamat petang
 good-evening = Selamat malam
 good-night = Selamat malam
+greeting-comma = ,
 scenery-hint = Apa yang bergerak pada kad seketika selepas dibuka: langit, gambar bulan ini.
 scenery-head = Pengepala sahaja
 scenery-card = Seluruh kad
