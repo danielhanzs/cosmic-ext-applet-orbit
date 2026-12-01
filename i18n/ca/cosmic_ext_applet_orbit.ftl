@@ -454,3 +454,7 @@ calendar-holidays = Festius en vermell
 countdown = Compte enrere fins a aquest esdeveniment
 group-icons = Agrupa les icones
 group-icons-hint = Afegeix espai entre els avisos, les icones del sistema i el rellotge.
+suspend = Suspèn
+log-out = Tanca la sessió
+lock = Bloqueja
+account-settings = Configuració del compte…

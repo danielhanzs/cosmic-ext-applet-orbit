@@ -454,3 +454,7 @@ calendar-holidays = Blagdani crvenom bojom
 countdown = Odbrojavaj do ovoga
 group-icons = Grupiraj ikone
 group-icons-hint = Dodaje razmak između upozorenja, ikona sustava i sata.
+suspend = Suspendiraj
+log-out = Odjava
+lock = Zaključaj
+account-settings = Postavke računa…

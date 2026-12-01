@@ -454,3 +454,7 @@ calendar-holidays = Laethanta saoire i ndearg
 countdown = Comhaireamh síos go dtí seo
 group-icons = Grúpáil deilbhíní
 group-icons-hint = Cuireann sé spás idir foláirimh, deilbhíní an chórais agus an clog.
+suspend = Cuir ar fionraí
+log-out = Logáil amach
+lock = Glasáil
+account-settings = Socruithe an chuntais…

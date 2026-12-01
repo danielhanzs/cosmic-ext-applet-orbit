@@ -454,3 +454,7 @@ calendar-holidays = Festotagoj ruĝe
 countdown = Retronombri ĝis ĉi tio
 group-icons = Grupigi piktogramojn
 group-icons-hint = Aldonas spacon inter avertoj, sistemaj piktogramoj kaj la horloĝo.
+suspend = Paŭzigi
+log-out = Elsaluti
+lock = Ŝlosi
+account-settings = Kontaj agordoj…

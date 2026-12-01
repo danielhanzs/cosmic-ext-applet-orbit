@@ -454,3 +454,7 @@ calendar-holidays = Pula ang mga holiday
 countdown = Mag-countdown hanggang dito
 group-icons = Igrupo ang mga icon
 group-icons-hint = Maglagay ng pagitan sa mga alerto, icon ng system at orasan.
+suspend = I-suspend
+log-out = Mag-log out
+lock = I-lock
+account-settings = Mga setting ng account…

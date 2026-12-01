@@ -454,3 +454,7 @@ calendar-holidays = Bayram kunlari qizil rangda
 countdown = Shu tadbirgacha teskari sanash
 group-icons = Belgilarni guruhlash
 group-icons-hint = Ogohlantirishlar, tizim belgilari va soat orasiga joy qoʻshadi.
+suspend = Uxlatish
+log-out = Chiqish
+lock = Qulflash
+account-settings = Hisob sozlamalari…

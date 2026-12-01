@@ -443,6 +443,9 @@ pub struct App {
     password: Option<(agent::Request, String)>,
     remember: bool,
     screen: (u32, u32),
+    /// The menu open under the header, the account's or the power button's,
+    /// and its own popup over this one.
+    header_menu: Option<(HeaderMenu, window::Id)>,
     /// What panels at the screen's far edge take (a dock under a top
     /// panel), read as the popup opens.
     far_panels: f32,
@@ -866,8 +869,32 @@ pub enum Message {
     ScriptRun(u32),
     ScriptCommand(u32, String),
     Spawn(&'static str, &'static [&'static str]),
+    HeaderMenu(Option<HeaderMenu>),
+    /// The header's menu drawn at a new size: its blur asked for again.
+    MenuFrost(window::Id, iced::Size),
     None,
 }
+
+/// The header's two menus: what acts on the user (locking, logging out)
+/// under their name, what acts on the machine under the power button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderMenu {
+    Account,
+    Power,
+}
+
+impl HeaderMenu {
+    /// Its button's name, for `frost::anchor`.
+    fn anchor(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::Power => "power",
+        }
+    }
+}
+
+/// The header's menus' width.
+const MENU_WIDTH: f32 = 220.0;
 
 fn run(future: impl Future<Output = Message> + Send + 'static) -> app::Task<Message> {
     Task::future(async move { cosmic::action::app(future.await) })
@@ -1441,6 +1468,7 @@ impl App {
         self.far_panels = self.read_far_panels();
         // A new surface: its blur asked for afresh, whatever the last one had.
         self.frost_epoch += 1;
+        self.header_menu = None;
         // The icon's tooltip goes: libcosmic leaves it under the popup.
         let untip = cosmic::task::message(cosmic::Action::Surface(surface::Action::DestroyTooltipPopup));
         if self.page != Page::Password {
@@ -1640,65 +1668,147 @@ impl App {
         }
         self.save_note();
         self.keyed = false;
+        // The menu's popup first: one under another can't go first.
+        let menu = self.close_menu();
         // What it shows is left as it is: it's drawn a frame or two more on
         // the way out. `open` starts the next one afresh.
-        let Some(id) = self.popup.take() else { return Task::none() };
+        let Some(id) = self.popup.take() else { return menu };
         self.closing = Some((id, Instant::now()));
-        cosmic::surface::surface_task(surface::action::destroy_popup(id))
+        menu.chain(cosmic::surface::surface_task(surface::action::destroy_popup(id)))
+    }
+
+    /// The header's menu closed, if open.
+    fn close_menu(&mut self) -> app::Task<Message> {
+        match self.header_menu.take() {
+            Some((_, id)) => cosmic::surface::surface_task(surface::action::destroy_popup(id)),
+            None => Task::none(),
+        }
+    }
+
+    /// The header's menu opened as a popup of its own over this one, under
+    /// its button: there the compositor can frost what of this one it covers.
+    fn open_menu(&mut self, which: HeaderMenu) -> app::Task<Message> {
+        use cosmic::cctk::sctk::reexports::protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
+        use cosmic::iced::runtime::platform_specific::wayland::popup::{SctkPopupSettings, SctkPositioner};
+        let Some(parent) = self.popup else { return Task::none() };
+        let id = window::Id::unique();
+        self.header_menu = Some((which, id));
+        let at = frost::anchored(which.anchor()).unwrap_or_default();
+        // Lined up with the button's near edge: the name's left, the power
+        // button's right.
+        let (anchor, gravity) = match which {
+            HeaderMenu::Account => (Anchor::BottomLeft, Gravity::BottomRight),
+            HeaderMenu::Power => (Anchor::BottomRight, Gravity::BottomLeft),
+        };
+        cosmic::surface::surface_task(surface::action::app_popup(
+            // Its blur is asked for by Orbit, rounded like the menu.
+            |_: &Self| surface::action::LiveSettings { blur: Some(false), ..Default::default() },
+            move |_: &mut Self| SctkPopupSettings {
+                parent,
+                id,
+                positioner: SctkPositioner {
+                    size: None,
+                    size_limits: Limits::NONE.width(MENU_WIDTH).min_height(1.0).max_height(600.0),
+                    anchor_rect: iced::Rectangle {
+                        x: at.x.round() as i32,
+                        y: at.y.round() as i32,
+                        width: (at.width.round() as i32).max(1),
+                        height: (at.height.round() as i32).max(1),
+                    },
+                    anchor,
+                    gravity,
+                    // Slide or flip to stay on screen.
+                    constraint_adjustment: 15,
+                    offset: (0, 4),
+                    reactive: true,
+                },
+                parent_size: None,
+                grab: true,
+                close_with_children: false,
+                input_zone: None,
+            },
+            None,
+        ))
     }
 
     // ------------------------------------------------------------ views
 
     fn header(&self) -> Element<'_, Message> {
-        // Who's logged in, on a line of their own above the rest: their
-        // picture and their whole name (which part is the given one
-        // differs by language) under the time of day's greeting. Without
-        // them (a preview), the greeting alone.
-        let greeting = i18n::greeting(self.now.hour());
-        let picture: Element<'_, Message> = match self.user.as_ref().and_then(|u| u.picture.as_ref()) {
-            Some(picture) => widget::image(picture.clone()).width(32).height(32).border_radius(16.0).into(),
-            None => icon::from_name("avatar-default-symbolic").size(28).into(),
+        let action = |name: &'static str, message: Message| {
+            button::icon(icon::from_name(name)).padding(8).on_press(message)
         };
-        let words: Element<'_, Message> = match &self.user {
-            Some(user) => widget::Column::new()
-                .push(text::caption(greeting))
-                .push(text::heading(user.name.clone()).wrapping(iced::widget::text::Wrapping::None))
-                .into(),
-            None => text::heading(greeting).into(),
-        };
-        let who = widget::Row::new().spacing(10).align_y(Alignment::Center).push(picture).push(words);
-        let mut row = widget::Row::new().spacing(8).align_y(Alignment::Center);
+        let open = |which: HeaderMenu| self.header_menu.is_some_and(|(menu, _)| menu == which);
+        let toggle = |which: HeaderMenu| Message::HeaderMenu((!open(which)).then_some(which));
+
+        // The battery, and mice, headsets, phones… (named on hover), on one
+        // small line.
+        let mut charge = widget::Row::new().spacing(8).align_y(Alignment::Center);
         if let Some(b) = &self.battery {
             // "82% (3:20)": the time left until empty, or full.
             let left = b.left.map_or(String::new(), |d| format!(" ({})", hours_minutes(d)));
-            row = row
-                .push({
-                    // Charging: filling up to where it is, again and again. Low: fading in and out.
-                    let (fill, opacity) = match self.moving() {
-                        // Not once it can't go further: full, or at the charge limit.
-                        Some(t) if b.filling && b.percent < f64::from(self.charged_at()) => {
-                            (b.percent * (0.25 + 0.75 * (t * 0.6).fract() as f64).min(1.0), 1.0)
-                        }
-                        Some(t) if b.percent <= 20.0 => (b.percent, 0.55 + 0.45 * (t * 3.0).sin().abs()),
-                        _ => (b.percent, 1.0),
-                    };
-                    icon::icon(icons::battery(fill, b.charging, self.charge_limited())).size(16).opacity(opacity)
-                })
-                .push(text::body(format!("{:.0}%{left}", b.percent * self.intro() as f64)));
+            // Charging: filling up to where it is, again and again. Low: fading in and out.
+            let (fill, opacity) = match self.moving() {
+                // Not once it can't go further: full, or at the charge limit.
+                Some(t) if b.filling && b.percent < f64::from(self.charged_at()) => {
+                    (b.percent * (0.25 + 0.75 * (t * 0.6).fract() as f64).min(1.0), 1.0)
+                }
+                Some(t) if b.percent <= 20.0 => (b.percent, 0.55 + 0.45 * (t * 3.0).sin().abs()),
+                _ => (b.percent, 1.0),
+            };
+            charge = charge.push(
+                widget::Row::new()
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(icon::icon(icons::battery(fill, b.charging, self.charge_limited())).size(14).opacity(opacity))
+                    .push(text::caption(format!("{:.0}%{left}", b.percent * self.intro() as f64))),
+            );
         }
-        // Mice, headsets, phones…: their charge, named on hover.
         for p in self.peripherals.iter().take(3) {
             let chip = widget::Row::new()
                 .spacing(2)
                 .align_y(Alignment::Center)
                 .push(icon::from_name(p.icon).size(14))
                 .push(text::caption(format!("{:.0}%", p.percent)));
-            row = row.push(widget::tooltip(chip, text::caption(p.name.clone()), widget::tooltip::Position::Bottom));
+            charge = charge.push(widget::tooltip(chip, text::caption(p.name.clone()), widget::tooltip::Position::Bottom));
         }
-        let action = |name: &'static str, message: Message| {
-            button::icon(icon::from_name(name)).padding(8).on_press(message)
-        };
-        let mut row = row.push(widget::space().width(Length::Fill));
+        let has_charge = self.battery.is_some() || !self.peripherals.is_empty();
+
+        // Who's logged in: their picture, and their whole name (which part is
+        // the given one differs by language) under the time of day's
+        // greeting, with the charge under it. Pressed, it opens their
+        // account's menu: locking, logging out, their settings. Without them
+        // (a preview), the greeting alone.
+        let greeting = i18n::greeting(self.now.hour());
+        let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center);
+        match &self.user {
+            Some(user) => {
+                let picture: Element<'_, Message> = match &user.picture {
+                    Some(picture) => widget::image(picture.clone()).width(36).height(36).border_radius(18.0).into(),
+                    None => icon::from_name("avatar-default-symbolic").size(32).into(),
+                };
+                let mut lines = widget::Column::new()
+                    .push(text::caption(greeting))
+                    .push(text::heading(user.name.clone()).wrapping(iced::widget::text::Wrapping::None));
+                if has_charge {
+                    lines = lines.push(container(charge).padding([2, 0, 0, 0]));
+                }
+                let card = widget::Row::new().spacing(10).align_y(Alignment::Center).push(picture).push(lines);
+                let card = button::custom(card)
+                    .class(theme::Button::Icon)
+                    .selected(open(HeaderMenu::Account))
+                    .padding([4, 8, 4, 4])
+                    .on_press(toggle(HeaderMenu::Account));
+                row = row.push(frost::anchor(card, HeaderMenu::Account.anchor()));
+            }
+            None => {
+                let mut lines = widget::Column::new().spacing(2).push(text::heading(greeting));
+                if has_charge {
+                    lines = lines.push(charge);
+                }
+                row = row.push(container(lines).padding([0, 4]));
+            }
+        }
+        row = row.push(widget::space().width(Length::Fill));
         if self.updates > 0 {
             let badge = widget::Row::new()
                 .spacing(4)
@@ -1711,12 +1821,43 @@ impl App {
                 widget::tooltip::Position::Bottom,
             ));
         }
-        let row = row
-            .push(action("edit-symbolic", Message::OpenSettings(None)))
+        let power = action("system-shutdown-symbolic", toggle(HeaderMenu::Power)).selected(open(HeaderMenu::Power));
+        // Orbit's own settings: Orbit's sign with a pencil, so it's not taken
+        // for COSMIC's gear beside it.
+        let orbit = button::icon(icons::orbit_settings()).padding(8).on_press(Message::OpenSettings(None));
+        row.push(widget::tooltip(orbit, text::caption(crate::settings::window_title()), widget::tooltip::Position::Bottom))
             .push(action("emblem-system-symbolic", Message::Spawn("cosmic-settings", &[])))
-            .push(action("system-lock-screen-symbolic", Message::Spawn("loginctl", &["lock-session"])))
-            .push(action("system-shutdown-symbolic", Message::Spawn("cosmic-osd", &["shutdown"])));
-        widget::Column::new().spacing(6).push(who).push(row).into()
+            .push(frost::anchor(power, HeaderMenu::Power.anchor()))
+            .into()
+    }
+
+    /// A header menu's popup: what acts on the user (locking, logging out)
+    /// under their name, what acts on the machine under the power button.
+    /// COSMIC's own dialog counts down before logging out, restarting or
+    /// shutting down, so a slip can still be taken back.
+    fn menu_view(&self, which: HeaderMenu, id: window::Id) -> Element<'_, Message> {
+        type Entry = (&'static str, &'static str, Message);
+        let lock: Entry = ("system-lock-screen-symbolic", T.lock, Message::Spawn("loginctl", &["lock-session"]));
+        let log_out: Entry = ("system-log-out-symbolic", T.log_out, Message::Spawn("cosmic-osd", &["log-out"]));
+        let account: Entry = ("system-users-symbolic", T.account_settings, Message::Spawn("cosmic-settings", &["users"]));
+        let suspend: Entry = ("system-suspend-symbolic", T.suspend, Message::Spawn("systemctl", &["suspend"]));
+        let restart: Entry = ("system-reboot-symbolic", T.restart, Message::Spawn("cosmic-osd", &["restart"]));
+        let shut_down: Entry = ("system-shutdown-symbolic", T.shut_down, Message::Spawn("cosmic-osd", &["shutdown"]));
+        let entries = match which {
+            HeaderMenu::Account => vec![lock, log_out, account],
+            // No name to open the account's menu from: locking and logging
+            // out lead the power menu instead.
+            HeaderMenu::Power if self.user.is_none() => vec![lock, log_out, suspend, restart, shut_down],
+            HeaderMenu::Power => vec![suspend, restart, shut_down],
+        };
+        let mut menu = widget::Column::new();
+        for (name, label, message) in entries {
+            menu = menu.push(self.item(named(name), label, None, false, Some(message)));
+        }
+        let body = frost::measured(panel(menu.into(), MENU_WIDTH).padding([8, 0]), id, Message::MenuFrost);
+        cosmic::widget::autosize::autosize(body, widget::Id::new("orbit-menu-autosize"))
+            .limits(Limits::NONE.width(MENU_WIDTH).min_height(1.0).max_height(600.0))
+            .into()
     }
 
     fn sliders(&self) -> Element<'_, Message> {
@@ -2995,6 +3136,7 @@ impl cosmic::Application for App {
             password: None,
             remember: true,
             screen: (1920, 1080),
+            header_menu: None,
             far_panels: 0.0,
             hotspot_password: None,
             updates: 0,
@@ -3292,6 +3434,10 @@ impl cosmic::Application for App {
             }
             // Clicked away: what close() does, the popup already gone.
             Message::Closed(id) => {
+                // The menu dismissed by a click elsewhere: gone already.
+                if self.header_menu.is_some_and(|(_, menu)| menu == id) {
+                    self.header_menu = None;
+                }
                 // Dismissed by a click elsewhere: gone already, the rest of
                 // closing still to do.
                 if self.popup == Some(id) {
@@ -4809,6 +4955,27 @@ impl cosmic::Application for App {
                 crate::host::spawn(program, args);
                 return self.close();
             }
+            Message::HeaderMenu(menu) => {
+                let close = self.close_menu();
+                return match menu {
+                    Some(which) => close.chain(self.open_menu(which)),
+                    None => close,
+                };
+            }
+            Message::MenuFrost(id, size) => {
+                if self.header_menu.is_none_or(|(_, menu)| menu != id) {
+                    return Task::none();
+                }
+                let theme = cosmic::theme::active();
+                let bounds = iced::Rectangle::new(iced::Point::ORIGIN, size);
+                let pane = frost::Pane { bounds, clip: bounds };
+                let region = theme.transparent.then(|| frost::region(&[pane], theme.cosmic().corner_radii.radius_m[0]));
+                return cosmic::iced::runtime::task::effect(cosmic::iced::runtime::Action::PlatformSpecific(
+                    cosmic::iced::runtime::platform_specific::Action::Wayland(
+                        cosmic::iced::runtime::platform_specific::wayland::Action::BlurSurface(id, region),
+                    ),
+                ));
+            }
             Message::None => {}
         }
         Task::none()
@@ -5181,6 +5348,9 @@ impl cosmic::Application for App {
     }
 
     fn view_window(&self, id: window::Id) -> Element<'_, Message> {
+        if let Some((which, menu)) = self.header_menu.filter(|(_, menu)| *menu == id) {
+            return self.menu_view(which, menu);
+        }
         if self.popup != Some(id) && self.closing.is_none_or(|(closing, _)| closing != id) {
             return text::body("").into();
         }

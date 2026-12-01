@@ -454,3 +454,7 @@ calendar-holidays = રજાઓ લાલ રંગમાં
 countdown = આ સુધી કાઉન્ટડાઉન
 group-icons = આઇકન જૂથમાં ગોઠવો
 group-icons-hint = ચેતવણીઓ, સિસ્ટમ આઇકન અને ઘડિયાળ વચ્ચે જગ્યા ઉમેરે છે.
+suspend = સ્થગિત કરો
+log-out = લૉગ આઉટ
+lock = લૉક કરો
+account-settings = એકાઉન્ટ સેટિંગ્સ…

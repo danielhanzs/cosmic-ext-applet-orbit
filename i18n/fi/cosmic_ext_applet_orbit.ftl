@@ -454,3 +454,7 @@ calendar-holidays = Pyhäpäivät punaisella
 countdown = Laske päiviä tähän
 group-icons = Ryhmittele kuvakkeet
 group-icons-hint = Lisää väliä ilmoitusten, järjestelmäkuvakkeiden ja kellon väliin.
+suspend = Valmiustila
+log-out = Kirjaudu ulos
+lock = Lukitse
+account-settings = Tilin asetukset…

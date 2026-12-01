@@ -454,3 +454,7 @@ calendar-holidays = Resmî tatiller kırmızı
 countdown = Bu etkinliğe geri say
 group-icons = Simgeleri grupla
 group-icons-hint = Uyarılar, sistem simgeleri ve saat arasına boşluk ekler.
+suspend = Askıya al
+log-out = Oturumu kapat
+lock = Kilitle
+account-settings = Hesap ayarları…

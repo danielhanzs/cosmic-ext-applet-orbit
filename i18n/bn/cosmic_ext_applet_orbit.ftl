@@ -454,3 +454,7 @@ calendar-holidays = ছুটির দিন লাল রঙে
 countdown = এটি পর্যন্ত কাউন্টডাউন
 group-icons = আইকন গ্রুপ করুন
 group-icons-hint = সতর্কবার্তা, সিস্টেম আইকন ও ঘড়ির মাঝে ফাঁকা জায়গা রাখে।
+suspend = স্থগিত
+log-out = লগ আউট
+lock = লক করুন
+account-settings = অ্যাকাউন্ট সেটিংস…

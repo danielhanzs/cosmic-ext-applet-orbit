@@ -454,3 +454,7 @@ calendar-holidays = ວັນພັກເປັນສີແດງ
 countdown = ນັບຖອຍຫຼັງເຖິງເຫດການນີ້
 group-icons = ຈັດກຸ່ມໄອຄອນ
 group-icons-hint = ເພີ່ມໄລຍະຫ່າງລະຫວ່າງການແຈ້ງເຕືອນ, ໄອຄອນລະບົບ ແລະ ໂມງ.
+suspend = ພັກເຄື່ອງ
+log-out = ອອກຈາກລະບົບ
+lock = ລັອກ
+account-settings = ການຕັ້ງຄ່າບັນຊີ…

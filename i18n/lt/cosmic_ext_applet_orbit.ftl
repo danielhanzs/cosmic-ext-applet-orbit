@@ -454,3 +454,7 @@ calendar-holidays = Šventinės dienos raudonai
 countdown = Skaičiuoti laiką iki šio įvykio
 group-icons = Grupuoti piktogramas
 group-icons-hint = Prideda tarpą tarp įspėjimų, sistemos piktogramų ir laikrodžio.
+suspend = Užmigdyti
+log-out = Atsijungti
+lock = Užrakinti
+account-settings = Paskyros nustatymai…

@@ -454,3 +454,7 @@ calendar-holidays = ਛੁੱਟੀਆਂ ਲਾਲ ਰੰਗ ਵਿੱਚ
 countdown = ਇਸ ਤੱਕ ਪੁੱਠੀ ਗਿਣਤੀ
 group-icons = ਆਈਕਾਨ ਸਮੂਹ ਵਿੱਚ ਰੱਖੋ
 group-icons-hint = ਚਿਤਾਵਨੀਆਂ, ਸਿਸਟਮ ਆਈਕਾਨਾਂ ਅਤੇ ਘੜੀ ਵਿਚਾਲੇ ਥਾਂ ਜੋੜਦਾ ਹੈ।
+suspend = ਮੁਅੱਤਲ ਕਰੋ
+log-out = ਲੌਗ ਆਉਟ
+lock = ਲੌਕ ਕਰੋ
+account-settings = ਖਾਤਾ ਸੈਟਿੰਗਾਂ…

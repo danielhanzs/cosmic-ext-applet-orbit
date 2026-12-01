@@ -2848,7 +2848,7 @@ fn file_shown(path: &std::path::Path) -> String {
     }
 }
 
-fn window_title() -> String {
+pub(crate) fn window_title() -> String {
     T.orbit_settings.trim_end_matches(['…', '.']).trim_end().to_string()
 }
 

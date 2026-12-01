@@ -58,6 +58,15 @@ pub fn bolt() -> icon::Handle {
     svg(r#"<path d="M9.6 1 3.8 9h3.6l-1 6 5.8-8H8.6z"/>"#)
 }
 
+/// Orbit's own sign with a pencil cut into its corner: its settings, not
+/// COSMIC's, whose gear sits beside it.
+pub fn orbit_settings() -> icon::Handle {
+    svg_with(
+        r##"<defs><mask id="m"><rect width="16" height="16" fill="#fff"/><rect x="-2.3" y="-6" width="4.6" height="12" fill="#000" transform="translate(11.6 11.6) rotate(45)"/></mask></defs>"##,
+        r#"<g mask="url(#m)"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 0 10A5 5 0 0 0 8 3zM5.6 5.6h1.9v1.9H5.6zm2.9 0h1.9v1.9H8.5zM5.6 8.5h1.9v1.9H5.6zm2.9 0h1.9v1.9H8.5z"/><path d="M14.3 3.6c.9.4 1.3 1.1 1 1.9-.4 1.3-2.3 2.8-5 3.9l-.1-1.2c2.1-.9 3.6-2 3.9-2.9.1-.3 0-.5-.3-.7zM1.7 12.4c-.9-.4-1.3-1.1-1-1.9.2-.6.8-1.3 1.6-2l.2 1.3c-.4.4-.6.7-.7 1-.1.3 0 .5.3.7.6.3 1.9.3 3.5-.1l.9.9c-2 .6-3.8.6-4.8.1z"/></g><g transform="translate(11.9 11.9) rotate(45)"><rect x="-1.25" y="-4.6" width="2.5" height="1.5" rx=".5"/><rect x="-1.25" y="-2.5" width="2.5" height="4.2"/><path d="M-1.25 2.3h2.5L0 4.6z"/></g>"#,
+    )
+}
+
 pub fn dark_style() -> icon::Handle {
     svg(r#"<path d="M6.2 1.3a6.8 6.8 0 1 0 8.5 8.5A5.6 5.6 0 0 1 6.2 1.3z"/>"#)
 }

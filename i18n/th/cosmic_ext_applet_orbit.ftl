@@ -454,3 +454,7 @@ calendar-holidays = วันหยุดเป็นสีแดง
 countdown = นับถอยหลังถึงกิจกรรมนี้
 group-icons = จัดกลุ่มไอคอน
 group-icons-hint = เพิ่มระยะห่างระหว่างการแจ้งเตือน ไอคอนระบบ และนาฬิกา
+suspend = พักเครื่อง
+log-out = ออกจากระบบ
+lock = ล็อก
+account-settings = การตั้งค่าบัญชี…

@@ -454,3 +454,7 @@ calendar-holidays = Feiertage in Rot
 countdown = Countdown bis zu diesem Termin
 group-icons = Symbole gruppieren
 group-icons-hint = Mehr Abstand zwischen Hinweisen, Systemsymbolen und der Uhr.
+suspend = Bereitschaft
+log-out = Abmelden
+lock = Sperren
+account-settings = Kontoeinstellungen…

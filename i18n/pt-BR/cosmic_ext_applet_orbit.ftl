@@ -454,3 +454,7 @@ calendar-holidays = Feriados em vermelho
 countdown = Contagem regressiva até este evento
 group-icons = Agrupar ícones
 group-icons-hint = Adiciona espaço entre alertas, ícones do sistema e o relógio.
+suspend = Suspender
+log-out = Sair
+lock = Bloquear
+account-settings = Configurações da conta…

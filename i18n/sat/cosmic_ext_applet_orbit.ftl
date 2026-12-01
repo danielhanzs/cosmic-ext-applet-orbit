@@ -454,3 +454,7 @@ calendar-holidays = ᱪᱷᱩᱴᱤ ᱢᱟᱦᱟᱸ ᱠᱚ ᱟᱨᱟᱜ ᱨᱚ�
 countdown = ᱱᱚᱶᱟ ᱦᱟᱹᱵᱤᱡ ᱩᱞᱴᱟᱹ ᱞᱮᱠᱷᱟ
 group-icons = ᱟᱭᱠᱚᱱ ᱜᱟᱶᱛᱟ ᱢᱮ
 group-icons-hint = ᱦᱩᱥᱤᱭᱟᱹᱨ, ᱥᱤᱥᱴᱚᱢ ᱟᱭᱠᱚᱱ ᱟᱨ ᱜᱷᱚᱰᱤ ᱛᱟᱞᱟ ᱨᱮ ᱡᱟᱭᱜᱟ ᱥᱮᱞᱮᱫᱽ ᱢᱮ ᱾
+suspend = ᱛᱷᱤᱨ ᱢᱮ
+log-out = ᱚᱰᱚᱠ ᱢᱮ
+lock = ᱞᱚᱠ
+account-settings = ᱮᱠᱟᱣᱩᱱᱴ ᱥᱮᱴᱤᱝ…

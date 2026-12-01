@@ -454,3 +454,7 @@ calendar-holidays = Feestdagen yn read
 countdown = Oftelle oant dit
 group-icons = Piktogrammen groepearje
 group-icons-hint = Jout romte tusken meldingen, systeempiktogrammen en de klok.
+suspend = Sliepstân
+log-out = Ofmelde
+lock = Beskoattelje
+account-settings = Accountynstellingen…

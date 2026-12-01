@@ -454,3 +454,7 @@ calendar-holidays = Helligdage i rødt
 countdown = Tæl ned til dette
 group-icons = Gruppér ikoner
 group-icons-hint = Giver mere plads mellem advarsler, systemikoner og uret.
+suspend = Hviletilstand
+log-out = Log ud
+lock = Lås
+account-settings = Kontoindstillinger…

@@ -454,3 +454,7 @@ calendar-holidays = Fiesdaag in roead
 countdown = Aaftèlle tot dit
 group-icons = Pictogramme groepere
 group-icons-hint = Maak roemte tösse meldinge, systeempictogramme en de klok.
+suspend = Slaapstand
+log-out = Aafmèlde
+lock = Vergrendele
+account-settings = Accountinstellinge…

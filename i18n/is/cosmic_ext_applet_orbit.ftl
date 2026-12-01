@@ -454,3 +454,7 @@ calendar-holidays = Frídagar í rauðu
 countdown = Telja niður að þessu
 group-icons = Flokka tákn
 group-icons-hint = Bætir bili milli tilkynninga, kerfistákna og klukkunnar.
+suspend = Svæfa
+log-out = Skrá út
+lock = Læsa
+account-settings = Stillingar aðgangs…

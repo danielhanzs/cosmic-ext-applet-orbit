@@ -454,3 +454,7 @@ calendar-holidays = Sviatky červenou
 countdown = Odpočítavať do tejto udalosti
 group-icons = Zoskupiť ikony
 group-icons-hint = Pridá medzeru medzi upozornenia, systémové ikony a hodiny.
+suspend = Uspať
+log-out = Odhlásiť sa
+lock = Zamknúť
+account-settings = Nastavenia účtu…

@@ -454,3 +454,7 @@ calendar-holidays = Dies de festa in rubi
 countdown = Contar retro til to-ci
 group-icons = Gruppar icones
 group-icons-hint = Adjunte spacie inter alertes, icones del sistema e li horloge.
+suspend = Suspender
+log-out = Cluder session
+lock = Serrar
+account-settings = Parametres del conto…

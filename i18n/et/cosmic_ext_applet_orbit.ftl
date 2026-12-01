@@ -454,3 +454,7 @@ calendar-holidays = Pühad punasega
 countdown = Loenda selleni
 group-icons = Rühmita ikoonid
 group-icons-hint = Lisab vahe teavituste, süsteemiikoonide ja kella vahele.
+suspend = Uinak
+log-out = Logi välja
+lock = Lukusta
+account-settings = Konto seaded…

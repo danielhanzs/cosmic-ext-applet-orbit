@@ -454,3 +454,7 @@ calendar-holidays = Holidays in red
 countdown = Count down to this
 group-icons = Group icons
 group-icons-hint = Add space between alerts, system icons and the clock.
+suspend = Suspend
+log-out = Log out
+lock = Lock
+account-settings = Account settings…

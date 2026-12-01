@@ -22,8 +22,12 @@
 //! - [`moved`] is for widgets that draw their content somewhere else than
 //!   laid out (see `shift`).
 //! - [`pane`] wraps one surface and reports where it's drawn.
-//! - [`anchor`] wraps something a popup opens from (the panel button) and
-//!   keeps where it's drawn, for [`anchored`].
+//! - [`anchor`] wraps something a popup opens from (the panel button, the
+//!   header's menus) and keeps where it's drawn, for [`anchored`].
+//! - [`measured`] wraps the whole of a popup of the popup's own (a header
+//!   menu) and says its size, for its blur: a surface of its own, frosted
+//!   over the popup under it, which the compositor can blur where an
+//!   overlay drawn in the popup can't be.
 //!
 //! The passing between them goes through a thread local, set for the length
 //! of one `update` call down the tree: nothing outlives the call.
@@ -70,6 +74,8 @@ thread_local! {
     static BLUR: RefCell<Blur> = RefCell::new(Blur::default());
     /// Where each [`anchor`] was last drawn, by its name.
     static ANCHORS: RefCell<Vec<(&'static str, Rectangle)>> = const { RefCell::new(Vec::new()) };
+    /// The size each [`measured`] surface last said, by its window.
+    static MEASURED: RefCell<Vec<(window::Id, Size)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Where the panes moved to while frames ticked, if anywhere new since the
@@ -512,6 +518,56 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
 }
 
 element!(Anchor);
+
+/// The whole of a popup's own surface: says its size whenever it's drawn
+/// at a new one, so its blur can be asked for.
+pub struct Measured<'a, Message, Theme, Renderer> {
+    content: Content<'a, Message, Theme, Renderer>,
+    id: window::Id,
+    on_size: Box<dyn Fn(window::Id, Size) -> Message + 'a>,
+}
+
+pub fn measured<'a, Message, Theme, Renderer>(
+    content: impl Into<Content<'a, Message, Theme, Renderer>>,
+    id: window::Id,
+    on_size: impl Fn(window::Id, Size) -> Message + 'a,
+) -> Measured<'a, Message, Theme, Renderer> {
+    Measured { content: content.into(), id, on_size: Box::new(on_size) }
+}
+
+impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Measured<'_, Message, Theme, Renderer> {
+    passthrough!(content);
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if redraw(event) {
+            let (id, size) = (self.id, layout.bounds().size());
+            let changed = MEASURED.with_borrow_mut(|measured| {
+                if measured.iter().any(|m| *m == (id, size)) {
+                    return false;
+                }
+                // Only the newest: the windows before it are gone.
+                *measured = vec![(id, size)];
+                true
+            });
+            if changed {
+                shell.publish((self.on_size)(id, size));
+            }
+        }
+        self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+}
+
+element!(Measured);
 
 #[cfg(test)]
 mod tests {

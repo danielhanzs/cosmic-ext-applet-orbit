@@ -454,3 +454,7 @@ calendar-holidays = 공휴일을 빨간색으로
 countdown = 이 일정까지 카운트다운
 group-icons = 아이콘 묶기
 group-icons-hint = 알림, 시스템 아이콘, 시계 사이를 띄웁니다.
+suspend = 대기 모드
+log-out = 로그아웃
+lock = 잠금
+account-settings = 계정 설정…

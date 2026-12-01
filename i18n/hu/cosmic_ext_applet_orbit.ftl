@@ -454,3 +454,7 @@ calendar-holidays = Ünnepnapok pirossal
 countdown = Visszaszámlálás eddig
 group-icons = Ikonok csoportosítása
 group-icons-hint = Térközt ad a figyelmeztetések, a rendszerikonok és az óra közé.
+suspend = Felfüggesztés
+log-out = Kijelentkezés
+lock = Zárolás
+account-settings = Fiókbeállítások…

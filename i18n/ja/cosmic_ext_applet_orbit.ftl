@@ -454,3 +454,7 @@ calendar-holidays = 祝日を赤で表示
 countdown = この予定までカウントダウン
 group-icons = アイコンをグループ化
 group-icons-hint = 通知、システムアイコン、時計の間を広げます。
+suspend = サスペンド
+log-out = ログアウト
+lock = ロック
+account-settings = アカウント設定…

@@ -454,3 +454,7 @@ calendar-holidays = Hari libur berwarna merah
 countdown = Hitung mundur ke acara ini
 group-icons = Kelompokkan ikon
 group-icons-hint = Beri jarak antara peringatan, ikon sistem, dan jam.
+suspend = Tangguhkan
+log-out = Keluar
+lock = Kunci
+account-settings = Pengaturan akun…

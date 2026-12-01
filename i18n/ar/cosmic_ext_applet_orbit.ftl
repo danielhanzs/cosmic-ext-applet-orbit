@@ -454,3 +454,7 @@ calendar-holidays = العطل الرسمية بالأحمر
 countdown = عدّ تنازلي لهذا الحدث
 group-icons = تجميع الأيقونات
 group-icons-hint = أضف مسافة بين التنبيهات وأيقونات النظام والساعة.
+suspend = تعليق
+log-out = تسجيل الخروج
+lock = قفل
+account-settings = إعدادات الحساب…

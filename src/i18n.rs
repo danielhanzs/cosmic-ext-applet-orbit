@@ -504,6 +504,10 @@ strings!(
     every_day,
     timer_hint,
     alarm_hint,
+    suspend,
+    log_out,
+    lock,
+    account_settings,
 );
 
 pub static T: LazyLock<Strings> = LazyLock::new(|| load(&LOADER));

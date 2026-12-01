@@ -454,3 +454,7 @@ calendar-holidays = Ussan n tfaska s uzeggaɣ
 countdown = Asiḍen ɣer deffir ar tedyant-a
 group-icons = Sggrew tignitin
 group-icons-hint = Rnu tallunt gar yilɣa, tignitin n unagraw d tsaɛett.
+suspend = Seḥbes
+log-out = Ffeɣ
+lock = Sekkeṛ
+account-settings = Iɣewwaṛen n umiḍan…

@@ -454,3 +454,7 @@ calendar-holidays = חגים באדום
 countdown = ספירה לאחור עד לאירוע הזה
 group-icons = קיבוץ סמלים
 group-icons-hint = מוסיף מרווח בין התראות, סמלי המערכת והשעון.
+suspend = השהיה
+log-out = התנתקות
+lock = נעילה
+account-settings = הגדרות חשבון…

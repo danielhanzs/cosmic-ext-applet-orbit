@@ -454,3 +454,7 @@ calendar-holidays = Dina prei werna abang
 countdown = Etung mundur nganti acara iki
 group-icons = Klompokaké ikon
 group-icons-hint = Nambahi jarak antarane pènget, ikon sistem lan jam.
+suspend = Suspend
+log-out = Metu
+lock = Kunci
+account-settings = Setelan akun…

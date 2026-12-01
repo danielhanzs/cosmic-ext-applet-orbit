@@ -454,3 +454,7 @@ calendar-holidays = 國定假日顯示為紅色
 countdown = 倒數到此活動
 group-icons = 圖示分組
 group-icons-hint = 在提醒、系統圖示和時鐘之間留出空隙。
+suspend = 暫停
+log-out = 登出
+lock = 鎖定
+account-settings = 帳號設定…

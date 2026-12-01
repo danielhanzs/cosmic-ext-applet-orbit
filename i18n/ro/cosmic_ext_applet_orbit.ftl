@@ -454,3 +454,7 @@ calendar-holidays = Sărbători legale cu roșu
 countdown = Numărătoare inversă până la acest eveniment
 group-icons = Grupează pictogramele
 group-icons-hint = Adaugă spațiu între alerte, pictogramele de sistem și ceas.
+suspend = Suspendă
+log-out = Deconectare
+lock = Blochează
+account-settings = Setările contului…

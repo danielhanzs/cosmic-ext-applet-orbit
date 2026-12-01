@@ -454,3 +454,7 @@ calendar-holidays = Jaiegunak gorriz
 countdown = Atzerako kontaketa honetara arte
 group-icons = Taldekatu ikonoak
 group-icons-hint = Tartea gehitzen du alerten, sistemaren ikonoen eta erlojuaren artean.
+suspend = Eseki
+log-out = Amaitu saioa
+lock = Blokeatu
+account-settings = Kontuaren ezarpenak…

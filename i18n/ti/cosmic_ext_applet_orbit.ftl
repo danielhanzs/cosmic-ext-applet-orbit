@@ -454,3 +454,7 @@ calendar-holidays = በዓላት ብቐይሕ
 countdown = ክሳብ እዚ ንድሕሪት ቁጸር
 group-icons = ምልክታት ብጉጅለ ኣቐምጥ
 group-icons-hint = ኣብ መንጎ መጠንቀቕታታት፡ ምልክታት ስርዓትን ሰዓትን ቦታ ይውስኽ።
+suspend = ኣቋርጽ
+log-out = ውጻእ
+lock = ዓጽው
+account-settings = ቅጥዕታት ሕሳብ…

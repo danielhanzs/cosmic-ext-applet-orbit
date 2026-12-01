@@ -454,3 +454,7 @@ calendar-holidays = 节假日显示为红色
 countdown = 倒数到此日程
 group-icons = 图标分组
 group-icons-hint = 在提醒、系统图标和时钟之间留出空隙。
+suspend = 挂起
+log-out = 注销
+lock = 锁定
+account-settings = 账户设置…
