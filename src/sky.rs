@@ -346,32 +346,6 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Dial {
     }
 }
 
-/// Wi-Fi's waves lighting up outwards in turn, in the accent: looking for
-/// networks.
-pub struct Waves {
-    pub t: f32,
-}
-
-impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Waves {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &Renderer, theme: &cosmic::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
-        let accent: Color = theme.cosmic().accent_color().into();
-        let mut frame = Frame::new(renderer, bounds.size());
-        let c = Point::new(bounds.width / 2.0, bounds.height - 2.0);
-        frame.fill(&Path::circle(c, 1.8), accent);
-        for i in 0..3 {
-            // Each wave brightest as the beat passes it.
-            let lit = 1.0 - (self.t * 1.6 - i as f32 / 3.0).rem_euclid(1.0);
-            let arc = Path::new(|b| {
-                b.arc(Arc { center: c, radius: 5.5 + i as f32 * 5.0, start_angle: Radians(PI * 1.25), end_angle: Radians(PI * 1.75) });
-            });
-            frame.stroke(&arc, stroke(faded(accent, 0.2 + 0.8 * lit), 2.0));
-        }
-        vec![frame.into_geometry()]
-    }
-}
-
 /// Levels (0 to 1) over time as a filled line, the newest at the right,
 /// `grow` of their height.
 pub struct Curve {

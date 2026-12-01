@@ -1218,7 +1218,7 @@ impl App {
                 let mut devices = widget::Column::new();
                 for d in list {
                     let pick = if inputs { Message::Input(d.name.clone()) } else { Message::Output(d.name.clone()) };
-                    devices = devices.push(self.item(named(icon), d.description.clone(), None, d.default, Some(pick)));
+                    devices = devices.push(self.card_item(named(icon), d.description.clone(), None, d.default, Some(pick)));
                 }
                 column = column.push(fold(devices.into(), shown, list.len() as f32 * 44.0));
             }

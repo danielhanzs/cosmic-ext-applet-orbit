@@ -1700,8 +1700,7 @@ impl App {
             let slider = widget::slider(0.05..=1.0, level, Message::SetBrightness).step(0.01_f32).on_release(Message::Released);
             // Screens finer than sound: 2% a notch.
             let slider = wheeled(slider.into(), level, 0.05, 0.02, Message::SetBrightness);
-            // The built-in screen's: a laptop's, as icon.
-            column = column.push(line("laptop-symbolic", None, slider, level, None));
+            column = column.push(line(brightness_icon(level), None, slider, level, None));
         }
         for m in &self.monitors {
             let level = m.level as f32 / m.max as f32;
@@ -2539,6 +2538,16 @@ fn stack<'a>(parts: Vec<Element<'a, Message>>, islands: bool, dense: bool) -> El
     if islands { column.into() } else { container(column).padding(if dense { 9 } else { 14 }).into() }
 }
 
+/// The screen brightness icon COSMIC's battery applet shows at this level.
+fn brightness_icon(level: f32) -> &'static str {
+    match level {
+        l if l < 0.011 => "cosmic-applet-battery-display-brightness-off-symbolic",
+        l if l < 0.34 => "cosmic-applet-battery-display-brightness-low-symbolic",
+        l if l < 0.67 => "cosmic-applet-battery-display-brightness-medium-symbolic",
+        _ => "cosmic-applet-battery-display-brightness-high-symbolic",
+    }
+}
+
 fn volume_icon(muted: bool, level: f32) -> &'static str {
     match (muted, level) {
         (true, _) => "audio-volume-muted-symbolic",
@@ -3159,10 +3168,13 @@ impl cosmic::Application for App {
                     }
                 }
                 if page == Page::Wifi {
+                    // The address shown under the network in use.
+                    let details = run(async { Message::Details(sys::details().await) });
                     if let Some(device) = self.net.wifi_device.clone() {
                         self.scanned = Some(Instant::now());
-                        return fire(async move { _ = sys::scan_wifi(device).await });
+                        return Task::batch([fire(async move { _ = sys::scan_wifi(device).await }), details]);
                     }
+                    return details;
                 }
                 // Read once as it opens: it changes slowly.
                 if page == Page::Power && self.battery.is_some() {
@@ -3774,6 +3786,16 @@ impl cosmic::Application for App {
                     self.wifi_lost = Some(Instant::now());
                 }
                 self.wifi_was_up = up;
+                // The Wi-Fi page shows the address of the network in use:
+                // fetched again once it changes, or while it has none yet.
+                if self.page == Page::Wifi {
+                    let stale = self.net.primary.as_ref().filter(|p| !p.wired).is_some_and(|p| {
+                        self.details.as_ref().is_none_or(|d| d.name != p.name || d.ipv4.is_none())
+                    });
+                    if stale {
+                        return Task::batch([self.settled(Source::Network), run(async { Message::Details(sys::details().await) })]);
+                    }
+                }
                 // A hotspot made from its page: show its password once it's there.
                 if self.page == Page::Hotspot && self.hotspot_password.is_none() {
                     if let Some(path) = self.net.hotspot.as_ref().map(|h| h.path.clone()) {
@@ -5022,7 +5044,7 @@ impl cosmic::Application for App {
         } else {
             // Sliding in from the side it's gone to.
             let slide = if self.prefs.animate { (1.0 - sky::ease(self.paged.elapsed().as_secs_f32(), 0.25)) * 36.0 } else { 0.0 };
-            container(self.sub_page()).padding([14.0, 14.0, 14.0, 14.0 + slide]).clip(true).into()
+            container(self.sub_page(slide)).clip(true).into()
         };
         // No scrollbar while the popup opens: it grows to its size meanwhile,
         // shorter than what it shows for a moment.

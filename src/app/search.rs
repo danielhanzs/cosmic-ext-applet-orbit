@@ -90,7 +90,7 @@ impl App {
         let (value, unit) = self.sum()?;
         let icon_name = flourish::copy_icon(self.copied.as_ref(), &value);
         let title = format!("= {value} {unit}").trim_end().to_string();
-        Some((self.item(icon::from_name(icon_name).into(), title, None, false, Some(Message::Copy(value))), Look::Padded))
+        Some((self.card_item(icon::from_name(icon_name).into(), title, None, false, Some(Message::Copy(value))), Look::Padded))
     }
 
     /// Under what's found: settings to open; nothing found and none, a line saying so.
@@ -105,7 +105,7 @@ impl App {
                 None => ("preferences-system-symbolic", T.orbit_settings),
             };
             let subtitle = hit.map(|_| T.card_settings.to_string());
-            column.push(self.item(icon::from_name(icon_name).into(), title, subtitle, false, Some(Message::OpenCardSettings(hit))))
+            column.push(self.card_item(icon::from_name(icon_name).into(), title, subtitle, false, Some(Message::OpenCardSettings(hit))))
         });
         Some((column.into(), Look::Padded))
     }

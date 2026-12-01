@@ -14,9 +14,11 @@ impl App {
         if let Some((on, message)) = toggle {
             row = row.push(widget::toggler(on).on_toggle(message));
         }
-        row.into()
+        row.padding([0, 14]).into()
     }
 
+    /// A row on a page: running the popup's full width, square, the way
+    /// COSMIC's own applets highlight theirs, its content `INSET` in.
     pub(super) fn item(
         &self,
         icon_handle: icon::Handle,
@@ -25,19 +27,19 @@ impl App {
         checked: bool,
         message: Option<Message>,
     ) -> Element<'static, Message> {
-        let mut label = widget::Column::new().push(text::body(title.into()));
-        if let Some(subtitle) = subtitle {
-            label = label.push(text::caption(subtitle));
-        }
-        let mut row = widget::Row::new()
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .push(icon::icon(icon_handle).size(20))
-            .push(widget::container(label).width(Length::Fill));
-        if checked {
-            row = row.push(icon::from_name("object-select-symbolic").size(16));
-        }
-        button::custom(row)
+        menu_row(item_body(icon_handle, title.into(), subtitle, checked), INSET, message)
+    }
+
+    /// The same inside a card, whose rounded corners its highlight follows.
+    pub(super) fn card_item(
+        &self,
+        icon_handle: icon::Handle,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        checked: bool,
+        message: Option<Message>,
+    ) -> Element<'static, Message> {
+        button::custom(item_body(icon_handle, title.into(), subtitle, checked))
             .class(theme::Button::MenuItem)
             .padding([8, 10])
             .width(Length::Fill)
@@ -45,55 +47,83 @@ impl App {
             .into()
     }
 
-    /// COSMIC Settings, on its page for this.
-    pub(super) fn more(&self, page: &'static [&'static str]) -> Element<'_, Message> {
-        button::text(T.more_settings).on_press(Message::Spawn("cosmic-settings", page)).into()
+    /// COSMIC Settings, on its page for this, named the way COSMIC's own
+    /// applets name it ("Bluetooth settings…"). Like theirs, it sits under a
+    /// divider as a square menu row running the popup's full width, so it
+    /// stays outside the page's padding.
+    fn more(&self, label: &'static str, page: &'static [&'static str]) -> Element<'_, Message> {
+        widget::Column::new()
+            .push(container(widget::divider::horizontal::default()).padding([4, 14, 4, 14]))
+            .push(
+                button::custom(text::body(label))
+                    .class(theme::Button::AppletMenu)
+                    .padding([10, 24])
+                    .width(Length::Fill)
+                    .on_press(Message::Spawn("cosmic-settings", page)),
+            )
+            .push(widget::space().height(8))
+            .into()
     }
 
-    pub(super) fn sub_page(&self) -> Element<'_, Message> {
+    /// `slide` is how far it still has to come in from the side.
+    pub(super) fn sub_page(&self, slide: f32) -> Element<'_, Message> {
         let mut column = widget::Column::new().spacing(4);
+        // The link to COSMIC Settings, below the padded part.
+        let mut footer: Option<(&'static str, &'static [&'static str])> = None;
         match self.page {
             Page::Wifi => {
                 column = column.push(self.page_header(T.wifi, Some((self.net.wifi_enabled, Message::SetWifi))));
-                // Looking for networks: waves going out, one after another.
-                if let Some(at) = self.scanned.filter(|at| self.prefs.animate && self.net.wifi_enabled && at.elapsed() < SCAN) {
-                    column = column.push(
-                        container(iced::widget::canvas(sky::Waves { t: at.elapsed().as_secs_f32() }).width(Length::Fixed(28.0)).height(Length::Fixed(20.0)))
-                            .center_x(Length::Fill)
-                            .padding([0, 0, 4, 0]),
-                    );
-                }
                 if self.net.wifi_enabled {
-                    for ap in &self.net.access_points {
-                        let message = match (ap.active, &self.net.wifi_device) {
-                            // The one in use: its details.
-                            (true, _) => Some(Message::Page(Page::Network)),
-                            (_, None) => None,
-                            (false, Some(_)) => Some(Message::Join(ap.clone())),
-                        };
-                        let subtitle = ap.active.then(|| T.connected.to_string());
-                        let name = if ap.secure { format!("{} 🔒", ap.ssid) } else { ap.ssid.clone() };
-                        column = column.push(self.item(named(wifi_icon(ap.strength)), name, subtitle, ap.active, message));
+                    // As COSMIC's network applet lays it out: the network in
+                    // use on its own, with its address and "Connected" at the
+                    // right (a click opens its details), then a divider and
+                    // the others.
+                    if let Some(ap) = self.net.access_points.iter().find(|ap| ap.active) {
+                        // The address is the primary connection's: only this
+                        // network's while nothing wired comes first.
+                        let address = self
+                            .details
+                            .as_ref()
+                            .filter(|d| self.net.primary.as_ref().is_some_and(|p| !p.wired && p.name == d.name))
+                            .and_then(|d| d.ipv4.as_deref())
+                            .map(|ip| ip.split('/').next().unwrap_or(ip).to_string());
+                        column = column.push(status_row(
+                            named(wifi_icon(ap.strength)),
+                            ap.ssid.clone(),
+                            address,
+                            Some(T.connected),
+                            Some(Message::Page(Page::Network)),
+                        ));
+                        column = column.push(container(widget::divider::horizontal::default()).padding([4, 14]));
+                    }
+                    // While it looks for networks, the spinner COSMIC's own
+                    // apps (the Store) show.
+                    let mut head =
+                        widget::Row::new().spacing(8).height(Length::Fixed(20.0)).align_y(Alignment::Center).push(text::heading(T.available_networks).width(Length::Fill));
+                    if self.prefs.animate && self.scanned.is_some_and(|at| at.elapsed() < SCAN) {
+                        head = head.push(widget::progress_bar::indeterminate_circular().size(16.0));
+                    }
+                    column = column.push(container(head).padding([4, INSET]));
+                    for ap in self.net.access_points.iter().filter(|ap| !ap.active) {
+                        let message = self.net.wifi_device.as_ref().map(|_| Message::Join(ap.clone()));
+                        column = column.push(self.item(named(wifi_icon(ap.strength)), ap.ssid.clone(), None, false, message));
                     }
                 }
-                column = column.push(self.more(&["wireless"]));
+                footer = Some((T.network_settings, &["wireless"]));
             }
             Page::Bluetooth => {
                 column = column.push(self.page_header(T.bluetooth, Some((self.bt.powered, Message::SetBluetooth))));
-                // The paired ones stay while it's off: a click turns it on to connect.
+                // As on the Wi-Fi page: the paired ones, "Connected" at the
+                // right of those in use, then a divider and the others. The
+                // paired ones stay while it's off, as in COSMIC's applet: a
+                // click turns it on to connect.
                 for device in &self.bt.devices {
-                    let subtitle = match (device.connected, device.battery) {
-                        (true, Some(b)) => Some(format!("{} · {b}%", T.connected)),
-                        (true, None) => Some(T.connected.to_string()),
-                        _ => None,
-                    };
-                    let icon_name = format!("{}-symbolic", device.icon);
-                    column = column.push(self.item(
-                        named(&icon_name),
+                    column = column.push(status_row(
+                        named(&format!("{}-symbolic", device.icon)),
                         device.name.clone(),
-                        subtitle,
-                        device.connected,
-                        Some(Message::BtConnect(device.path.clone(), !device.connected)),
+                        device.battery.filter(|_| device.connected).map(|b| format!("{b}%")),
+                        device.connected.then_some(T.connected),
+                        self.bt.adapter.as_ref().map(|_| Message::BtConnect(device.path.clone(), !device.connected)),
                     ));
                     // A headset: music in high quality, or calls with its microphone.
                     if let Some(card) = self.bt_cards.iter().find(|c| device.connected && c.of(device.path.as_str())) {
@@ -104,36 +134,38 @@ impl App {
                         column = column.push(
                             widget::Row::new()
                                 .spacing(6)
-                                .padding([0, 10, 4, 42])
+                                .padding([0, INSET, 4, INSET + 32])
                                 .push(pick(T.music, !card.calling, &card.music))
                                 .push(pick(T.calls, card.calling, &card.calls)),
                         );
                     }
                 }
                 if self.bt.powered {
-                    // Others near, to pair with a click; waves while it looks.
-                    let mut head = widget::Row::new().spacing(8).align_y(Alignment::Center).push(text::heading(T.other_devices).width(Length::Fill));
-                    if self.bt.discovering && self.prefs.animate {
-                        head = head.push(
-                            iced::widget::canvas(sky::Waves { t: self.paged.elapsed().as_secs_f32() }).width(Length::Fixed(28.0)).height(Length::Fixed(20.0)),
-                        );
+                    if !self.bt.devices.is_empty() {
+                        column = column.push(container(widget::divider::horizontal::default()).padding([4, 14]));
                     }
-                    column = column.push(container(head).padding([12, 10, 4, 10]));
+                    // Others near, to pair with a click; a spinner while it looks.
+                    let mut head =
+                        widget::Row::new().spacing(8).height(Length::Fixed(20.0)).align_y(Alignment::Center).push(text::heading(T.other_devices).width(Length::Fill));
+                    if self.bt.discovering && self.prefs.animate {
+                        head = head.push(widget::progress_bar::indeterminate_circular().size(16.0));
+                    }
+                    column = column.push(container(head).padding([4, INSET]));
                     for device in &self.bt.found {
                         let pairing = self.bt_pairing.as_ref() == Some(&device.path);
-                        column = column.push(self.item(
+                        column = column.push(status_row(
                             named(&format!("{}-symbolic", device.icon)),
                             device.name.clone(),
-                            pairing.then(|| T.connecting.to_string()),
-                            false,
+                            None,
+                            pairing.then_some(T.connecting),
                             self.bt_pairing.is_none().then(|| Message::BtPair(device.path.clone())),
                         ));
                     }
                     if let Some(err) = &self.bt_error {
-                        column = column.push(container(error_text(err)).padding([4, 10]));
+                        column = column.push(container(error_text(err)).padding([4, INSET]));
                     }
                 }
-                column = column.push(self.more(&["bluetooth"]));
+                footer = Some((T.bluetooth_settings, &["bluetooth"]));
             }
             Page::Vpn => {
                 column = column.push(self.page_header(T.vpn, None));
@@ -153,7 +185,7 @@ impl App {
                         Some(message),
                     ));
                 }
-                column = column.push(self.more(&["vpn"]));
+                footer = Some((T.vpn_settings, &["vpn"]));
             }
             Page::Power => {
                 column = column.push(self.page_header(T.power, None));
@@ -172,26 +204,26 @@ impl App {
                 if let Some((_, on, _)) = &self.charge_limit {
                     column = column.push(
                         widget::Column::new()
-                            .padding([8, 10])
+                            .padding([8, INSET])
                             .spacing(2)
                             .push(switch(T.charge_limit, *on, Message::SetChargeLimit))
                             .push(text::caption(T.charge_limit_hint)),
                     );
                 }
                 if self.battery.is_some() {
-                    column = column.push(container(switch(T.charge_alert, self.prefs.charge_alert, Message::ChargeAlert)).padding([8, 10]));
+                    column = column.push(container(switch(T.charge_alert, self.prefs.charge_alert, Message::ChargeAlert)).padding([8, INSET]));
                 }
-                column = column.push(self.more(&["power"]));
+                footer = Some((T.power_settings, &["power"]));
             }
             Page::Confirm(id) => {
                 let name = self.tile_name(Tile::Custom(id));
                 column = column
                     .push(self.page_header(&name, None))
-                    .push(container(text::body(T.confirm_run)).padding([8, 10]))
+                    .push(container(text::body(T.confirm_run)).padding([8, INSET]))
                     .push(
                         widget::Row::new()
                             .spacing(8)
-                            .padding([8, 10])
+                            .padding([8, INSET])
                             .push(widget::space().width(Length::Fill))
                             .push(button::standard(T.cancel).on_press(Message::Page(Page::Main)))
                             .push(button::destructive(T.run).on_press(Message::RunCustom(id))),
@@ -204,7 +236,7 @@ impl App {
                     let name = d.name.clone();
                     // The last one on stays on.
                     let can_switch = !d.enabled || enabled > 1;
-                    let mut block = widget::Column::new().spacing(6).padding([8, 10]).push(
+                    let mut block = widget::Column::new().spacing(6).padding([8, INSET]).push(
                         widget::Row::new()
                             .spacing(8)
                             .align_y(Alignment::Center)
@@ -244,18 +276,18 @@ impl App {
                     }
                     column = column.push(block);
                 }
-                column = column.push(self.more(&["displays"]));
+                footer = Some((T.display_settings, &["displays"]));
             }
             Page::Drives => {
                 column = column.push(self.page_header(T.drives, None));
                 if let Some(err) = &self.eject_error {
-                    column = column.push(container(error_text(err)).padding([4, 10]));
+                    column = column.push(container(error_text(err)).padding([4, INSET]));
                 }
                 for drive in &self.drives {
                     column = column.push(
                         widget::Row::new()
                             .spacing(8)
-                            .padding([4, 10])
+                            .padding([4, INSET])
                             .align_y(Alignment::Center)
                             .push(icon::from_name("drive-removable-media-symbolic").size(20))
                             .push(
@@ -288,7 +320,7 @@ impl App {
                         column = column.push(
                             widget::Row::new()
                                 .spacing(8)
-                                .padding([4, 10])
+                                .padding([4, INSET])
                                 .align_y(Alignment::Center)
                                 .push(widget::Column::new().push(text::caption(label)).push(text::body(value.clone())).width(Length::Fill))
                                 .push(widget::tooltip(
@@ -311,13 +343,13 @@ impl App {
                                 .leading_icon(icon::from_name("qr-code-symbolic"))
                                 .on_press_maybe(sharable.then_some(Message::ShowQr(!self.show_qr))),
                         )
-                        .padding([8, 10]),
+                        .padding([8, INSET]),
                     );
                     if let Some((_, qr)) = self.wifi_qr.clone().filter(|(ssid, _)| self.show_qr && *ssid == ap.ssid) {
                         column = column.push(qr_view(qr));
                     }
                 }
-                column = column.push(self.more(if self.net.primary.as_ref().is_some_and(|p| p.wired) { &["wired"] } else { &["wireless"] }));
+                footer = Some((T.network_settings, if self.net.primary.as_ref().is_some_and(|p| p.wired) { &["wired"] } else { &["wireless"] }));
             }
             Page::Dns => {
                 column = column.push(self.page_header("DNS", None));
@@ -331,8 +363,8 @@ impl App {
                         Some(Message::SetDns(choice)),
                     ));
                 }
-                column = column.push(container(text::caption(T.dns_hint)).padding([8, 10]));
-                column = column.push(self.more(&["wired"]));
+                column = column.push(container(text::caption(T.dns_hint)).padding([8, INSET]));
+                footer = Some((T.network_settings, &["wired"]));
             }
             Page::Sound => {
                 column = column.push(self.page_header(T.sound_output, None));
@@ -346,7 +378,7 @@ impl App {
                     ));
                 }
                 if !self.audio.inputs.is_empty() {
-                    column = column.push(container(text::heading(T.mic)).padding([12, 10, 4, 10]));
+                    column = column.push(container(text::heading(T.mic)).padding([12, INSET, 4, INSET]));
                     for input in &self.audio.inputs {
                         column = column.push(self.item(
                             named("audio-input-microphone-symbolic"),
@@ -357,8 +389,8 @@ impl App {
                         ));
                     }
                 }
-                column = column.push(self.mixer());
-                column = column.push(self.more(&["sound"]));
+                column = column.push(container(self.mixer()).padding([0, 14]));
+                footer = Some((T.sound_settings, &["sound"]));
             }
             Page::Pomodoro => {
                 column = column.push(self.page_header(T.pomodoro, None));
@@ -366,7 +398,7 @@ impl App {
                 column = column.push(
                     widget::Column::new()
                         .spacing(8)
-                        .padding([8, 10])
+                        .padding([8, INSET])
                         .align_x(Alignment::Center)
                         .width(Length::Fill)
                         .push(text::title1(left))
@@ -375,12 +407,12 @@ impl App {
                 );
                 column = column.push(
                     widget::Row::new()
-                        .padding([8, 10])
+                        .padding([8, INSET])
                         .align_y(Alignment::Center)
                         .push(text::body(T.show_on_panel).width(Length::Fill))
                         .push(widget::toggler(self.prefs.pomodoro_panel).on_toggle(Message::PomodoroPanel)),
                 );
-                column = column.push(container(switch(T.focus_dnd, self.prefs.focus_dnd, Message::FocusDnd)).padding([8, 10]));
+                column = column.push(container(switch(T.focus_dnd, self.prefs.focus_dnd, Message::FocusDnd)).padding([8, INSET]));
                 column = column.push(focus_week(&self.focus_days, self.now.date()));
             }
             Page::KeepAwake => {
@@ -410,7 +442,7 @@ impl App {
                     let line = |label: &'static str, value: String| {
                         widget::Row::new()
                             .spacing(12)
-                            .padding([8, 10])
+                            .padding([8, INSET])
                             .push(text::body(label).width(Length::Fill))
                             .push(text::body(value).font(cosmic::font::bold()))
                     };
@@ -422,9 +454,9 @@ impl App {
                         }
                     }
                 } else {
-                    column = column.push(container(text::caption(T.hotspot_hint)).padding([8, 10]));
+                    column = column.push(container(text::caption(T.hotspot_hint)).padding([8, INSET]));
                 }
-                column = column.push(self.more(&["wireless"]));
+                footer = Some((T.network_settings, &["wireless"]));
             }
             Page::Keyboard => {
                 column = column.push(self.page_header(T.keyboard, None));
@@ -437,12 +469,15 @@ impl App {
                         Some(Message::KeyboardLayout(i)),
                     ));
                 }
-                column = column.push(self.more(&["keyboard"]));
+                footer = Some((T.keyboard_settings, &["keyboard"]));
             }
-            Page::Password => column = column.push(self.password_page()),
+            Page::Password => column = column.push(container(self.password_page()).padding([0, 14])),
             Page::Main => {}
         }
-        column.into()
+        let footer = footer.map(|(label, page)| self.more(label, page));
+        let bottom = if footer.is_some() { 0.0 } else { 14.0 };
+        let page = widget::Column::new().push(container(column).padding([14.0, 0.0, bottom, 0.0])).push_maybe(footer);
+        container(page).padding(iced::Padding { left: slide, ..Default::default() }).into()
     }
 
     pub(super) fn password_page(&self) -> Element<'_, Message> {
@@ -477,7 +512,7 @@ impl App {
 /// The battery's wear, what flows in or out now, and its charge today.
 fn battery_health(h: &sys::BatteryHealth) -> Element<'static, Message> {
     let fact = |label: &'static str, value: String| widget::Row::new().push(text::body(label).width(Length::Fill)).push(text::caption(value));
-    let mut column = widget::Column::new().padding([8, 10]).spacing(4);
+    let mut column = widget::Column::new().padding([8, INSET]).spacing(4);
     if let Some(health) = h.health {
         column = column.push(fact(T.battery_health, format!("{:.0}%", health * 100.0)));
     }
@@ -523,7 +558,7 @@ fn focus_week(days: &pomodoro::Days, today: civil::Date) -> Element<'static, Mes
         labels = labels.push(container(text::caption(i18n::weekday_short(day))).center_x(Length::Fill));
     }
     widget::Column::new()
-        .padding([8, 10])
+        .padding([8, INSET])
         .spacing(4)
         .push(
             widget::Row::new()
@@ -543,4 +578,54 @@ fn focus_week(days: &pomodoro::Days, today: civil::Date) -> Element<'static, Mes
                 .push_maybe((streak > 0).then(|| text::caption(format!("🔥 {streak}")).font(cosmic::font::bold()))),
         )
         .into()
+}
+
+/// How far a page's content sits in from the popup's sides.
+const INSET: u16 = 24;
+
+/// An item's icon, name, line under it and tick.
+fn item_body(icon_handle: icon::Handle, title: String, subtitle: Option<String>, checked: bool) -> Element<'static, Message> {
+    let mut label = widget::Column::new().push(text::body(title));
+    if let Some(subtitle) = subtitle {
+        label = label.push(text::caption(subtitle));
+    }
+    let mut row = widget::Row::new()
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .push(icon::icon(icon_handle).size(20))
+        .push(widget::container(label).width(Length::Fill));
+    if checked {
+        row = row.push(icon::from_name("object-select-symbolic").size(16));
+    }
+    row.into()
+}
+
+/// A row that runs edge to edge, square, highlighted the way COSMIC's
+/// applets highlight theirs, its content `inset` from the sides.
+pub(super) fn menu_row(row: impl Into<Element<'static, Message>>, inset: u16, message: Option<Message>) -> Element<'static, Message> {
+    button::custom(row).class(theme::Button::AppletMenu).padding([8, inset]).width(Length::Fill).on_press_maybe(message).into()
+}
+
+/// A device or network: its icon, name and a line under it, with how it
+/// stands ("Connected") at the right, as COSMIC's applets show them.
+fn status_row(
+    icon_handle: icon::Handle,
+    title: String,
+    subtitle: Option<String>,
+    status: Option<&'static str>,
+    message: Option<Message>,
+) -> Element<'static, Message> {
+    let mut label = widget::Column::new().push(text::body(title));
+    if let Some(subtitle) = subtitle {
+        label = label.push(text::caption(subtitle));
+    }
+    let mut row = widget::Row::new()
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .push(icon::icon(icon_handle).size(20))
+        .push(container(label).width(Length::Fill));
+    if let Some(status) = status {
+        row = row.push(text::body(status));
+    }
+    menu_row(row, INSET, message)
 }
