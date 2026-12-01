@@ -1318,14 +1318,15 @@ impl Settings {
                 }
                 column
             };
-            let mut icons = widget::Row::new().spacing(6);
+            let mut icons: Vec<Element<'_, Message>> = Vec::new();
             for name in SCENE_ICONS {
                 let picked = form.icon == name || (form.icon.is_empty() && name == SCENE_ICONS[0]);
-                icons = icons.push(
+                icons.push(
                     button::custom(icon::from_name(name).size(18))
                         .class(crate::style::tile(picked))
                         .padding([8, 10])
-                        .on_press(Message::SceneForm(Scene { icon: name.to_string(), ..form.clone() })),
+                        .on_press(Message::SceneForm(Scene { icon: name.to_string(), ..form.clone() }))
+                        .into(),
                 );
             }
             const PROFILES: [&str; 3] = ["power-saver", "balanced", "performance"];
@@ -1352,7 +1353,7 @@ impl Settings {
                         widget::text_input("", form.name.clone()).on_input(move |v| Message::SceneForm(Scene { name: v, ..name_form.clone() })),
                     ),
                 )
-                .add(widget::Column::new().spacing(4).push(text::body(T.icon)).push(widget::flex_row(vec![icons.into()])))
+                .add(widget::Column::new().spacing(4).push(text::body(T.icon)).push(widget::flex_row(icons).row_spacing(6).column_spacing(6)))
                 .add(tri(T.dnd, form.dnd, T.on, T.off, |s, i| s.dnd = leave_on_off(i)))
                 .add(tri(T.dark, form.dark, T.on, T.off, |s, i| s.dark = leave_on_off(i)))
                 // The microphone's tile is lit when muted: here, plainly.
@@ -1385,8 +1386,10 @@ impl Settings {
         // Suggested ones, until one of that name is there.
         let offered: Vec<Scene> = suggested_scenes().into_iter().filter(|s| !self.prefs.scenes.iter().any(|t| t.name == s.name)).collect();
         if !offered.is_empty() {
-            let row = offered.into_iter().fold(widget::Row::new().spacing(6), |row, s| {
-                row.push(
+            // Chips that wrap onto more lines, not one row out of a narrow window.
+            let chips: Vec<Element<'_, Message>> = offered
+                .into_iter()
+                .map(|s| {
                     button::custom(
                         widget::Row::new()
                             .spacing(6)
@@ -1396,10 +1399,13 @@ impl Settings {
                     )
                     .class(crate::style::tile(false))
                     .padding([6, 10])
-                    .on_press(Message::AddScene(s)),
-                )
-            });
-            section = section.add(widget::Column::new().spacing(6).push(text::body(T.suggestions)).push(widget::flex_row(vec![row.into()])));
+                    .on_press(Message::AddScene(s))
+                    .into()
+                })
+                .collect();
+            section = section.add(
+                widget::Column::new().spacing(6).push(text::body(T.suggestions)).push(widget::flex_row(chips).row_spacing(6).column_spacing(6)),
+            );
         }
         section.into()
     }
@@ -1460,17 +1466,21 @@ impl Settings {
         let offered: Vec<Suggestion> =
             self.suggestions.iter().copied().filter(|s| !self.custom.iter().any(|c| c.command == s.command)).collect();
         if !offered.is_empty() {
-            let row = offered.into_iter().fold(widget::Row::new().spacing(6), |row, s| {
-                row.push(
+            let chips: Vec<Element<'_, Message>> = offered
+                .into_iter()
+                .map(|s| {
                     button::custom(
                         widget::Row::new().spacing(6).align_y(Alignment::Center).push(icon::from_name(s.icon).size(16)).push(text::caption(s.name)),
                     )
                     .class(crate::style::tile(false))
                     .padding([6, 10])
-                    .on_press(Message::AddSuggestion(s)),
-                )
-            });
-            section = section.add(widget::Column::new().spacing(6).push(text::body(T.suggestions)).push(widget::flex_row(vec![row.into()])));
+                    .on_press(Message::AddSuggestion(s))
+                    .into()
+                })
+                .collect();
+            section = section.add(
+                widget::Column::new().spacing(6).push(text::body(T.suggestions)).push(widget::flex_row(chips).row_spacing(6).column_spacing(6)),
+            );
         }
         section.into()
     }
