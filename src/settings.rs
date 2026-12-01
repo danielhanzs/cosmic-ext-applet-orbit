@@ -143,9 +143,14 @@ pub enum Message {
     ClockInput(String),
     AddClock(String),
     OpenUrl(String),
-    /// A card in the layout taken, moved over a place, let go.
-    DragStart(Section),
-    DragOver(Option<Drop>),
+    /// The pointer over a card's grip, from the grip's top left: where the
+    /// card is held, if it's taken.
+    GripAt(iced::Point),
+    /// A card in the layout taken by its grip, then moved over the preview
+    /// (or out of it: none), then let go. With the preview's width, for
+    /// where it'd land.
+    DragStart(Section, f32),
+    DragMove(Option<iced::Point>, f32),
     DragEnd,
     UsageProbe,
     /// Which look it was, and what it found.
@@ -220,12 +225,58 @@ pub enum Message {
 pub type CustomField = fn(&mut Custom) -> &mut String;
 pub type ScriptField = fn(&mut ScriptCard) -> &mut String;
 
-/// Where a dragged card would go: before (or, from above, after) another
-/// one, or at the end of a column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Drop {
-    Card(Section),
-    End(usize),
+/// A card being moved in the layout preview.
+#[derive(Debug, Clone, Copy)]
+struct CardDrag {
+    card: Section,
+    /// Where it's held, from its top left.
+    grab: iced::Point,
+    /// The pointer, from the preview's top left. None while it's outside:
+    /// let go there, the card goes back.
+    at: Option<iced::Point>,
+    /// The preview's width.
+    width: f32,
+}
+
+/// A card's height in the layout preview, and the preview's padding.
+const CARD_H: f32 = 44.0;
+const FRAME_PAD: f32 = 12.0;
+/// An empty column's box in the layout preview.
+const EMPTY_H: f32 = 96.0;
+/// Where a card's grip is on it, and how tall: where it's held from.
+const GRIP_X: f32 = 4.0;
+const GRIP_H: f32 = 30.0;
+
+/// Where the cards sit in the layout preview, at a width: equal columns of
+/// equal cards.
+struct Grid {
+    columns: usize,
+    /// One column's width.
+    column: f32,
+    gap_x: f32,
+    gap_y: f32,
+}
+
+impl Grid {
+    fn new(p: &Prefs, width: f32) -> Self {
+        let columns = p.columns();
+        let (gap_x, gap_y) = if p.islands { (12.0, 12.0) } else { (8.0, 6.0) };
+        let inner = width - 2.0 * FRAME_PAD - gap_x * (columns - 1) as f32;
+        Grid { columns, column: (inner / columns as f32).max(0.0), gap_x, gap_y }
+    }
+
+    fn x(&self, column: usize) -> f32 {
+        FRAME_PAD + column as f32 * (self.column + self.gap_x)
+    }
+
+    fn y(&self, index: usize) -> f32 {
+        FRAME_PAD + index as f32 * (CARD_H + self.gap_y)
+    }
+
+    /// A column's height, with so many cards in it (or the empty box).
+    fn height(&self, cards: usize) -> f32 {
+        if cards == 0 { EMPTY_H } else { cards as f32 * CARD_H + (cards - 1) as f32 * self.gap_y }
+    }
 }
 
 /// A settings file read, waiting to be imported: what it's called, what
@@ -244,8 +295,9 @@ pub struct Settings {
     prefs: Prefs,
     sub: Option<Sub>,
     scroll: widget::Id,
-    drag: Option<Section>,
-    drag_over: Option<Drop>,
+    drag: Option<CardDrag>,
+    /// The pointer over a card's grip, for where the card is held.
+    grip_at: iced::Point,
     city_input: String,
     /// The latest search: older ones' answers are dropped.
     city_search: u64,
@@ -841,24 +893,41 @@ impl Settings {
     }
 
     /// The popup's cards in their columns, roughly as tall as they are: on
-    /// one surface, or each on its own (islands).
+    /// one surface, or each on its own (islands). Laid out at the width it
+    /// has, so a card being moved can be drawn under the pointer.
     fn layout_preview(&self) -> Element<'_, Message> {
+        iced::widget::responsive(move |size| self.layout_preview_at(size.width)).height(Length::Shrink).into()
+    }
+
+    fn layout_preview_at(&self, width: f32) -> Element<'_, Message> {
         let p = &self.prefs;
         let islands = p.islands;
-        let mut row = widget::Row::new().spacing(if islands { 12 } else { 8 });
-        for c in 0..p.columns() {
-            let cards: Vec<Section> = p.sections.iter().copied().filter(|s| p.column(*s) == c).collect();
-            let mut column = widget::Column::new().spacing(if islands { 12 } else { 6 }).width(Length::Fill);
-            for &section in &cards {
-                column = column.push(self.preview_card(section));
+        let grid = Grid::new(p, width);
+        // Held over the preview: out of its place, with a gap where it'd land.
+        let lifted = self.drag.filter(|d| d.at.is_some());
+        let landing = lifted.and_then(|d| slot(p, &d));
+        let mut row = widget::Row::new().spacing(grid.gap_x);
+        let mut tallest: f32 = 0.0;
+        for c in 0..grid.columns {
+            let mut cards: Vec<Element<'_, Message>> = p
+                .sections
+                .iter()
+                .copied()
+                .filter(|s| p.column(*s) == c && lifted.is_none_or(|d| d.card != *s))
+                .map(|s| self.preview_card(s, width))
+                .collect();
+            if let Some((column, index)) = landing
+                && column == c
+            {
+                cards.insert(index.min(cards.len()), landing_gap());
             }
-            // Somewhere to drop a card below the others, or in an empty column.
-            if self.drag.is_some() || cards.is_empty() {
-                column = column.push(self.drop_zone(c, cards.is_empty()));
+            tallest = tallest.max(grid.height(cards.len()));
+            if cards.is_empty() {
+                cards.push(empty_column());
             }
-            row = row.push(column);
+            row = row.push(widget::Column::with_children(cards).spacing(grid.gap_y).width(Length::Fill));
         }
-        let frame = widget::container(row).padding(12).width(Length::Fill).class(cosmic::theme::Container::custom(move |theme| {
+        let frame = widget::container(row).padding(FRAME_PAD).width(Length::Fill).class(cosmic::theme::Container::custom(move |theme| {
             let cosmic = theme.cosmic();
             iced::widget::container::Style {
                 background: (!islands).then(|| iced::Background::Color(cosmic.primary(theme.transparent).base.into())),
@@ -866,58 +935,45 @@ impl Settings {
                 ..Default::default()
             }
         }));
-        // Let go outside it: nothing moves.
-        if self.drag.is_some() {
-            widget::mouse_area(frame).on_exit(Message::DragOver(None)).into()
-        } else {
-            frame.into()
-        }
+        let Some(drag) = self.drag else { return frame.into() };
+        // The card itself, under the pointer, over the others. Kept inside
+        // the preview.
+        let preview: Element<'_, Message> = match drag.at {
+            Some(at) => {
+                let x = (at.x - drag.grab.x).clamp(0.0, (width - grid.column).max(0.0));
+                let y = (at.y - drag.grab.y).clamp(0.0, (tallest + 2.0 * FRAME_PAD - CARD_H).max(0.0));
+                let held = widget::container(self.held_card(drag.card, grid.column))
+                    .padding(iced::Padding { top: y, left: x, right: 0.0, bottom: 0.0 });
+                iced::widget::stack![frame, held].width(Length::Fill).into()
+            }
+            None => frame.into(),
+        };
+        widget::mouse_area(preview)
+            .interaction(iced::mouse::Interaction::Grabbing)
+            .on_move(move |at| Message::DragMove(Some(at), width))
+            .on_exit(Message::DragMove(None, width))
+            .into()
     }
 
-    fn preview_card(&self, section: Section) -> Element<'_, Message> {
+    fn preview_card(&self, section: Section, width: f32) -> Element<'_, Message> {
         let islands = self.prefs.islands;
-        let dragged = self.drag == Some(section);
-        let target = self.drag.is_some() && !dragged && self.drag_over == Some(Drop::Card(section));
-        let grip = widget::container(icon::from_name("grip-lines-symbolic").size(14))
-            .class(cosmic::theme::Container::custom(move |theme| {
-                let on: iced::Color = theme.cosmic().primary(theme.transparent).on.into();
-                iced::widget::container::Style {
-                    icon_color: Some(on.scale_alpha(0.45)),
-                    ..Default::default()
-                }
-            }));
+        // Taken, but the pointer is outside the preview: faded in its place.
+        let faded = self.drag.is_some_and(|d| d.card == section);
         // Taken by its grip only: the rest of the row opens the card's
         // settings, where it has some.
-        let grip = widget::mouse_area(widget::container(grip).padding([8, 6]))
+        let grip = widget::mouse_area(card_grip())
             .interaction(iced::mouse::Interaction::Grab)
-            .on_press(Message::DragStart(section));
-        let name = widget::Row::new()
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .push(icon::from_name(section_icon(section)).size(16))
-            .push(
-                widget::container(text::body(self.card_name(section)).wrapping(iced::widget::text::Wrapping::None))
-                    .width(Length::Fill)
-                    .clip(true),
-            );
-        // A script card's settings: its form, where they're made.
-        let open = match section {
-            Section::Script(id) => Some(Message::EditScript(Some(id))),
-            _ => has_settings(section).then_some(Message::Sub(Some(Sub::Card(section)))),
-        };
-        let name: Element<'_, Message> = if let Some(open) = open {
-            let name = name.push(icon::from_name("go-next-symbolic").size(16));
-            tip(
-                button::custom(name)
-                    .class(cosmic::theme::Button::Text)
-                    .padding([6, 8])
-                    .width(Length::Fill)
-                    .on_press(open),
+            .on_move(Message::GripAt)
+            .on_press(Message::DragStart(section, width));
+        let open = card_opens(section);
+        let label = card_label(section, self.card_name(section), open.is_some());
+        let name: Element<'_, Message> = match open {
+            Some(open) => tip(
+                button::custom(label).class(cosmic::theme::Button::Text).padding([6, 8]).width(Length::Fill).on_press(open),
                 T.card_settings,
                 widget::tooltip::Position::Top,
-            )
-        } else {
-            widget::container(name).padding([6, 8]).width(Length::Fill).into()
+            ),
+            None => widget::container(label).padding([6, 8]).width(Length::Fill).into(),
         };
         let mut head = widget::Row::new().spacing(2).align_y(Alignment::Center).push(grip).push(name);
         // The status line holds the button back to here: always shown.
@@ -928,86 +984,26 @@ impl Settings {
                 widget::tooltip::Position::Top,
             ));
         } else {
-            head = head.push(
-                widget::container(text::caption(T.always_shown)).padding([0, 8]).class(cosmic::theme::Container::custom(|theme| {
-                    let on: iced::Color = theme.cosmic().primary(theme.transparent).on.into();
-                    iced::widget::container::Style { text_color: Some(on.scale_alpha(0.6)), ..Default::default() }
-                })),
-            );
+            head = head.push(always_shown());
         }
-        let block = widget::container(head)
-            .padding([4, 6, 4, 4])
-            .width(Length::Fill)
-            .height(Length::Fixed(44.0))
-            .align_y(Alignment::Center)
-            .class(cosmic::theme::Container::custom(move |theme| {
-                let cosmic = theme.cosmic();
-                let primary = cosmic.primary(theme.transparent);
-                let base: iced::Color = if islands { primary.base.into() } else { primary.component.base.into() };
-                iced::widget::container::Style {
-                    background: Some(base.scale_alpha(if dragged { 0.5 } else { 1.0 }).into()),
-                    text_color: Some(primary.on.into()),
-                    icon_color: Some(primary.on.into()),
-                    border: iced::Border {
-                        color: iced::Color::TRANSPARENT,
-                        width: 0.0,
-                        radius: cosmic.corner_radii.radius_m.into(),
-                    },
-                    ..Default::default()
-                }
-            }));
-        let visual: Element<'_, Message> = if target {
-            let pos = |s: Section| self.prefs.sections.iter().position(|x| *x == s);
-            let after = self.drag.is_some_and(|d| self.prefs.column(d) == self.prefs.column(section) && pos(section) > pos(d));
-            let bar = widget::container(widget::space())
-                .width(Length::Fill)
-                .height(Length::Fixed(3.0))
-                .class(cosmic::theme::Container::custom(|theme| {
-                    let cosmic = theme.cosmic();
-                    iced::widget::container::Style {
-                        background: Some(iced::Background::Color(cosmic.accent_color().into())),
-                        border: iced::Border { radius: 2.0.into(), ..Default::default() },
-                        ..Default::default()
-                    }
-                }));
-            let overlay = if after {
-                widget::Column::new().width(Length::Fill).height(Length::Fixed(44.0)).push(widget::space().height(Length::Fill)).push(bar)
-            } else {
-                widget::Column::new().width(Length::Fill).height(Length::Fixed(44.0)).push(bar).push(widget::space().height(Length::Fill))
-            };
-            iced::widget::stack![block, overlay].width(Length::Fill).into()
-        } else {
-            block.into()
-        };
-        if self.drag.is_some() {
-            widget::mouse_area(visual).on_enter(Message::DragOver(Some(Drop::Card(section)))).into()
-        } else {
-            visual
-        }
+        card_frame(head, Length::Fill, islands, if faded { 0.5 } else { 1.0 }, false)
     }
 
-    /// The end of a column, outlined: the accent while a card would go there.
-    fn drop_zone(&self, column: usize, empty: bool) -> Element<'_, Message> {
-        let target = self.drag.is_some() && self.drag_over == Some(Drop::End(column));
-        let zone = widget::container(widget::space())
-            .width(Length::Fill)
-            .height(Length::Fixed(if empty { 96.0 } else { 44.0 }))
-            .class(cosmic::theme::Container::custom(move |theme| {
-                let cosmic = theme.cosmic();
-                iced::widget::container::Style {
-                    border: iced::Border {
-                        color: if target { cosmic.accent_color().into() } else { cosmic.bg_divider().into() },
-                        width: if target { 2.0 } else { 1.0 },
-                        radius: cosmic.corner_radii.radius_m.into(),
-                    },
-                    ..Default::default()
-                }
-            }));
-        if self.drag.is_some() {
-            widget::mouse_area(zone).on_enter(Message::DragOver(Some(Drop::End(column)))).into()
+    /// A card being moved: as in its place, raised, nothing on it to press.
+    fn held_card(&self, section: Section, width: f32) -> Element<'_, Message> {
+        let close: Element<'_, Message> = if section == Section::Status {
+            always_shown()
         } else {
-            zone.into()
-        }
+            widget::container(icon::from_name("window-close-symbolic").size(16)).padding(4).into()
+        };
+        let label = card_label(section, self.card_name(section), card_opens(section).is_some());
+        let head = widget::Row::new()
+            .spacing(2)
+            .align_y(Alignment::Center)
+            .push(card_grip())
+            .push(widget::container(label).padding([6, 8]).width(Length::Fill))
+            .push(close);
+        card_frame(head, Length::Fixed(width), self.prefs.islands, 1.0, true)
     }
 
     /// A page under the chosen one: the way back to it, small, over the
@@ -1956,7 +1952,7 @@ impl Application for Settings {
             sub: None,
             scroll: widget::Id::unique(),
             drag: None,
-            drag_over: None,
+            grip_at: iced::Point::ORIGIN,
             city_search: 0,
             places: Vec::new(),
             more_input: String::new(),
@@ -2037,7 +2033,6 @@ impl Application for Settings {
         self.nav.activate(id);
         self.sub = None;
         self.drag = None;
-        self.drag_over = None;
         self.scroll_top()
     }
 
@@ -2048,7 +2043,6 @@ impl Application for Settings {
             self.end_search();
             self.open_card(action);
             self.drag = None;
-            self.drag_over = None;
             tasks.push(self.scroll_top());
             if self.sub == Some(Sub::Card(Section::Usage)) {
                 tasks.push(self.probe_usage());
@@ -2159,7 +2153,6 @@ impl Application for Settings {
                 if self.sub != Some(Sub::AddCards) {
                     self.sub = Some(Sub::AddCards);
                     self.drag = None;
-                    self.drag_over = None;
                 }
             }
             Message::ScriptForm(field, value) => {
@@ -2323,7 +2316,6 @@ impl Application for Settings {
                 if self.sub != sub {
                     self.sub = sub;
                     self.drag = None;
-                    self.drag_over = None;
                     if sub == Some(Sub::Card(Section::Usage)) {
                         return Task::batch([self.scroll_top(), self.probe_usage()]);
                     }
@@ -2414,21 +2406,29 @@ impl Application for Settings {
                 });
             }
             Message::OpenUrl(url) => crate::host::spawn("xdg-open", &[url.as_str()]),
-            Message::DragStart(section) => {
-                self.drag = Some(section);
-                self.drag_over = Some(Drop::Card(section));
+            Message::GripAt(at) => self.grip_at = at,
+            Message::DragStart(card, width) => {
+                // Held where the grip was pressed: the grip is at the card's
+                // left, in its middle.
+                let grab = iced::Point::new(GRIP_X + self.grip_at.x, (CARD_H - GRIP_H) / 2.0 + self.grip_at.y);
+                let grid = Grid::new(&self.prefs, width);
+                let (column, index) = origin(&self.prefs, card);
+                let at = iced::Point::new(grid.x(column) + grab.x, grid.y(index) + grab.y);
+                self.drag = Some(CardDrag { card, grab, at: Some(at), width });
             }
-            Message::DragOver(to) => {
-                if self.drag.is_some() {
-                    self.drag_over = to;
+            Message::DragMove(at, width) => {
+                if let Some(drag) = &mut self.drag {
+                    drag.at = at;
+                    drag.width = width;
                 }
             }
             Message::DragEnd => {
                 // Let go where it was taken (a click), or outside: nothing moves.
-                if let (Some(card), Some(to)) = (self.drag.take(), self.drag_over.take())
-                    && to != Drop::Card(card)
+                if let Some(drag) = self.drag.take()
+                    && let Some((column, index)) = slot(&self.prefs, &drag)
+                    && (column, index) != origin(&self.prefs, drag.card)
                 {
-                    self.change(|p| drop_card(p, card, to));
+                    self.change(|p| place_card(p, drag.card, column, index));
                 }
             }
             Message::UsageProbe => return self.probe_usage(),
@@ -2476,7 +2476,6 @@ impl Application for Settings {
         if self.sub == Some(Sub::AddCards) && self.hidden().is_empty() {
             self.sub = None;
             self.drag = None;
-            self.drag_over = None;
             return self.scroll_top();
         }
         // The same for the last tile: back to the tiles, where it now is.
@@ -3046,22 +3045,44 @@ fn tip<'a>(
         .into()
 }
 
-/// Moves a card where it was let go: before the card it was over (after
-/// it, when dragged down its own column), or to the end of a column.
-fn drop_card(p: &mut Prefs, card: Section, to: Drop) {
-    let Some(from) = p.sections.iter().position(|s| *s == card) else { return };
-    let column = match to {
-        Drop::Card(other) => p.column(other),
-        Drop::End(column) => column,
-    };
-    let down = match to {
-        Drop::Card(other) => p.column(card) == column && p.sections.iter().position(|s| *s == other) > Some(from),
-        Drop::End(_) => false,
-    };
-    p.sections.remove(from);
-    let at = match to {
-        Drop::Card(other) => p.sections.iter().position(|s| *s == other).map(|i| if down { i + 1 } else { i }),
-        Drop::End(_) => None,
+/// The cards in a column, but for one.
+fn others(p: &Prefs, card: Section, column: usize) -> Vec<Section> {
+    p.sections.iter().copied().filter(|s| *s != card && p.column(*s) == column).collect()
+}
+
+/// A card's column and its place in it.
+fn origin(p: &Prefs, card: Section) -> (usize, usize) {
+    let column = p.column(card);
+    let index = p.sections.iter().filter(|s| p.column(**s) == column).position(|s| *s == card);
+    (column, index.unwrap_or(0))
+}
+
+/// Where a card being moved would land: the column under its middle, and
+/// the place among the others there that its middle is nearest. None while
+/// it's outside the preview.
+fn slot(p: &Prefs, drag: &CardDrag) -> Option<(usize, usize)> {
+    let at = drag.at?;
+    let grid = Grid::new(p, drag.width);
+    let mid_x = at.x - drag.grab.x + grid.column / 2.0;
+    let mid_y = at.y - drag.grab.y + CARD_H / 2.0;
+    let column = ((mid_x - FRAME_PAD + grid.gap_x / 2.0) / (grid.column + grid.gap_x)).floor();
+    let column = column.clamp(0.0, (grid.columns - 1) as f32) as usize;
+    let len = others(p, drag.card, column).len();
+    let index = ((mid_y - FRAME_PAD + grid.gap_y / 2.0) / (CARD_H + grid.gap_y)).floor();
+    Some((column, index.clamp(0.0, len as f32) as usize))
+}
+
+/// A card put in a column, before the one at `index` there (past the end:
+/// after the last).
+fn place_card(p: &mut Prefs, card: Section, column: usize, index: usize) {
+    if !p.sections.contains(&card) {
+        return;
+    }
+    let others = others(p, card, column);
+    p.sections.retain(|s| *s != card);
+    let at = match others.get(index) {
+        Some(next) => p.sections.iter().position(|s| s == next),
+        None => others.last().and_then(|last| p.sections.iter().position(|s| s == last)).map(|i| i + 1),
     };
     match at {
         Some(i) => p.sections.insert(i, card),
@@ -3072,6 +3093,108 @@ fn drop_card(p: &mut Prefs, card: Section, to: Drop) {
         p.placement.retain(|(s, _)| *s != card);
         p.placement.push((card, column as u8));
     }
+}
+
+/// The handle a card in the layout preview is moved by.
+fn card_grip<'a>() -> Element<'a, Message> {
+    let grip = widget::container(icon::from_name("grip-lines-symbolic").size(14)).class(cosmic::theme::Container::custom(move |theme| {
+        let on: iced::Color = theme.cosmic().primary(theme.transparent).on.into();
+        iced::widget::container::Style { icon_color: Some(on.scale_alpha(0.45)), ..Default::default() }
+    }));
+    widget::container(grip).padding([8, 6]).height(Length::Fixed(GRIP_H)).into()
+}
+
+/// A card's icon and name, with the arrow to its settings if it has some.
+fn card_label<'a>(section: Section, name: String, arrow: bool) -> Element<'a, Message> {
+    let row = widget::Row::new()
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .push(icon::from_name(section_icon(section)).size(16))
+        .push(widget::container(text::body(name).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true));
+    if arrow { row.push(icon::from_name("go-next-symbolic").size(16)).into() } else { row.into() }
+}
+
+/// What a card's row opens: its page, or a script card's form.
+fn card_opens(section: Section) -> Option<Message> {
+    match section {
+        Section::Script(id) => Some(Message::EditScript(Some(id))),
+        _ => has_settings(section).then_some(Message::Sub(Some(Sub::Card(section)))),
+    }
+}
+
+/// Where the status line's hide button would be.
+fn always_shown<'a>() -> Element<'a, Message> {
+    widget::container(text::caption(T.always_shown))
+        .padding([0, 8])
+        .class(cosmic::theme::Container::custom(|theme| {
+            let on: iced::Color = theme.cosmic().primary(theme.transparent).on.into();
+            iced::widget::container::Style { text_color: Some(on.scale_alpha(0.6)), ..Default::default() }
+        }))
+        .into()
+}
+
+/// A card in the layout preview, around what's on it. Held: with a shadow
+/// under it.
+fn card_frame<'a>(head: impl Into<Element<'a, Message>>, width: Length, islands: bool, alpha: f32, held: bool) -> Element<'a, Message> {
+    widget::container(head)
+        .padding([4, 6, 4, GRIP_X as u16])
+        .width(width)
+        .height(Length::Fixed(CARD_H))
+        .align_y(Alignment::Center)
+        .class(cosmic::theme::Container::custom(move |theme| {
+            let cosmic = theme.cosmic();
+            let primary = cosmic.primary(theme.transparent);
+            let base: iced::Color = if islands || held { primary.base.into() } else { primary.component.base.into() };
+            iced::widget::container::Style {
+                background: Some(base.scale_alpha(alpha).into()),
+                text_color: Some(primary.on.into()),
+                icon_color: Some(primary.on.into()),
+                border: iced::Border {
+                    color: if held { cosmic.accent_color().into() } else { iced::Color::TRANSPARENT },
+                    width: if held { 1.0 } else { 0.0 },
+                    radius: cosmic.corner_radii.radius_m.into(),
+                },
+                shadow: if held {
+                    iced::Shadow { color: iced::Color::BLACK.scale_alpha(0.35), offset: iced::Vector::new(0.0, 4.0), blur_radius: 12.0 }
+                } else {
+                    iced::Shadow::default()
+                },
+                ..Default::default()
+            }
+        }))
+        .into()
+}
+
+/// Where a card being moved would land, outlined.
+fn landing_gap<'a>() -> Element<'a, Message> {
+    widget::container(widget::space())
+        .width(Length::Fill)
+        .height(Length::Fixed(CARD_H))
+        .class(cosmic::theme::Container::custom(|theme| {
+            let cosmic = theme.cosmic();
+            let accent: iced::Color = cosmic.accent_color().into();
+            iced::widget::container::Style {
+                background: Some(accent.scale_alpha(0.08).into()),
+                border: iced::Border { color: accent, width: 2.0, radius: cosmic.corner_radii.radius_m.into() },
+                ..Default::default()
+            }
+        }))
+        .into()
+}
+
+/// A column with no cards, outlined: somewhere to put one.
+fn empty_column<'a>() -> Element<'a, Message> {
+    widget::container(widget::space())
+        .width(Length::Fill)
+        .height(Length::Fixed(EMPTY_H))
+        .class(cosmic::theme::Container::custom(|theme| {
+            let cosmic = theme.cosmic();
+            iced::widget::container::Style {
+                border: iced::Border { color: cosmic.bg_divider().into(), width: 1.0, radius: cosmic.corner_radii.radius_m.into() },
+                ..Default::default()
+            }
+        }))
+        .into()
 }
 
 fn show(section: Section, on: bool) -> Message {
@@ -3223,29 +3346,48 @@ mod tests {
     }
 
     #[test]
-    fn a_card_dropped_up_goes_before_and_down_goes_after() {
+    fn a_card_placed_in_its_column_goes_before_the_one_there() {
         use Section::*;
         let mut p = prefs(&[Status, Controls, Calendar, Weather], 1);
-        drop_card(&mut p, Weather, Drop::Card(Controls));
+        place_card(&mut p, Weather, 0, 1);
         assert_eq!(p.sections, [Status, Weather, Controls, Calendar]);
-        // Onto the next one down: the two swap.
-        drop_card(&mut p, Weather, Drop::Card(Controls));
+        place_card(&mut p, Weather, 0, 2);
         assert_eq!(p.sections, [Status, Controls, Weather, Calendar]);
-        drop_card(&mut p, Status, Drop::End(0));
+        place_card(&mut p, Status, 0, 3);
         assert_eq!(p.sections, [Controls, Weather, Calendar, Status]);
         assert!(p.placement.is_empty(), "one column: put nowhere");
     }
 
     #[test]
-    fn a_card_dropped_in_another_column_stays_there() {
+    fn a_card_placed_in_another_column_stays_there() {
         use Section::*;
         let mut p = prefs(&[Status, Controls, Calendar, Weather], 2);
         assert_eq!((p.column(Status), p.column(Calendar)), (0, 1));
-        drop_card(&mut p, Weather, Drop::Card(Controls));
+        place_card(&mut p, Weather, 0, 1);
         assert_eq!(p.column(Weather), 0);
         assert_eq!(p.sections, [Status, Weather, Controls, Calendar]);
-        drop_card(&mut p, Status, Drop::End(1));
+        place_card(&mut p, Status, 1, 1);
         assert_eq!(p.column(Status), 1);
         assert_eq!(p.sections.last(), Some(&Status));
+    }
+
+    #[test]
+    fn a_held_card_lands_where_its_middle_is() {
+        use Section::*;
+        let p = prefs(&[Status, Controls, Calendar, Weather], 2);
+        // Two columns of 200, 8 apart, in the padding.
+        let width = 2.0 * FRAME_PAD + 2.0 * 200.0 + 8.0;
+        let grab = iced::Point::new(10.0, 20.0);
+        let drag = |x: f32, y: f32| CardDrag { card: Weather, grab, at: Some(iced::Point::new(x + grab.x, y + grab.y)), width };
+        let grid = Grid::new(&p, width);
+        assert_eq!(grid.column, 200.0);
+        // Where it was: its own place.
+        assert_eq!(slot(&p, &drag(grid.x(1), grid.y(1))), Some(origin(&p, Weather)));
+        // Over the first column, just past the top card's middle: after it.
+        assert_eq!(slot(&p, &drag(grid.x(0) + 30.0, grid.y(0) + CARD_H / 2.0 + 4.0)), Some((0, 1)));
+        // Far below: the end of the column; far out: the nearest column.
+        assert_eq!(slot(&p, &drag(-500.0, 900.0)), Some((0, 2)));
+        assert_eq!(slot(&p, &drag(900.0, -50.0)), Some((1, 0)));
+        assert_eq!(slot(&p, &CardDrag { at: None, ..drag(0.0, 0.0) }), None);
     }
 }
