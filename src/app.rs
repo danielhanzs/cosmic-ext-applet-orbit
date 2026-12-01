@@ -42,6 +42,9 @@ mod pages;
 mod search;
 
 const WIDTH: f32 = 380.0;
+/// Right of the islands, for the scrollbar: its 8 and 4 of air, so it isn't
+/// drawn over the cards. One surface has the room in its own padding.
+const GUTTER: f32 = 12.0;
 /// The popup's content: Tab moves the focus within it, not onto the panel's button.
 const POPUP: &str = "orbit-popup";
 /// Focused when the popup opens from the keyboard shortcut.
@@ -2094,6 +2097,7 @@ impl App {
             .fold(widget::Row::new().spacing(GAP), |row, parts| {
                 row.push(container(stack(parts, islands, dense)).width(Length::Fixed(WIDTH)))
             })
+            .padding(iced::Padding { right: if islands { GUTTER } else { 0.0 }, ..iced::Padding::ZERO })
             .into()
     }
 
@@ -2638,7 +2642,7 @@ impl App {
     /// The main page's width: its columns side by side.
     fn main_width(&self) -> f32 {
         let n = self.columns() as f32;
-        WIDTH * n + GAP * (n - 1.0)
+        WIDTH * n + GAP * (n - 1.0) + if self.prefs.islands { GUTTER } else { 0.0 }
     }
 
     /// The snoozed notifications saved: the others go with the session,
