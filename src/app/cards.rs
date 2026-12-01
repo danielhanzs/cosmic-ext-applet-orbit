@@ -581,6 +581,27 @@ impl App {
         if open { p } else { 1.0 - p }
     }
 
+    /// How far what's under "More" is unfolded.
+    pub(super) fn more_shown(&self) -> f32 {
+        self.openness("more", self.prefs.more_open)
+    }
+
+    /// "More": a slim line naming the cards under it, a click unfolding them.
+    pub(super) fn more_line(&self, tucked: &[Section], shown: f32) -> (Element<'_, Message>, Look) {
+        let name = |section: Section| match section {
+            Section::Script(id) => self.prefs.scripts.iter().find(|c| c.id == id).map_or(T.script_card, |c| c.name.as_str()),
+            _ => section_name(section),
+        };
+        let names = tucked.iter().map(|&s| name(s)).collect::<Vec<_>>().join(" · ");
+        let line = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(text::caption(names).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None))
+            .push(self.chevron(shown));
+        let line = button::custom(line).class(style::flat()).padding([8, 14]).width(Length::Fill).on_press(Message::More);
+        (container(line).clip(true).into(), Look::Flush)
+    }
+
     /// A card's arrow: down when closed, turned up as it opens.
     fn chevron(&self, shown: f32) -> Element<'static, Message> {
         iced::widget::canvas(sky::Chevron { turn: shown }).width(Length::Fixed(16.0)).height(Length::Fixed(16.0)).into()
@@ -2258,7 +2279,7 @@ fn small_button(icon_name: &'static str, tip: String, message: Message) -> Eleme
 
 /// A card's inside as far open as `shown`, 0 to 1: cut off below that much
 /// of `height`, about its own.
-fn fold(body: Element<'_, Message>, shown: f32, height: f32) -> Element<'_, Message> {
+pub(super) fn fold(body: Element<'_, Message>, shown: f32, height: f32) -> Element<'_, Message> {
     if shown >= 1.0 { body } else { container(body).max_height(shown * height).clip(true).into() }
 }
 

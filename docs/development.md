@@ -103,7 +103,8 @@ weather is Vienna's); the AI usage is made up too.
 
 Options:
 - layout: `dropdown`, `side`, `fullscreen`; `islands`, `single`; `1`, `2`,
-  `3` (columns); `medium`, `low` (tile styles)
+  `3` (columns); `medium`, `low` (tile styles); `more` (what's under "More"
+  shown)
 - cards open or added: `calendar`, `weather`, `audio`, `system`, `tasks`,
   `clocks`, `notes`, `docker` (its first stack open), `services`, `ssh`,
   `ports`, `vms`, `usage`;

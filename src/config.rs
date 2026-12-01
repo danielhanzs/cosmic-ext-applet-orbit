@@ -489,6 +489,12 @@ pub struct Prefs {
     pub columns: Option<u8>,
     /// Parts put in another column than their own.
     pub placement: Vec<(Section, u8)>,
+    /// Parts always in view; the others wait under "More", out of sight
+    /// till it's opened (notifications rise above it while there's a new
+    /// one). In one column only: with more, there's room for all.
+    pub pinned: Vec<Section>,
+    /// What's under "More" shown.
+    pub more_open: bool,
     /// Today's next meeting on the panel, from `meeting_ahead` minutes before.
     pub meeting_panel: bool,
     /// A notification as a meeting starts.
@@ -591,6 +597,8 @@ impl Default for Prefs {
             columns: None,
             clocks: Vec::new(),
             placement: Vec::new(),
+            pinned: vec![Section::Status, Section::Controls, Section::Island],
+            more_open: false,
             meeting_panel: true,
             meeting_notify: true,
             meeting_ahead: 10,
@@ -736,6 +744,11 @@ impl Prefs {
         };
         let put = self.placement.iter().find(|(s, _)| *s == section).map(|(_, c)| *c as usize);
         put.unwrap_or(own).min(self.columns() - 1)
+    }
+
+    /// Under "More" (in one column), not always in view.
+    pub fn tucked(&self, section: Section) -> bool {
+        !self.pinned.contains(&section)
     }
 
     pub fn save(&self) {
