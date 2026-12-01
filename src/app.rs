@@ -906,6 +906,15 @@ pub(crate) fn profile_name(profile: &str) -> &'static str {
     }
 }
 
+/// What a power profile does, under its name.
+fn profile_hint(profile: &str) -> &'static str {
+    match profile {
+        "performance" => T.performance_hint,
+        "power-saver" => T.power_saver_hint,
+        _ => T.balanced_hint,
+    }
+}
+
 fn wifi_icon(strength: u8) -> &'static str {
     match strength {
         0..=24 => "network-wireless-signal-weak-symbolic",

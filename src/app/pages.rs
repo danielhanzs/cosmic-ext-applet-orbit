@@ -193,7 +193,7 @@ impl App {
                     column = column.push(self.item(
                         icons::power_profile(profile),
                         profile_name(profile),
-                        None,
+                        Some(profile_hint(profile).to_string()),
                         *profile == self.profiles.active,
                         Some(Message::Profile(profile.clone())),
                     ));

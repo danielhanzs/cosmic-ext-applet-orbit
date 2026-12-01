@@ -763,12 +763,19 @@ pub struct Profiles {
 pub async fn profiles() -> zbus::Result<Profiles> {
     let conn = crate::bus::system().await?;
     let ppd: PowerProfilesProxy = proxy(&conn, None).await?;
-    let available = ppd
+    let mut available: Vec<String> = ppd
         .profiles()
         .await?
         .into_iter()
         .filter_map(|p| String::try_from(p.get("Profile")?.try_clone().ok()?).ok())
         .collect();
+    // In the order COSMIC's battery applet lists them.
+    available.sort_by_key(|p| match p.as_str() {
+        "power-saver" => 0,
+        "balanced" => 1,
+        "performance" => 2,
+        _ => 3,
+    });
     Ok(Profiles { active: ppd.active_profile().await?, available })
 }
 
