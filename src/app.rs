@@ -7,7 +7,6 @@ use std::{
 
 use cosmic::{
     Application, Element, Task, app,
-    cosmic_theme::palette::WithAlpha,
     iced::{self, Alignment, Color, Length, Limits, Subscription, window},
     surface,
     theme,
@@ -2028,7 +2027,7 @@ impl App {
     }
 
     /// A section as shown: padded, flush to its edges (its head lights
-    /// edge to edge on hover), or with a surface of its own (the island).
+    /// edge to edge on hover), or padded less (the island).
     fn section(&self, section: Section) -> Option<(Element<'_, Message>, Look)> {
         Some(match section {
             Section::Status => (self.header(), Look::Padded),
@@ -2039,7 +2038,7 @@ impl App {
             Section::Calendar => (self.calendar_view(), Look::Flush),
             Section::Weather => (self.weather_view(), Look::Flush),
             Section::Notifications => (self.notifications_view(), Look::Flush),
-            Section::Island => (self.island()?, Look::Own),
+            Section::Island => self.island()?,
             Section::Audio => (self.sound_card(), Look::Padded),
             Section::System => (self.system_view(), Look::Padded),
             Section::Tasks => (self.tasks_view(), Look::Padded),
@@ -2798,10 +2797,10 @@ const RELEASES: &str = "https://github.com/danielhanzs/cosmic-ext-applet-orbit/r
 /// A section on its own surface (islands), or as part of the one.
 fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool, dense: bool) -> Element<'a, Message> {
     match (look, islands) {
-        (Look::Own, true) => frost::pane(element).into(),
-        (Look::Own, false) => element,
         (Look::Padded, true) => frost::pane(panel(container(element).padding(if dense { 9 } else { 14 }).into(), WIDTH)).into(),
         (Look::Padded, false) => element,
+        (Look::Slim, true) => frost::pane(panel(container(element).padding(if dense { [7, 9] } else { [10, 14] }).into(), WIDTH)).into(),
+        (Look::Slim, false) => element,
         (Look::Flush, true) => frost::pane(panel(element, WIDTH).padding(0)).into(),
         (Look::Flush, false) => container(element).width(Length::Fill).class(theme::Container::Card).into(),
     }
@@ -2949,7 +2948,8 @@ fn switch(label: &'static str, on: bool, message: fn(bool) -> Message) -> Elemen
 enum Look {
     Padded,
     Flush,
-    Own,
+    /// Padded less: the island, often a line high.
+    Slim,
 }
 
 pub(crate) fn section_name(section: Section) -> &'static str {

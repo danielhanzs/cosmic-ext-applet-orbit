@@ -268,7 +268,7 @@ impl App {
     }
 
     /// What's running that speaks up: the music, who records.
-    pub(super) fn island(&self) -> Option<Element<'_, Message>> {
+    pub(super) fn island(&self) -> Option<(Element<'_, Message>, Look)> {
         let mut column = widget::Column::new().spacing(8);
         let mut any = false;
         if let Some(media) = &self.media {
@@ -388,40 +388,25 @@ impl App {
                     .push(self.pomodoro_controls()),
             );
         }
-        // In the colors phones use: green camera, orange microphone.
+        // A dot in the colors phones use: green camera, yellow microphone.
         let privacy = [
-            (&self.camera, "camera-web-symbolic", "filming", Color::from_rgb(0.3, 0.85, 0.4)),
-            (&self.audio.recording, "audio-input-microphone-symbolic", "recording", Color::from_rgb(1.0, 0.65, 0.2)),
+            (&self.camera, "filming", Color::from_rgb(0.3, 0.85, 0.4)),
+            (&self.audio.recording, "recording", Color::from_rgb(1.0, 0.8, 0.2)),
         ];
-        for (apps, icon_name, what, color) in privacy {
+        for (apps, what, color) in privacy {
             if apps.is_empty() {
                 continue;
             }
             any = true;
             column = column.push(
                 widget::Row::new()
-                    .spacing(8)
+                    .spacing(10)
                     .align_y(Alignment::Center)
-                    .push(icon::from_name(icon_name).size(16))
-                    .push(text::caption(i18n::using(what, apps)).class(theme::Text::Color(color))),
+                    .push(privacy_dot(color))
+                    .push(text::caption(i18n::using(what, apps))),
             );
         }
-        any.then(|| {
-            container(column)
-                .padding([10, 14])
-                .width(Length::Fill)
-                .class(theme::Container::custom(|theme| {
-                    let cosmic = theme.cosmic();
-                    container::Style {
-                        background: Some(Color::from(cosmic.palette.neutral_1.with_alpha(0.9)).into()),
-                        text_color: Some(cosmic.palette.neutral_9.into()),
-                        icon_color: Some(cosmic.palette.neutral_9.into()),
-                        border: iced::Border { radius: cosmic.corner_radii.radius_m.into(), ..Default::default() },
-                        ..Default::default()
-                    }
-                }))
-                .into()
-        })
+        any.then(|| (column.into(), Look::Slim))
     }
 
     /// An event on `day`: when, what and where; a birthday's cake, a
@@ -2331,4 +2316,17 @@ fn dot_style(theme: &cosmic::Theme, on: bool, hovered: bool) -> button::Style {
     style.background = Some(color.into());
     style.border_radius = 3.5.into();
     style
+}
+
+/// The mark of an app recording or filming: a small dot in `color`.
+fn privacy_dot(color: Color) -> Element<'static, Message> {
+    container(widget::space())
+        .width(8)
+        .height(8)
+        .class(theme::Container::custom(move |_| container::Style {
+            background: Some(color.into()),
+            border: iced::Border { radius: 4.0.into(), ..Default::default() },
+            ..Default::default()
+        }))
+        .into()
 }
