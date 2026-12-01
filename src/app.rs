@@ -66,6 +66,10 @@ const FAST: Duration = Duration::from_millis(16);
 const SLOW: Duration = Duration::from_millis(33);
 /// How long what comes in with the popup takes, with some to spare.
 const INTRO: Duration = Duration::from_millis(1100);
+/// How long a card takes to fold open or shut (`openness`), and a frame more.
+const FOLD: Duration = Duration::from_millis(320);
+/// Opened again within this of closing, the popup is there at once.
+const REOPEN: Duration = Duration::from_secs(1);
 /// How long what opening read stays fresh: the icon clicked over and over
 /// doesn't start every read (processes, D-Bus, a Wi-Fi scan) each time.
 const REREAD: Duration = Duration::from_secs(10);
@@ -270,6 +274,9 @@ pub struct App {
     core: app::Core,
     prefs: Prefs,
     popup: Option<window::Id>,
+    /// The popup last closed, and when: still drawn as it was until it's
+    /// gone, not emptied (it'd shrink to nothing for a frame on the way out).
+    closing: Option<(window::Id, Instant)>,
     /// Opened from the keyboard shortcut: the first tile takes the focus.
     keyed: bool,
     opened: Instant,
@@ -1424,13 +1431,32 @@ impl App {
         };
         let id = window::Id::unique();
         self.popup = Some(id);
-        self.opened = Instant::now();
+        // Opened again right after closing (the icon clicked over and over):
+        // there at once, without coming in again. Drawn in software, each
+        // time it comes in costs more than a frame's time, and it falls behind.
+        let again = self.closing.is_some_and(|(_, at)| at.elapsed() < REOPEN);
+        // Past all that comes in (the bell rings until 1.2 s), not the drift.
+        let now = Instant::now();
+        self.opened = if again { now.checked_sub(Duration::from_secs(2)).unwrap_or(now) } else { now };
         self.far_panels = self.read_far_panels();
+        // A new surface: its blur asked for afresh, whatever the last one had.
+        self.frost_epoch += 1;
         // The icon's tooltip goes: libcosmic leaves it under the popup.
         let untip = cosmic::task::message(cosmic::Action::Surface(surface::Action::DestroyTooltipPopup));
         if self.page != Page::Password {
             self.page = Page::Main;
         }
+        // Nothing armed, no error from before, nothing typed.
+        self.confirming = None;
+        self.eject_error = None;
+        self.task_error = None;
+        self.event_error = None;
+        self.query.clear();
+        self.island_outputs = false;
+        // The load from now: not averaged over the time closed.
+        self.sample = None;
+        self.cpu_history.clear();
+        self.net_history.clear();
         self.cheer();
         self.weather_index = 0;
         // The calendar opens on today, whatever month was left shown.
@@ -1612,26 +1638,13 @@ impl App {
         if let Some(stop) = self.discover(false) {
             return Task::batch([stop, self.close()]);
         }
-        if self.page != Page::Password {
-            self.page = Page::Main;
-        }
         self.save_note();
-        // Next time nothing armed, no error from before.
-        self.confirming = None;
-        self.eject_error = None;
-        self.task_error = None;
-        self.event_error = None;
-        // Next time, the load from then: not averaged over the time closed.
-        self.sample = None;
-        self.cpu_history.clear();
-        self.net_history.clear();
         self.keyed = false;
-        self.query.clear();
-        self.island_outputs = false;
-        match self.popup.take() {
-            Some(id) => cosmic::surface::surface_task(surface::action::destroy_popup(id)),
-            None => Task::none(),
-        }
+        // What it shows is left as it is: it's drawn a frame or two more on
+        // the way out. `open` starts the next one afresh.
+        let Some(id) = self.popup.take() else { return Task::none() };
+        self.closing = Some((id, Instant::now()));
+        cosmic::surface::surface_task(surface::action::destroy_popup(id))
     }
 
     // ------------------------------------------------------------ views
@@ -2277,6 +2290,76 @@ impl App {
         }
     }
 
+    /// How often to redraw for what's moving, if anything is: a timer, not
+    /// the window's frames, since those stop coming once nothing asks for a
+    /// redraw and what moved then fell back to the slow rate halfway.
+    ///
+    /// Only time ends it, or a message (each followed by a fresh look at the
+    /// subscriptions), so while this is Some another `Message::Frame` is on
+    /// its way: the popup's blur rides on those (see `frost::collect`).
+    fn frame_rate(&self) -> Option<Duration> {
+        let shown = self.popup.is_some();
+        let animate = self.prefs.animate;
+        let recent = |at: Instant| at.elapsed() < INTRO;
+        let fast = (shown && self.prefs.layout == Layout::Side && self.opened.elapsed() < SLIDE)
+            // The bell on the panel ringing at a new notification, the
+            // battery's zap as it's plugged in; a page sliding in.
+            || (animate
+                && (self.notified.is_some_and(|(_, at)| recent(at))
+                    || self.plugged.is_some_and(|at| at.elapsed() < flourish::ZAP)
+                    || (shown && recent(self.paged))))
+            // What comes in on the main page (cards rising, bars growing,
+            // cards folding), at 60 frames a second.
+            || (shown
+                && animate
+                && self.page == Page::Main
+                && (recent(self.opened)
+                    || recent(self.weather_shown)
+                    || self.toggled.is_some_and(|(_, at)| recent(at))
+                    || self.tapped.is_some_and(|(_, at)| recent(at))
+                    || self.waved.as_ref().is_some_and(|(tiles, at)| at.elapsed().as_secs_f32() < tilefx::wave_length(tiles.len()))
+                    || self.spun.is_some_and(|(_, at)| recent(at))
+                    || self.month_turned.is_some_and(|(_, at)| recent(at))
+                    || self.full.is_some_and(|at| at.elapsed() < flourish::BUMP)
+                    || self.confetti.is_some_and(|at| at.elapsed().as_secs_f32() < sky::CONFETTI)
+                    || (self.usage_reading && self.prefs.sections.contains(&Section::Usage))));
+        let slow = shown
+            && animate
+            && match self.page {
+                // The waves while Bluetooth or Wi-Fi look for devices.
+                Page::Bluetooth => self.bt.discovering,
+                Page::Wifi => self.scanned.is_some_and(|at| at.elapsed() < SCAN),
+                // What drifts after opening, at 30, for a while; with
+                // motion reduced, nothing does.
+                Page::Main => !self.prefs.calm && self.opened.elapsed() < MOTION,
+                _ => false,
+            };
+        // The equalizer, while the music plays: ten frames a second will do.
+        let music = shown
+            && animate
+            && !self.prefs.calm
+            && self.page == Page::Main
+            && self.prefs.sections.contains(&Section::Island)
+            && self.media.as_ref().is_some_and(|m| m.playing);
+        if fast {
+            Some(FAST)
+        } else if slow {
+            Some(SLOW)
+        } else if music {
+            Some(Duration::from_millis(100))
+        } else {
+            None
+        }
+    }
+
+    /// Whether a card is folding open or shut (or a notification into its
+    /// list), so the popup's height is on its way somewhere.
+    fn folding(&self) -> bool {
+        let within = |at: Instant, d: Duration| at.elapsed() < d;
+        self.prefs.animate
+            && (self.toggled.is_some_and(|(_, at)| within(at, FOLD)) || self.notified.is_some_and(|(_, at)| within(at, FOLD + Duration::from_millis(50))))
+    }
+
     /// Each second: the pomodoro's phase, keep awake's end, and a new day.
     fn tick(&mut self) -> app::Task<Message> {
         if self.awake_until.as_ref().is_some_and(|(until, _)| self.now >= *until) {
@@ -2808,6 +2891,7 @@ impl cosmic::Application for App {
             core,
             prefs: Prefs::load(),
             popup: None,
+            closing: None,
             keyed: false,
             opened: Instant::now(),
             read_on_open: None,
@@ -3208,9 +3292,13 @@ impl cosmic::Application for App {
             }
             // Clicked away: what close() does, the popup already gone.
             Message::Closed(id) => {
+                // Dismissed by a click elsewhere: gone already, the rest of
+                // closing still to do.
                 if self.popup == Some(id) {
                     self.popup = None;
-                    return self.close();
+                    let close = self.close();
+                    self.closing = Some((id, Instant::now()));
+                    return close;
                 }
             }
             Message::Page(page) => {
@@ -3829,7 +3917,12 @@ impl cosmic::Application for App {
                 tasks.push(self.tick());
                 return Task::batch(tasks);
             }
-            Message::Frame => {}
+            // The blur's new shape from the frame just drawn, if it moved.
+            Message::Frame => {
+                if let Some(panes) = frost::take_moved(self.frost_epoch) {
+                    return self.update(Message::Frost(panes));
+                }
+            }
             Message::Changed(source) => return self.refresh(source),
             Message::AudioChanged => {
                 // pactl reports in bursts (a slider drag sends dozens): read once.
@@ -4823,46 +4916,8 @@ impl cosmic::Application for App {
         subs.push(iced::time::every(Duration::from_secs(3600)).map(|_| Message::CheckUpdates));
         // ponytail: polls /proc for cameras every 3 s; inotify on /dev/video* if that costs.
         subs.push(iced::time::every(Duration::from_secs(3)).map(|_| Message::CheckCamera));
-        if self.popup.is_some() && self.prefs.layout == Layout::Side && self.opened.elapsed() < SLIDE {
-            subs.push(iced::time::every(FAST).map(|_| Message::Frame));
-        }
-        // The bell on the panel ringing at a new notification; a page sliding in.
-        if self.prefs.animate
-            && (self.notified.is_some_and(|(_, at)| at.elapsed() < INTRO)
-                || self.plugged.is_some_and(|at| at.elapsed() < flourish::ZAP)
-                || (self.popup.is_some() && self.paged.elapsed() < INTRO))
-        {
-            subs.push(iced::time::every(FAST).map(|_| Message::Frame));
-        }
-        // The Bluetooth page's waves, while it looks for devices.
-        if self.popup.is_some() && self.page == Page::Bluetooth && self.prefs.animate && self.bt.discovering {
-            subs.push(iced::time::every(SLOW).map(|_| Message::Frame));
-        }
-        // The Wi-Fi page's waves, while it looks for networks.
-        if self.popup.is_some() && self.page == Page::Wifi && self.prefs.animate && self.scanned.is_some_and(|at| at.elapsed() < SCAN) {
-            subs.push(iced::time::every(SLOW).map(|_| Message::Frame));
-        }
-        if self.popup.is_some() && self.page == Page::Main && self.prefs.animate {
-            // What comes in (cards rising, bars growing) at 60 frames a second;
-            // what drifts after, at 30, for a while.
-            if self.opened.elapsed() < INTRO || self.weather_shown.elapsed() < INTRO || self.toggled.is_some_and(|(_, at)| at.elapsed() < INTRO)
-                || self.tapped.is_some_and(|(_, at)| at.elapsed() < INTRO)
-                || self.waved.as_ref().is_some_and(|(tiles, at)| at.elapsed().as_secs_f32() < tilefx::wave_length(tiles.len()))
-                || self.spun.is_some_and(|(_, at)| at.elapsed() < INTRO)
-                || self.month_turned.is_some_and(|(_, at)| at.elapsed() < INTRO)
-                || self.full.is_some_and(|at| at.elapsed() < flourish::BUMP)
-                || self.confetti.is_some_and(|at| at.elapsed().as_secs_f32() < sky::CONFETTI)
-                || (self.usage_reading && self.prefs.sections.contains(&Section::Usage))
-            {
-                subs.push(iced::time::every(FAST).map(|_| Message::Frame));
-            } else if self.prefs.calm {
-                // Nothing drifts after what came in.
-            } else if self.opened.elapsed() < MOTION {
-                subs.push(iced::time::every(SLOW).map(|_| Message::Frame));
-            } else if self.prefs.sections.contains(&Section::Island) && self.media.as_ref().is_some_and(|m| m.playing) {
-                // The equalizer, while the music plays: ten frames a second will do.
-                subs.push(iced::time::every(Duration::from_millis(100)).map(|_| Message::Frame));
-            }
+        if let Some(every) = self.frame_rate() {
+            subs.push(iced::time::every(every).map(|_| Message::Frame));
         }
         Subscription::batch(subs)
     }
@@ -5126,7 +5181,7 @@ impl cosmic::Application for App {
     }
 
     fn view_window(&self, id: window::Id) -> Element<'_, Message> {
-        if self.popup != Some(id) {
+        if self.popup != Some(id) && self.closing.is_none_or(|(closing, _)| closing != id) {
             return text::body("").into();
         }
         let layout = self.prefs.layout;
@@ -5160,17 +5215,30 @@ impl cosmic::Application for App {
         };
         // Full screen keeps libcosmic's blur of the whole popup.
         let body: Element<'_, Message> =
-            if layout == Layout::Fullscreen { body } else { frost::collect(body, self.frost_epoch, Message::Frost).into() };
+            if layout == Layout::Fullscreen { body } else { frost::collect(body, self.frost_epoch, self.frame_rate().is_some(), Message::Frost).into() };
         let body: Element<'_, Message> = if preview().is_some() { preview_frame(body) } else { body };
         let body = container(body).id(widget::Id::new(POPUP));
         match layout {
-            Layout::Dropdown => cosmic::widget::autosize::autosize(
-                container(body).width(Length::Fixed(width)),
-                widget::Id::new("orbit-autosize"),
-            )
-            // No taller than the popup may be, so what's more scrolls.
-            .limits(Limits::NONE.width(width).min_height(1.0).max_height(self.screen.1 as f32 - self.panel_room() - self.far_panels))
-            .into(),
+            Layout::Dropdown => {
+                let tallest = self.screen.1 as f32 - self.panel_room() - self.far_panels;
+                let mut body = container(body).width(Length::Fixed(width));
+                // While a card folds, the popup holds its tallest and the card
+                // folds inside it, the rest see-through; then it's sized once.
+                // Sized to every frame instead, it's resized every frame: a
+                // round trip to the compositor each (the popup jumps when the
+                // two disagree) and, in software, the whole drawn afresh.
+                if self.folding() {
+                    body = body.height(Length::Fixed(tallest));
+                    // Grown up from a bottom panel: the cards stay by it.
+                    if self.core.applet.anchor == cosmic::applet::cosmic_panel_config::PanelAnchor::Bottom {
+                        body = body.align_y(iced::alignment::Vertical::Bottom);
+                    }
+                }
+                cosmic::widget::autosize::autosize(body, widget::Id::new("orbit-autosize"))
+                    // No taller than the popup may be, so what's more scrolls.
+                    .limits(Limits::NONE.width(width).min_height(1.0).max_height(tallest))
+                    .into()
+            }
             Layout::Side => {
                 let t = (self.opened.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.0);
                 let shift = (1.0 - t).powi(3) * (width + 40.0);

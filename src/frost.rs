@@ -13,7 +13,9 @@
 //! the opening animation move them where drawn. So:
 //!
 //! - [`collect`] wraps the popup's content. On every frame drawn it gathers
-//!   what the [`pane`]s inside report and, when that changed, sends it out.
+//!   what the [`pane`]s inside report and, when that changed, sends it out:
+//!   at once when still, or through [`take_moved`] on the next frame's tick
+//!   while things move (see [`Collect`] for why).
 //! - [`scrolled`] wraps a scrollable. Inside it, widgets are laid out where
 //!   they'd be unscrolled and told the visible part of the content as their
 //!   viewport, so the offset is that viewport's corner less the scrollable's.
@@ -55,10 +57,29 @@ struct Gathering {
     moved: Vector,
 }
 
+/// The blur last asked for and one gathered since, waiting for the next
+/// frame's tick, each with the epoch it's for.
+#[derive(Default)]
+struct Blur {
+    asked: Option<(u64, Vec<Pane>)>,
+    moved: Option<(u64, Vec<Pane>)>,
+}
+
 thread_local! {
     static GATHERING: RefCell<Option<Gathering>> = const { RefCell::new(None) };
+    static BLUR: RefCell<Blur> = RefCell::new(Blur::default());
     /// Where each [`anchor`] was last drawn, by its name.
     static ANCHORS: RefCell<Vec<(&'static str, Rectangle)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Where the panes moved to while frames ticked, if anywhere new since the
+/// blur was last asked for in this `epoch`. Taking it counts as asking.
+pub fn take_moved(epoch: u64) -> Option<Vec<Pane>> {
+    BLUR.with_borrow_mut(|blur| {
+        let (at, panes) = blur.moved.take().filter(|(at, _)| *at == epoch)?;
+        blur.asked = Some((at, panes.clone()));
+        Some(panes)
+    })
 }
 
 impl Gathering {
@@ -235,40 +256,40 @@ type Content<'a, Message, Theme, Renderer> = cosmic::iced::Element<'a, Message, 
 
 /// Gathers where the panes inside are drawn, every frame, and says when it
 /// changed or `epoch` did (for when the blur has to be asked for again).
+///
+/// A message sent while drawing has iced update the app, lay the popup out
+/// again and redraw, all within the one frame. While something moves with
+/// time, that layout is a little further on, the panes have moved again,
+/// and so on until iced gives up (three times over each frame, each with
+/// a blur asked for: slow in software, and the blur a step off what shows).
+/// Worse, the popup's size can change in between, and drawing to a buffer
+/// of the old size panics in tiny-skia. So while `live` (another
+/// `Message::Frame` sure to come), the change waits for that tick instead:
+/// see [`take_moved`].
 pub struct Collect<'a, Message, Theme, Renderer> {
     content: Content<'a, Message, Theme, Renderer>,
     epoch: u64,
+    live: bool,
     on_change: Box<dyn Fn(Vec<Pane>) -> Message + 'a>,
 }
 
 pub fn collect<'a, Message, Theme, Renderer>(
     content: impl Into<Content<'a, Message, Theme, Renderer>>,
     epoch: u64,
+    live: bool,
     on_change: impl Fn(Vec<Pane>) -> Message + 'a,
 ) -> Collect<'a, Message, Theme, Renderer> {
-    Collect { content: content.into(), epoch, on_change: Box::new(on_change) }
+    Collect { content: content.into(), epoch, live, on_change: Box::new(on_change) }
 }
 
-/// What [`Collect`] last sent.
-#[derive(Default)]
-struct Sent(Option<(u64, Vec<Pane>)>);
-
 impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Collect<'_, Message, Theme, Renderer> {
-    // Its own state, and the content's tree under it.
+    // No state of its own (that's in BLUR), only the content's tree under it.
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
     }
 
     fn size_hint(&self) -> Size<Length> {
         self.content.as_widget().size_hint()
-    }
-
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Sent>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(Sent::default())
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -318,10 +339,22 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         let outer = GATHERING.replace(Some(Gathering::default()));
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
         let panes = GATHERING.replace(outer).map(|g| g.panes).unwrap_or_default();
-        let sent = tree.state.downcast_mut::<Sent>();
-        if sent.0.as_ref().is_none_or(|(epoch, last)| *epoch != self.epoch || *last != panes) {
-            shell.publish((self.on_change)(panes.clone()));
-            sent.0 = Some((self.epoch, panes));
+        let gathered = (self.epoch, panes);
+        let publish = BLUR.with_borrow_mut(|blur| {
+            if blur.asked.as_ref() == Some(&gathered) {
+                blur.moved = None;
+                None
+            } else if self.live {
+                blur.moved = Some(gathered);
+                None
+            } else {
+                blur.moved = None;
+                blur.asked = Some(gathered.clone());
+                Some(gathered.1)
+            }
+        });
+        if let Some(panes) = publish {
+            shell.publish((self.on_change)(panes));
         }
     }
 
