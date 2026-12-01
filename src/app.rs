@@ -2641,9 +2641,10 @@ impl App {
         WIDTH * n + GAP * (n - 1.0)
     }
 
-    /// The notifications saved, the snoozed with them.
+    /// The snoozed notifications saved: the others go with the session,
+    /// as COSMIC's do.
     fn keep_notifications(&self) {
-        notifications::save(self.notifications.iter().chain(&self.snoozed));
+        notifications::save(&self.snoozed);
     }
 
     /// Takes away an app's notifications (`None`: all), and lets the daemon
@@ -4398,11 +4399,6 @@ impl cosmic::Application for App {
                         self.notifications.retain(|n| n.restored || n.id != id);
                         self.snoozed.retain(|n| n.restored || n.id != id);
                     }
-                    // Swiped off its popup: kept here, as phones keep them.
-                    notifications::Event::Dismissed(id) => {
-                        tracing::debug!("notification {id} swiped off its popup, kept");
-                        return Task::none();
-                    }
                 }
                 self.keep_notifications();
             }
@@ -4452,18 +4448,8 @@ impl cosmic::Application for App {
                 self.group_toggled = Some(app);
             }
             Message::NotificationsLoaded(_) if private() => {}
-            Message::NotificationsLoaded(kept) => {
-                let (snoozed, mut kept): (Vec<_>, Vec<_>) = kept
-                    .into_iter()
-                    .filter(|n| !self.prefs.muted_apps.contains(&n.app))
-                    .partition(|n| n.snoozed_until.is_some());
-                self.snoozed.extend(snoozed);
-                for n in &mut kept {
-                    n.key = self.next_key();
-                }
-                // Live ones that came meanwhile stay first.
-                self.notifications.extend(kept);
-                self.notifications.truncate(50);
+            Message::NotificationsLoaded(snoozed) => {
+                self.snoozed.extend(snoozed.into_iter().filter(|n| !self.prefs.muted_apps.contains(&n.app)));
             }
             Message::ToggleNotifications => {
                 self.toggled = Some(("notifications", Instant::now()));

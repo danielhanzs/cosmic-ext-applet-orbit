@@ -6,9 +6,13 @@
 //! The panel gives applets marked `X-NotificationsApplet` a socket to the
 //! daemon in `COSMIC_NOTIFICATIONS`; new notifications come through it. They
 //! are dismissed through the usual `org.freedesktop.Notifications`.
+//!
+//! As in COSMIC's own applet, the center holds what the daemon does: one
+//! closed anywhere (its popup, its app, here) is gone, and none outlive the
+//! session but those put off till later.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     os::unix::io::{FromRawFd, RawFd},
     time::SystemTime,
 };
@@ -75,9 +79,6 @@ pub fn groups(list: &[Notification]) -> Vec<Vec<&Notification>> {
     groups
 }
 
-/// Notifications older than this are not brought back after a restart.
-const KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
-
 fn history_file() -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
@@ -87,7 +88,7 @@ fn history_file() -> Option<std::path::PathBuf> {
     Some(dir.join(crate::APP_ID).join("notifications.json"))
 }
 
-/// The notifications kept from the last run.
+/// The snoozed notifications kept from the last run.
 pub fn load() -> Vec<Notification> {
     let Some(file) = history_file() else {
         return Vec::new();
@@ -96,7 +97,7 @@ pub fn load() -> Vec<Notification> {
         return Vec::new();
     };
     let mut notifications: Vec<Notification> = serde_json::from_slice(&data).unwrap_or_default();
-    notifications.retain(|n| n.snoozed_until.is_some() || n.time.elapsed().is_ok_and(|age| age < KEEP));
+    notifications.retain(|n| n.snoozed_until.is_some());
     for notification in &mut notifications {
         notification.restored = true;
         notification.actions.clear();
@@ -135,15 +136,10 @@ pub fn save<'a>(notifications: impl IntoIterator<Item = &'a Notification>) {
 #[derive(Clone, Debug)]
 pub enum Event {
     New(Notification),
-    /// Gone: opened, or closed by its app or from here.
+    /// Gone: opened, closed on its popup, by its app or from here. A popup
+    /// that times out closes nothing: its notification stays.
     Closed(u32),
-    /// Its popup closed by hand. It stays, as a heads-up swiped away on
-    /// Android does, but the daemon has let go of it.
-    Dismissed(u32),
 }
-
-/// `NotificationClosed`'s reason when its app closed it.
-const CLOSED_BY_APP: u32 = 3;
 
 #[zbus::proxy(
     default_service = "com.system76.NotificationsApplet",
@@ -177,16 +173,6 @@ trait Notifications {
 
     #[zbus(signal)]
     fn notification_closed(&self, id: u32, reason: u32) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    fn action_invoked(&self, id: u32, action_key: &str) -> zbus::Result<()>;
-}
-
-/// What the daemon and the bus tell, before it makes an event.
-enum Signal {
-    New(Notification),
-    Invoked(u32),
-    Closed(u32, u32),
 }
 
 /// The connection to the daemon, if the panel gave us one.
@@ -218,10 +204,9 @@ pub fn subscription() -> Subscription<Event> {
             let Ok(freedesktop) = NotificationsProxy::new(&session).await else {
                 return futures::future::pending().await;
             };
-            let (Ok(notify), Ok(closed), Ok(invoked)) = (
+            let (Ok(notify), Ok(closed)) = (
                 daemon.receive_notify().await,
                 freedesktop.receive_notification_closed().await,
-                freedesktop.receive_action_invoked().await,
             ) else {
                 return futures::future::pending().await;
             };
@@ -239,7 +224,7 @@ pub fn subscription() -> Subscription<Event> {
                     Some(Value::Str(value)) => Some(value.to_string()),
                     _ => None,
                 };
-                Some(Signal::New(Notification {
+                Some(Event::New(Notification {
                     id: args.id,
                     app: args.app_name.to_owned(),
                     icon: {
@@ -265,41 +250,16 @@ pub fn subscription() -> Subscription<Event> {
                 }))
             });
             let closed = closed.filter_map(|signal| async move {
-                let args = signal.args().ok()?;
-                Some(Signal::Closed(args.id, args.reason))
+                Some(Event::Closed(signal.args().ok()?.id))
             });
-            let invoked = invoked.filter_map(|signal| async move {
-                Some(Signal::Invoked(signal.args().ok()?.id))
-            });
-            let mut signals =
-                futures::stream::select_all([notify.boxed(), closed.boxed(), invoked.boxed()]);
-            let mut opened = HashSet::new();
-            while let Some(signal) = signals.next().await {
-                let Some(event) = event(&mut opened, signal) else {
-                    continue;
-                };
+            let mut events = futures::stream::select(notify.boxed(), closed.boxed());
+            while let Some(event) = events.next().await {
                 if output.send(event).await.is_err() {
                     return;
                 }
             }
             futures::future::pending().await
         })
-    })
-}
-
-/// What a signal means here. A click on a popup runs its action, then
-/// closes it as the user would: those opened go, the others stay.
-fn event(opened: &mut HashSet<u32>, signal: Signal) -> Option<Event> {
-    Some(match signal {
-        Signal::New(notification) => Event::New(notification),
-        Signal::Invoked(id) => {
-            opened.insert(id);
-            return None;
-        }
-        // Gone for good when opened, or closed by its app; a popup that
-        // timed out or was swiped away leaves it in the center.
-        Signal::Closed(id, reason) if opened.remove(&id) || reason == CLOSED_BY_APP => Event::Closed(id),
-        Signal::Closed(id, _) => Event::Dismissed(id),
     })
 }
 
@@ -487,22 +447,6 @@ mod tests {
             "Ready: claude.ai & more"
         );
         assert_eq!(plain("I <3 you, if a < b"), "I <3 you, if a < b");
-    }
-
-    #[test]
-    fn popups_closed() {
-        let mut opened = HashSet::new();
-        let mut close = |signal| event(&mut opened, signal);
-        // Closed by hand on its popup: kept.
-        assert!(matches!(close(Signal::Closed(1, 2)), Some(Event::Dismissed(1))));
-        // Clicked: its action, then closed twice, as cosmic-notifications does.
-        assert!(close(Signal::Invoked(2)).is_none());
-        assert!(matches!(close(Signal::Closed(2, 2)), Some(Event::Closed(2))));
-        assert!(matches!(close(Signal::Closed(2, 2)), Some(Event::Dismissed(2))));
-        // Closed by its app: gone.
-        assert!(matches!(close(Signal::Closed(3, 3)), Some(Event::Closed(3))));
-        // Its popup timed out: kept.
-        assert!(matches!(close(Signal::Closed(4, 1)), Some(Event::Dismissed(4))));
     }
 
     fn note(app: &str, secs: u64) -> Notification {

@@ -1105,7 +1105,7 @@ impl App {
                 widget::Row::new()
                     .spacing(8)
                     .align_y(Alignment::Center)
-                    .push(notification_icon(newest, 16))
+                    .push_maybe(notification_icon(newest, 16))
                     .push(text::body(app).font(cosmic::font::bold()).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None))
                     .push(text::caption(group.len().to_string()))
                     .push(small_button("notification-disabled-symbolic", i18n::using("mute-app", &[newest.app.clone()]), Message::NotificationMute(newest.app.clone())))
@@ -1134,16 +1134,18 @@ impl App {
             .map(|t| t.to_zoned(jiff::tz::TimeZone::system()))
             .map(|z| if z.date() == self.now.date() { i18n::clock(z.time()) } else { i18n::short_date(z.date()) })
             .unwrap_or_default();
-        let mut info = widget::Column::new()
-            .push(
-                widget::Row::new()
-                    .spacing(6)
-                    .push(text::caption(n.app.as_str()).width(Length::Fill))
-                    .push(text::caption(when)),
-            )
-            .push(text::body(n.summary.as_str()).font(cosmic::font::bold()));
+        // Laid out as in COSMIC's applet: its icon (if it has one), app and
+        // time on a line with the buttons; what it says below.
+        let mut head = widget::Row::new().spacing(8).align_y(Alignment::Center);
+        if let Some(icon) = notification_icon(n, 16) {
+            head = head.push(icon);
+        }
+        head = head
+            .push(text::caption(n.app.as_str()).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None))
+            .push(text::caption(when));
+        let mut info = widget::Column::new().push(text::body(n.summary.as_str()).width(Length::Fill));
         if !n.body.is_empty() {
-            info = info.push(text::caption(n.body.as_str()));
+            info = info.push(text::caption(n.body.as_str()).width(Length::Fill));
         }
         // Its app's own actions; a kept one's are the daemon's no more.
         let actions = n
@@ -1155,18 +1157,12 @@ impl App {
                 row.push(button::text(label.as_str()).height(24).padding([0, 6]).on_press(Message::NotificationAction(n.key, key.clone())))
             });
         info = info.push(actions);
-        let mut buttons = widget::Row::new().push(small_button("alarm-symbolic", T.snooze_hour.to_string(), Message::NotificationSnooze(n.key)));
+        let mut buttons = widget::Row::new().align_y(Alignment::Center).push(small_button("alarm-symbolic", T.snooze_hour.to_string(), Message::NotificationSnooze(n.key)));
         if alone && !n.app.is_empty() {
             buttons = buttons.push(small_button("notification-disabled-symbolic", i18n::using("mute-app", &[n.app.clone()]), Message::NotificationMute(n.app.clone())));
         }
         buttons = buttons.push(button::icon(icon::from_name("window-close-symbolic")).padding(2).on_press(Message::NotificationDismiss(n.key)));
-        let card = button::custom(
-            widget::Row::new()
-                .spacing(10)
-                .push(notification_icon(n, 24))
-                .push(container(info).width(Length::Fill))
-                .push(buttons),
-        )
+        let card = button::custom(widget::Column::new().spacing(2).push(head.push(buttons)).push(info))
         .class(style::flat())
         .padding(8)
         .width(Length::Fill)
@@ -2243,15 +2239,16 @@ fn equalizer(t: f32) -> Element<'static, Message> {
         .into()
 }
 
-/// A notification's icon: its app's, or the file it came with.
-fn notification_icon(n: &Notification, size: u16) -> Element<'_, Message> {
-    if n.icon.starts_with('/') {
+/// A notification's icon: its app's, or the file it came with. None
+/// without: COSMIC shows no stand-in.
+fn notification_icon(n: &Notification, size: u16) -> Option<Element<'_, Message>> {
+    Some(if n.icon.starts_with('/') {
         widget::image(n.icon.as_str()).width(size).height(size).into()
     } else if n.icon.is_empty() {
-        icon::from_name("dialog-information-symbolic").size(size).into()
+        return None;
     } else {
         icon::from_name(n.icon.as_str()).size(size).into()
-    }
+    })
 }
 
 /// A small icon button on a row, its name on hover.
