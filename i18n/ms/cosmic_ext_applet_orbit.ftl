@@ -243,6 +243,7 @@ available-networks = Rangkaian tersedia
 other-devices = Peranti lain
 popup = Tetingkap timbul
 add-cards = Tambah kad
+add-tiles = Tambah jubin
 animations-hint = Gerakan semasa tetingkap timbul dibuka.
 panel-icons-hint = Jubin tetapan pantas yang muncul pada panel.
 weather-panel-hint = Suhu dan keadaan semasa.

@@ -243,6 +243,7 @@ available-networks = Kullanılabilir ağlar
 other-devices = Diğer aygıtlar
 popup = Açılır pencere
 add-cards = Kart ekle
+add-tiles = Kutucuk ekle
 animations-hint = Açılır pencere açılırken hareket.
 panel-icons-hint = Panelde hangi hızlı ayar kutucuklarının görüneceği.
 weather-panel-hint = Güncel sıcaklık ve hava durumu.

@@ -243,6 +243,7 @@ available-networks = ലഭ്യമായ നെറ്റ്‌വർക്ക�
 other-devices = മറ്റ് ഉപകരണങ്ങൾ
 popup = പോപ്പ്അപ്പ്
 add-cards = കാർഡുകൾ ചേർക്കുക
+add-tiles = ടൈലുകൾ ചേർക്കുക
 animations-hint = പോപ്പ്അപ്പ് തുറക്കുമ്പോഴുള്ള ചലനം.
 panel-icons-hint = ഏതൊക്കെ ദ്രുത ക്രമീകരണ ടൈലുകൾ പാനലിൽ കാണിക്കണം.
 weather-panel-hint = നിലവിലെ താപനിലയും കാലാവസ്ഥയും.

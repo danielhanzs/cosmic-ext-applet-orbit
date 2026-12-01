@@ -243,6 +243,7 @@ available-networks = Líonraí ar fáil
 other-devices = Gléasanna eile
 popup = Preabfhuinneog
 add-cards = Cuir cártaí leis
+add-tiles = Cuir tíleanna leis
 animations-hint = Gluaiseacht nuair a osclaíonn an phreabfhuinneog.
 panel-icons-hint = Na tíleanna mearshocruithe a thaispeántar ar an bpainéal.
 weather-panel-hint = An teocht agus an aimsir faoi láthair.

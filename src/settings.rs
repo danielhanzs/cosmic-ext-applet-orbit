@@ -79,6 +79,35 @@ pub enum Sub {
     Card(Section),
     /// The cards not on the popup, to put there.
     AddCards,
+    /// Under the controls card's: the tiles not on it, to put there.
+    AddTiles,
+    /// Under the controls card's: how its tiles show they're on.
+    TileStyle,
+    /// Under the controls card's: the user's own tiles.
+    YourTiles,
+    /// Under the controls card's: scenes.
+    Scenes,
+}
+
+impl Sub {
+    fn title(self) -> &'static str {
+        match self {
+            Sub::Card(section) => section_name(section),
+            Sub::AddCards => T.add_cards,
+            Sub::AddTiles => T.add_tiles,
+            Sub::TileStyle => T.tile_style,
+            Sub::YourTiles => T.your_tiles,
+            Sub::Scenes => T.scenes,
+        }
+    }
+
+    /// The page above: back goes to it, not to the side's.
+    fn up(self) -> Option<Sub> {
+        match self {
+            Sub::AddTiles | Sub::TileStyle | Sub::YourTiles | Sub::Scenes => Some(Sub::Card(Section::Controls)),
+            _ => None,
+        }
+    }
 }
 
 /// A change to the settings, as made on the saved ones.
@@ -984,20 +1013,18 @@ impl Settings {
     /// A page under the chosen one: the way back to it, small, over the
     /// title, as COSMIC Settings has it.
     fn sub_page(&self, sub: Sub) -> Element<'_, Message> {
-        let title = match sub {
-            Sub::Card(section) => section_name(section),
-            Sub::AddCards => T.add_cards,
-        };
+        let title = sub.title();
+        let above = sub.up().map_or(self.page().title(), Sub::title);
         let back = button::custom(
             widget::Row::new()
                 .spacing(4)
                 .align_y(Alignment::Center)
                 .push(icon::from_name("go-previous-symbolic").size(16))
-                .push(text::body(self.page().title())),
+                .push(text::body(above)),
         )
         .class(cosmic::theme::Button::Link)
         .padding(0)
-        .on_press(Message::Sub(None));
+        .on_press(Message::Sub(sub.up()));
         let header = widget::Column::new().spacing(6).push(back).push(text::title3(title));
         let mut column = vec![header.into()];
         match sub {
@@ -1039,7 +1066,7 @@ impl Settings {
             }
             Sub::Card(Section::Controls) => {
                 column.push(text::caption(T.card_controls_hint).into());
-                column.push(self.tiles_page());
+                column.extend(self.tiles_page());
             }
             Sub::Card(Section::Notifications) => {
                 column.push(text::caption(T.muted_apps_hint).into());
@@ -1051,37 +1078,132 @@ impl Settings {
             }
             Sub::Card(_) => {}
             Sub::AddCards => column.extend(self.add_cards()),
+            Sub::AddTiles => column.push(self.add_tiles()),
+            Sub::TileStyle => column.push(settings::section().add(self.tile_style_cards()).into()),
+            Sub::YourTiles => {
+                column.push(text::caption(T.your_tiles_hint).into());
+                column.push(self.custom_tiles());
+            }
+            Sub::Scenes => {
+                column.push(text::caption(T.scenes_hint).into());
+                column.push(self.scenes());
+            }
         }
         settings::view_column(column).into()
     }
 
-    /// The controls card's: how its tiles show whether they're on.
-    /// The tiles: their style; the grid as it lays out on the popup (drag
-    /// to move, click to make wide or small, − to take off); the others to
-    /// add; and the user's own, with installed launchers offered.
-    fn tiles_page(&self) -> Element<'_, Message> {
-        let style = settings::section().title(T.tile_style).add(self.tile_style_cards());
-        let name = |tile: Tile| -> String {
-            match tile {
-                Tile::Custom(id) => self.custom.iter().find(|c| c.id == id).map_or(String::new(), |c| c.name.clone()),
-                Tile::Scene(id) => self.prefs.scenes.iter().find(|s| s.id == id).map_or(String::new(), |s| s.name.clone()),
-                _ => tile.name().to_string(),
-            }
+    /// A tile's name: the user's own and scenes by theirs.
+    fn tile_name(&self, tile: Tile) -> String {
+        match tile {
+            Tile::Custom(id) => self.custom.iter().find(|c| c.id == id).map_or(String::new(), |c| c.name.clone()),
+            Tile::Scene(id) => self.prefs.scenes.iter().find(|s| s.id == id).map_or(String::new(), |s| s.name.clone()),
+            _ => tile.name().to_string(),
+        }
+    }
+
+    /// A tile's icon: the user's own and scenes by theirs, when set.
+    fn tile_icon(&self, tile: Tile) -> icon::Handle {
+        let own = match tile {
+            Tile::Custom(id) => self.custom.iter().find(|c| c.id == id).map(|c| c.icon.trim()),
+            Tile::Scene(id) => self.prefs.scenes.iter().find(|s| s.id == id).map(|s| s.icon.trim()),
+            _ => None,
         };
-        let glyph = |tile: Tile| -> icon::Handle {
-            match tile {
-                Tile::Custom(id) => match self.custom.iter().find(|c| c.id == id).map(|c| c.icon.trim()).filter(|i| !i.is_empty()) {
-                    Some(icon_name) => icon::from_name(icon_name.to_string()).handle(),
-                    None => tile.glyph(),
-                },
-                Tile::Scene(id) => match self.prefs.scenes.iter().find(|s| s.id == id).map(|s| s.icon.trim()).filter(|i| !i.is_empty()) {
-                    Some(icon_name) => icon::from_name(icon_name.to_string()).handle(),
-                    None => tile.glyph(),
-                },
-                _ => tile.glyph(),
-            }
+        match own.filter(|i| !i.is_empty()) {
+            Some(icon_name) => icon::from_name(icon_name.to_string()).handle(),
+            None => tile.glyph(),
+        }
+    }
+
+    /// The controls card's: first the short rows to how its tiles show
+    /// they're on, the user's own and scenes; then the shown tiles as they
+    /// lay out on the popup (drag to move, click to resize, − to hide), the
+    /// way to the others above them. The rows go first so the grid can't
+    /// bury them, and each opens a page of its own, so this one stays short.
+    fn tiles_page(&self) -> Vec<Element<'_, Message>> {
+        let style = match self.prefs.tile_style {
+            TileStyle::High => T.style_high,
+            TileStyle::Medium => T.style_medium,
+            TileStyle::Low => T.style_low,
         };
-        // The grid, as on the popup: four columns, wide tiles taking two.
+        // A few names, or what the page is for while there are none.
+        let few = |names: Vec<&str>, hint: &str| -> String {
+            if names.is_empty() {
+                return hint.to_string();
+            }
+            let mut shown: Vec<&str> = names.iter().copied().take(3).collect();
+            if names.len() > 3 {
+                shown.push("…");
+            }
+            shown.join(", ")
+        };
+        let yours = few(self.custom.iter().map(|c| c.name.as_str()).collect(), T.your_tiles_hint);
+        let scenes = few(self.prefs.scenes.iter().map(|s| s.name.as_str()).collect(), T.scenes_hint);
+        let rows = settings::section()
+            .add(go_next(T.tile_style, Some(style.to_string()), "preferences-appearance-symbolic", Sub::TileStyle))
+            .add(go_next(T.your_tiles, Some(yours), "utilities-terminal-symbolic", Sub::YourTiles))
+            .add(go_next(T.scenes, Some(scenes), SCENE_ICONS[0], Sub::Scenes));
+        // Above the grid, the hint and the way to the hidden tiles (when
+        // there are any); below it, the rarer reset.
+        let mut top = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(widget::container(text::caption(T.edit_hint)).width(Length::Fill));
+        if !self.hidden_tiles().is_empty() {
+            top = top.push(
+                button::standard(T.add_tiles)
+                    .leading_icon(icon::from_name("list-add-symbolic"))
+                    .on_press(Message::Sub(Some(Sub::AddTiles))),
+            );
+        }
+        let reset = widget::Row::new()
+            .push(widget::space().width(Length::Fill))
+            .push(button::text(T.reset).leading_icon(icon::from_name("edit-undo-symbolic")).on_press(Message::ResetTiles));
+        vec![rows.into(), settings::section().title(T.tiles).add(top).add(self.shown_tiles()).add(reset).into()]
+    }
+
+    /// The tiles not on the popup: all the others, the user's own and
+    /// scenes among them.
+    fn hidden_tiles(&self) -> Vec<Tile> {
+        Tile::ALL
+            .into_iter()
+            .chain(self.custom.iter().map(|c| Tile::Custom(c.id)))
+            .chain(self.prefs.scenes.iter().map(|s| Tile::Scene(s.id)))
+            .filter(|t| !self.prefs.tiles.contains(t))
+            .collect()
+    }
+
+    /// The tiles not on the popup, each as it looks there with a + to add it,
+    /// its name under it.
+    fn add_tiles(&self) -> Element<'_, Message> {
+        let cells = self
+            .hidden_tiles()
+            .into_iter()
+            .map(|tile| {
+                let add = button::custom(
+                    widget::Row::new()
+                        .spacing(4)
+                        .align_y(Alignment::Center)
+                        .push(icon::icon(self.tile_icon(tile)).size(18))
+                        .push(icon::from_name("list-add-symbolic").size(12)),
+                )
+                .class(crate::style::tile(false))
+                .padding([12, 14])
+                .on_press(Message::ShowTile(tile, true));
+                widget::Column::new()
+                    .spacing(4)
+                    .width(Length::Fixed(104.0))
+                    .align_x(Alignment::Center)
+                    .push(add)
+                    .push(text::caption(self.tile_name(tile)).align_x(iced::alignment::Horizontal::Center))
+                    .into()
+            })
+            .collect();
+        widget::flex_row(cells).row_spacing(12).column_spacing(8).into()
+    }
+
+    /// The shown tiles, four columns wide as on the popup, wide ones
+    /// taking two.
+    fn shown_tiles(&self) -> Element<'_, Message> {
         let mut grid = widget::Column::new().spacing(8);
         for row in crate::app::rows(&self.prefs.tiles, &self.prefs.small) {
             let mut line = widget::Row::new().spacing(8);
@@ -1090,12 +1212,12 @@ impl Settings {
                 let small = self.prefs.small.contains(&tile);
                 let width = if small { 1 } else { 2 };
                 used += width;
-                let mut inner = widget::Row::new().spacing(8).align_y(Alignment::Center).push(icon::icon(glyph(tile)).size(18));
+                let mut inner = widget::Row::new().spacing(8).align_y(Alignment::Center).push(icon::icon(self.tile_icon(tile)).size(18));
                 inner = if small {
                     inner.push(widget::space().width(Length::Fill))
                 } else {
                     inner.push(
-                        widget::container(text::body(name(tile)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true),
+                        widget::container(text::body(self.tile_name(tile)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true),
                     )
                 };
                 inner = inner.push(
@@ -1141,60 +1263,12 @@ impl Settings {
             }
             grid = grid.push(line);
         }
-        let layout = settings::section()
-            .title(T.tiles)
-            .add(
-                widget::Row::new()
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .push(text::caption(T.edit_hint).width(Length::Fill))
-                    .push(button::standard(T.reset).leading_icon(icon::from_name("edit-undo-symbolic")).on_press(Message::ResetTiles)),
-            )
-            .add(grid);
-        // The others, to add.
-        let hidden: Vec<Tile> = Tile::ALL
-            .into_iter()
-            .chain(self.custom.iter().map(|c| Tile::Custom(c.id)))
-            .chain(self.prefs.scenes.iter().map(|s| Tile::Scene(s.id)))
-            .filter(|t| !self.prefs.tiles.contains(t))
-            .collect();
-        let mut add = settings::section().title(T.add);
-        for four in hidden.chunks(4) {
-            let mut line = widget::Row::new().spacing(8);
-            for tile in four {
-                let cell = widget::Column::new()
-                    .spacing(4)
-                    .align_x(Alignment::Center)
-                    .push(
-                        button::custom(
-                            widget::Row::new()
-                                .spacing(4)
-                                .align_y(Alignment::Center)
-                                .push(icon::icon(glyph(*tile)).size(18))
-                                .push(icon::from_name("list-add-symbolic").size(12)),
-                        )
-                        .class(crate::style::tile(false))
-                        .padding([12, 14])
-                        .on_press(Message::ShowTile(*tile, true)),
-                    )
-                    .push(text::caption(name(*tile)).align_x(iced::alignment::Horizontal::Center));
-                line = line.push(widget::container(cell).center_x(Length::FillPortion(1)));
-            }
-            for _ in four.len()..4 {
-                line = line.push(widget::space().width(Length::FillPortion(1)));
-            }
-            add = add.add(line);
-        }
-        let mut column = widget::Column::new().spacing(24).push(style).push(layout);
-        if !hidden.is_empty() {
-            column = column.push(add);
-        }
-        column.push(self.custom_tiles()).push(self.scenes()).into()
+        grid.into()
     }
 
     /// Scenes: each to change, a new one, a few to start from.
     fn scenes(&self) -> Element<'_, Message> {
-        let mut section = settings::section().title(T.scenes).add(text::caption(T.scenes_hint));
+        let mut section = settings::section();
         if let Some(form) = &self.scene_form {
             // Each change sends the whole form, changed.
             let edit = |f: fn(&mut Scene, usize)| {
@@ -1332,7 +1406,7 @@ impl Settings {
 
     /// The user's own tiles: each to change, a new one, launchers to add.
     fn custom_tiles(&self) -> Element<'_, Message> {
-        let mut section = settings::section().title(T.your_tiles).add(text::caption(T.your_tiles_hint));
+        let mut section = settings::section();
         if let Some(form) = &self.custom_form {
             let field = |label: &'static str, hint: &'static str, value: &str, which: CustomField| {
                 widget::Column::new()
@@ -2393,6 +2467,11 @@ impl Application for Settings {
             self.sub = None;
             self.drag = None;
             self.drag_over = None;
+            return self.scroll_top();
+        }
+        // The same for the last tile: back to the tiles, where it now is.
+        if self.sub == Some(Sub::AddTiles) && self.hidden_tiles().is_empty() {
+            self.sub = Some(Sub::Card(Section::Controls));
             return self.scroll_top();
         }
         Task::none()

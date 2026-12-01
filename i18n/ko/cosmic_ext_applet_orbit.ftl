@@ -243,6 +243,7 @@ available-networks = 사용 가능한 네트워크
 other-devices = 기타 기기
 popup = 팝업
 add-cards = 카드 추가
+add-tiles = 타일 추가
 animations-hint = 팝업이 열릴 때의 움직임입니다.
 panel-icons-hint = 패널에 표시할 빠른 설정 타일입니다.
 weather-panel-hint = 현재 기온과 날씨입니다.

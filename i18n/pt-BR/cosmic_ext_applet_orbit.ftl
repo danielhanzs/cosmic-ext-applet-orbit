@@ -243,6 +243,7 @@ available-networks = Redes disponíveis
 other-devices = Outros dispositivos
 popup = Janela pop-up
 add-cards = Adicionar cartões
+add-tiles = Adicionar blocos
 animations-hint = Movimento ao abrir a janela pop-up.
 panel-icons-hint = Quais blocos de configurações rápidas aparecem no painel.
 weather-panel-hint = Temperatura e condição atuais.

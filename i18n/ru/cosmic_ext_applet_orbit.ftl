@@ -243,6 +243,7 @@ available-networks = Доступные сети
 other-devices = Другие устройства
 popup = Всплывающее окно
 add-cards = Добавить карточки
+add-tiles = Добавить плитки
 animations-hint = Движение при открытии всплывающего окна.
 panel-icons-hint = Какие плитки быстрых настроек показывать на панели.
 weather-panel-hint = Текущая температура и погода.

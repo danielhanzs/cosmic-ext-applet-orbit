@@ -243,6 +243,7 @@ available-networks = Xarxes disponibles
 other-devices = Altres dispositius
 popup = Finestra emergent
 add-cards = Afegeix targetes
+add-tiles = Afegeix rajoles
 animations-hint = Moviment en obrir la finestra emergent.
 panel-icons-hint = Quines rajoles de configuració ràpida apareixen al plafó.
 weather-panel-hint = Temperatura i estat del temps actuals.

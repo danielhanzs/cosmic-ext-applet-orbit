@@ -243,6 +243,7 @@ available-networks = Galimi tinklai
 other-devices = Kiti įrenginiai
 popup = Iškylantysis langas
 add-cards = Pridėti korteles
+add-tiles = Pridėti plyteles
 animations-hint = Judesys atidarant iškylantįjį langą.
 panel-icons-hint = Kurios sparčiųjų nustatymų plytelės rodomos skydelyje.
 weather-panel-hint = Dabartinė temperatūra ir orai.

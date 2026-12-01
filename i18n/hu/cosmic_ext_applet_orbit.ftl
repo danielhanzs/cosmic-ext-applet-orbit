@@ -243,6 +243,7 @@ available-networks = Elérhető hálózatok
 other-devices = További eszközök
 popup = Felugró ablak
 add-cards = Kártyák hozzáadása
+add-tiles = Csempék hozzáadása
 animations-hint = Mozgás a felugró ablak nyitásakor.
 panel-icons-hint = Mely gyorsbeállítás-csempék látszanak a panelen.
 weather-panel-hint = Aktuális hőmérséklet és időjárás.

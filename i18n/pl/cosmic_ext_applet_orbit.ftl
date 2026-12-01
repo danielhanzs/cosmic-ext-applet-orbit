@@ -243,6 +243,7 @@ available-networks = Dostępne sieci
 other-devices = Inne urządzenia
 popup = Okno wyskakujące
 add-cards = Dodaj karty
+add-tiles = Dodaj kafelki
 animations-hint = Ruch przy otwieraniu okna wyskakującego.
 panel-icons-hint = Które kafelki szybkich ustawień są widoczne na panelu.
 weather-panel-hint = Bieżąca temperatura i warunki.

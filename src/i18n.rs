@@ -304,6 +304,7 @@ strings!(
     usage_not_found,
     usage_check,
     add_cards,
+    add_tiles,
     popup,
     animations_hint,
     panel_icons_hint,

@@ -243,6 +243,7 @@ available-networks = Disponeblaj retoj
 other-devices = Aliaj aparatoj
 popup = Ŝprucfenestro
 add-cards = Aldoni kartojn
+add-tiles = Aldoni kahelojn
 animations-hint = Movo kiam la ŝprucfenestro malfermiĝas.
 panel-icons-hint = Kiuj rapidagordaj kaheloj aperas sur la panelo.
 weather-panel-hint = Nuna temperaturo kaj vetero.

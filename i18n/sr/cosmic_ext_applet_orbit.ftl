@@ -243,6 +243,7 @@ available-networks = Доступне мреже
 other-devices = Остали уређаји
 popup = Искачући прозор
 add-cards = Додај картице
+add-tiles = Додај плочице
 animations-hint = Покрет при отварању искачућег прозора.
 panel-icons-hint = Које се плочице брзих подешавања приказују на панелу.
 weather-panel-hint = Тренутна температура и временски услови.

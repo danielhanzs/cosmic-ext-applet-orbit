@@ -243,6 +243,7 @@ available-networks = ઉપલબ્ધ નેટવર્ક
 other-devices = અન્ય ઉપકરણો
 popup = પૉપઅપ
 add-cards = કાર્ડ્સ ઉમેરો
+add-tiles = ટાઇલ્સ ઉમેરો
 animations-hint = પૉપઅપ ખૂલે ત્યારે ગતિ.
 panel-icons-hint = પેનલ પર કઈ ઝડપી સેટિંગ્સ ટાઇલ્સ દેખાય.
 weather-panel-hint = હાલનું તાપમાન અને સ્થિતિ.

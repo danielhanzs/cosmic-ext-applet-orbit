@@ -243,6 +243,7 @@ available-networks = Redes disponibles
 other-devices = Otros dispositivos
 popup = Ventana emergente
 add-cards = Agregar tarjetas
+add-tiles = Agregar mosaicos
 animations-hint = Movimiento al abrir la ventana emergente.
 panel-icons-hint = Qué mosaicos de ajustes rápidos aparecen en el panel.
 weather-panel-hint = Temperatura y condiciones actuales.

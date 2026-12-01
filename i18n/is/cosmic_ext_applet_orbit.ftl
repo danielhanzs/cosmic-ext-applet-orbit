@@ -243,6 +243,7 @@ available-networks = Tiltæk net
 other-devices = Önnur tæki
 popup = Sprettigluggi
 add-cards = Bæta við spjöldum
+add-tiles = Bæta við reitum
 animations-hint = Hreyfing þegar sprettiglugginn opnast.
 panel-icons-hint = Hvaða flýtistillingareitir birtast á spjaldinu.
 weather-panel-hint = Núverandi hiti og veður.

@@ -243,6 +243,7 @@ available-networks = เครือข่ายที่ใช้ได้
 other-devices = อุปกรณ์อื่น
 popup = ป๊อปอัป
 add-cards = เพิ่มการ์ด
+add-tiles = เพิ่มไทล์
 animations-hint = การเคลื่อนไหวเมื่อป๊อปอัปเปิด
 panel-icons-hint = ไทล์การตั้งค่าด่วนใดที่จะแสดงบนแผง
 weather-panel-hint = อุณหภูมิและสภาพอากาศปัจจุบัน

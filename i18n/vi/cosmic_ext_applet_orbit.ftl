@@ -243,6 +243,7 @@ available-networks = Mạng khả dụng
 other-devices = Thiết bị khác
 popup = Cửa sổ bật lên
 add-cards = Thêm thẻ
+add-tiles = Thêm ô
 animations-hint = Chuyển động khi cửa sổ bật lên mở ra.
 panel-icons-hint = Những ô cài đặt nhanh nào hiện trên bảng điều khiển.
 weather-panel-hint = Nhiệt độ và thời tiết hiện tại.

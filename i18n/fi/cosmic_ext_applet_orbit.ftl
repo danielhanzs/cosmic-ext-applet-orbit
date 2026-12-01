@@ -243,6 +243,7 @@ available-networks = Käytettävissä olevat verkot
 other-devices = Muut laitteet
 popup = Ponnahdusikkuna
 add-cards = Lisää kortteja
+add-tiles = Lisää ruutuja
 animations-hint = Liike ponnahdusikkunan avautuessa.
 panel-icons-hint = Mitkä pika-asetusruudut näkyvät paneelissa.
 weather-panel-hint = Nykyinen lämpötila ja sää.

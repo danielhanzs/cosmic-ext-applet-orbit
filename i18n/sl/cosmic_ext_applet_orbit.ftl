@@ -243,6 +243,7 @@ available-networks = Razpoložljiva omrežja
 other-devices = Druge naprave
 popup = Pojavno okno
 add-cards = Dodaj kartice
+add-tiles = Dodaj ploščice
 animations-hint = Gibanje ob odpiranju pojavnega okna.
 panel-icons-hint = Katere ploščice hitrih nastavitev so prikazane na plošči.
 weather-panel-hint = Trenutna temperatura in vreme.

@@ -243,6 +243,7 @@ available-networks = Қолжетімді желілер
 other-devices = Басқа құрылғылар
 popup = Қалқымалы терезе
 add-cards = Карталарды қосу
+add-tiles = Плиткаларды қосу
 animations-hint = Қалқымалы терезе ашылғандағы қозғалыс.
 panel-icons-hint = Панельде қай жылдам баптау плиткалары көрінеді.
 weather-panel-hint = Қазіргі температура мен ауа райы.

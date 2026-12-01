@@ -243,6 +243,7 @@ available-networks = Sare erabilgarriak
 other-devices = Beste gailuak
 popup = Leiho gainerakorra
 add-cards = Gehitu txartelak
+add-tiles = Gehitu lauzak
 animations-hint = Mugimendua leiho gainerakorra irekitzean.
 panel-icons-hint = Ezarpen azkarren zein lauza agertzen diren panelean.
 weather-panel-hint = Uneko tenperatura eta egoera.

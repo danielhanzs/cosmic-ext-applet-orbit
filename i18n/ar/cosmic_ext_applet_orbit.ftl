@@ -243,6 +243,7 @@ available-networks = الشبكات المتاحة
 other-devices = أجهزة أخرى
 popup = النافذة المنبثقة
 add-cards = أضف بطاقات
+add-tiles = أضف بلاطات
 animations-hint = الحركة عند فتح النافذة المنبثقة.
 panel-icons-hint = مربعات الإعدادات السريعة التي تظهر على اللوحة.
 weather-panel-hint = درجة الحرارة والحالة الحالية.

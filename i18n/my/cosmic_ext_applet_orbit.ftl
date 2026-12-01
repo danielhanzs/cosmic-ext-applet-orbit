@@ -243,6 +243,7 @@ available-networks = ရရှိနိုင်သော ကွန်ရက်�
 other-devices = အခြားစက်ပစ္စည်းများ
 popup = ပေါ့ပ်အပ်
 add-cards = ကတ်များ ထည့်ရန်
+add-tiles = အကွက်များ ထည့်ရန်
 animations-hint = ပေါ့ပ်အပ် ပွင့်လာချိန် လှုပ်ရှားမှု။
 panel-icons-hint = ဘောင်ပေါ်တွင် ပေါ်မည့် အမြန်ဆက်တင် အကွက်များ။
 weather-panel-hint = လက်ရှိ အပူချိန်နှင့် ရာသီဥတု။

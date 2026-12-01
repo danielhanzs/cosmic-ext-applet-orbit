@@ -243,6 +243,7 @@ available-networks = Beschikbare netwerken
 other-devices = Andere apparaten
 popup = Pop-up
 add-cards = Kaarten toevoegen
+add-tiles = Tegels toevoegen
 animations-hint = Beweging wanneer de pop-up opent.
 panel-icons-hint = Welke snelle-instellingentegels op het paneel verschijnen.
 weather-panel-hint = Huidige temperatuur en weersgesteldheid.

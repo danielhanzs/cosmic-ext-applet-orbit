@@ -243,6 +243,7 @@ available-networks = Tilgjengelige nettverk
 other-devices = Andre enheter
 popup = Sprettvindu
 add-cards = Legg til kort
+add-tiles = Legg til fliser
 animations-hint = Bevegelse når sprettvinduet åpnes.
 panel-icons-hint = Hvilke hurtiginnstillingsfliser som vises i panelet.
 weather-panel-hint = Nåværende temperatur og vær.

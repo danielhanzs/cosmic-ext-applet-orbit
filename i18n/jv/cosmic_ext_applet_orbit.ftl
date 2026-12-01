@@ -243,6 +243,7 @@ available-networks = Jaringan sing kasedhiya
 other-devices = Piranti liyane
 popup = Popup
 add-cards = Tambah kertu
+add-tiles = Tambah ubin
 animations-hint = Obahan nalika popup dibukak.
 panel-icons-hint = Ubin setelan cepet endi sing katon ing panel.
 weather-panel-hint = Suhu lan cuaca saiki.

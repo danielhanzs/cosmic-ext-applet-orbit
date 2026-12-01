@@ -243,6 +243,7 @@ available-networks = Mga available na network
 other-devices = Iba pang device
 popup = Popup
 add-cards = Magdagdag ng mga card
+add-tiles = Magdagdag ng mga tile
 animations-hint = Galaw kapag bumukas ang popup.
 panel-icons-hint = Kung aling mga quick setting tile ang lalabas sa panel.
 weather-panel-hint = Kasalukuyang temperatura at lagay ng panahon.

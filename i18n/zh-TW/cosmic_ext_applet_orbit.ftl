@@ -243,6 +243,7 @@ available-networks = 可用網路
 other-devices = 其他裝置
 popup = 彈出視窗
 add-cards = 新增卡片
+add-tiles = 新增圖塊
 animations-hint = 彈出視窗開啟時的動態效果。
 panel-icons-hint = 要在面板上顯示哪些快速設定圖塊。
 weather-panel-hint = 目前的氣溫與天氣狀況。

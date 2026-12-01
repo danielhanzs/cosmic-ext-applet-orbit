@@ -243,6 +243,7 @@ available-networks = شبکه‌های در دسترس
 other-devices = دستگاه‌های دیگر
 popup = پنجرهٔ بازشو
 add-cards = افزودن کارت‌ها
+add-tiles = افزودن کاشی‌ها
 animations-hint = حرکت هنگام باز شدن پنجرهٔ بازشو.
 panel-icons-hint = کدام کاشی‌های تنظیمات سریع در پنل نمایش داده شوند.
 weather-panel-hint = دما و وضعیت هوای کنونی.

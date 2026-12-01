@@ -243,6 +243,7 @@ available-networks = Saadaolevad võrgud
 other-devices = Muud seadmed
 popup = Hüpikaken
 add-cards = Lisa kaarte
+add-tiles = Lisa paane
 animations-hint = Liikumine hüpikakna avanemisel.
 panel-icons-hint = Millised kiirseadete paanid paneelil kuvatakse.
 weather-panel-hint = Praegune temperatuur ja ilmaolud.

@@ -243,6 +243,7 @@ available-networks = 可用網絡
 other-devices = 其他裝置
 popup = 彈出視窗
 add-cards = 加入卡片
+add-tiles = 加入圖塊
 animations-hint = 彈出視窗打開嗰陣嘅動畫。
 panel-icons-hint = 邊啲快速設定圖塊會喺面板出現。
 weather-panel-hint = 而家嘅溫度同天氣狀況。

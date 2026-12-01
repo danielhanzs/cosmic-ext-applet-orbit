@@ -243,6 +243,7 @@ available-networks = கிடைக்கும் நெட்வொர்க�
 other-devices = பிற சாதனங்கள்
 popup = மேல்தோன்று சாளரம்
 add-cards = அட்டைகளைச் சேர்
+add-tiles = ஓடுகளைச் சேர்
 animations-hint = மேல்தோன்று சாளரம் திறக்கும்போது இயக்கம்.
 panel-icons-hint = பலகத்தில் எந்த விரைவு அமைப்பு ஓடுகள் தோன்றும்.
 weather-panel-hint = தற்போதைய வெப்பநிலை மற்றும் வானிலை.

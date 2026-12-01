@@ -243,6 +243,7 @@ available-networks = Réseaux disponibles
 other-devices = Autres appareils
 popup = Fenêtre contextuelle
 add-cards = Ajouter des cartes
+add-tiles = Ajouter des tuiles
 animations-hint = Mouvement à l’ouverture de la fenêtre contextuelle.
 panel-icons-hint = Les tuiles de réglages rapides affichées dans le panneau.
 weather-panel-hint = Température et conditions actuelles.

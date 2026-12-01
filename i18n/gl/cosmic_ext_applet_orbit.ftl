@@ -243,6 +243,7 @@ available-networks = Redes dispoñibles
 other-devices = Outros dispositivos
 popup = Xanela emerxente
 add-cards = Engadir tarxetas
+add-tiles = Engadir mosaicos
 animations-hint = Movemento ao abrirse a xanela emerxente.
 panel-icons-hint = Que mosaicos de axustes rápidos aparecen no panel.
 weather-panel-hint = Temperatura e estado actuais.

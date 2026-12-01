@@ -243,6 +243,7 @@ available-networks = Torên berdest
 other-devices = Amûrên din
 popup = Pencereya derketî
 add-cards = Kartan tevlî bike
+add-tiles = Kaşiyan tevlî bike
 animations-hint = Tevger dema pencereya derketî vedibe.
 panel-icons-hint = Kîjan kaşiyên sazkariyên bilez li ser panelê xuya dibin.
 weather-panel-hint = Germahî û rewşa hewayê ya niha.

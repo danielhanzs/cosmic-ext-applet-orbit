@@ -243,6 +243,7 @@ available-networks = Disponibil retes
 other-devices = Altri aparates
 popup = Fenestre emergent
 add-cards = Adjunter cartes
+add-tiles = Adjunter tegules
 animations-hint = Movement quande li fenestre emergent aperi se.
 panel-icons-hint = Queles tegules de rapid parametres aparir in li panel.
 weather-panel-hint = Actual temperatura e condition.

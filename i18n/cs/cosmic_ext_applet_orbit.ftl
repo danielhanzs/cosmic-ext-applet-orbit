@@ -243,6 +243,7 @@ available-networks = Dostupné sítě
 other-devices = Ostatní zařízení
 popup = Vyskakovací okno
 add-cards = Přidat karty
+add-tiles = Přidat dlaždice
 animations-hint = Pohyb při otevření vyskakovacího okna.
 panel-icons-hint = Které dlaždice rychlého nastavení se zobrazí na panelu.
 weather-panel-hint = Aktuální teplota a stav počasí.

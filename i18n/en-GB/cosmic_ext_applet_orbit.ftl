@@ -216,6 +216,7 @@ weekly = Weekly
 usage-none = No usage yet.
 popup = Popup
 add-cards = Add cards
+add-tiles = Add tiles
 animations-hint = Motion when the popup opens.
 panel-icons-hint = Which quick-setting tiles appear on the panel.
 weather-panel-hint = Current temperature and condition.

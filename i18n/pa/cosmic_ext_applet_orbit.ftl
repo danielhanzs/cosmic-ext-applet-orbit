@@ -243,6 +243,7 @@ available-networks = ਉਪਲਬਧ ਨੈੱਟਵਰਕ
 other-devices = ਹੋਰ ਡਿਵਾਈਸ
 popup = ਪੌਪਅੱਪ
 add-cards = ਕਾਰਡ ਜੋੜੋ
+add-tiles = ਟਾਈਲਾਂ ਜੋੜੋ
 animations-hint = ਪੌਪਅੱਪ ਖੁੱਲ੍ਹਣ ਵੇਲੇ ਹਿਲਜੁਲ।
 panel-icons-hint = ਪੈਨਲ ਉੱਤੇ ਕਿਹੜੀਆਂ ਤੇਜ਼ ਸੈਟਿੰਗ ਟਾਈਲਾਂ ਦਿਸਣ।
 weather-panel-hint = ਮੌਜੂਦਾ ਤਾਪਮਾਨ ਅਤੇ ਹਾਲਤ।

@@ -243,6 +243,7 @@ available-networks = Verfügbare Netzwerke
 other-devices = Andere Geräte
 popup = Popup
 add-cards = Karten hinzufügen
+add-tiles = Kacheln hinzufügen
 animations-hint = Bewegung beim Öffnen des Popups.
 panel-icons-hint = Welche Schnelleinstellungs-Kacheln im Panel erscheinen.
 weather-panel-hint = Aktuelle Temperatur und Wetterlage.
