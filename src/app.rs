@@ -4267,7 +4267,16 @@ impl cosmic::Application for App {
                 return self.refresh(Source::Bluetooth);
             }
             Message::BtConnect(device, connect) => {
-                return fire(async move { log("bluetooth", sys::bt_connect(device, connect).await) });
+                // Off: on first, then the device.
+                let adapter = self.bt.adapter.clone().filter(|_| connect && !self.bt.powered);
+                return fire(async move {
+                    if let Some(adapter) = adapter
+                        && let Err(e) = sys::set_bluetooth(adapter, true).await
+                    {
+                        return log("bluetooth", Err::<(), _>(e));
+                    }
+                    log("bluetooth", sys::bt_connect(device, connect).await)
+                });
             }
             Message::Profile(profile) => {
                 self.profiles.active = profile.clone();

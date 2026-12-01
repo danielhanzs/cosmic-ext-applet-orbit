@@ -483,9 +483,44 @@ async fn set_property(
         .map_err(Into::into)
 }
 
+/// Turning on first lifts any rfkill soft block: COSMIC's own Bluetooth
+/// switch turns off with `rfkill block`, and BlueZ refuses to power a
+/// blocked adapter (`org.bluez.Error.Failed`). Right after the unblock the
+/// adapter can still refuse for a moment, so powering is retried.
 pub async fn set_bluetooth(adapter: OwnedObjectPath, on: bool) -> zbus::Result<()> {
     let conn = crate::bus::system().await?;
-    set_property(&conn, "org.bluez", &adapter, "org.bluez.Adapter1", "Powered", on.into()).await
+    if !on {
+        return set_property(&conn, "org.bluez", &adapter, "org.bluez.Adapter1", "Powered", false.into()).await;
+    }
+    if let Err(e) = rfkill_unblock_bluetooth() {
+        tracing::warn!("rfkill unblock: {e}");
+    }
+    let mut result = Ok(());
+    for attempt in 0..5u64 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(200 * attempt)).await;
+        }
+        result = set_property(&conn, "org.bluez", &adapter, "org.bluez.Adapter1", "Powered", true.into()).await;
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
+}
+
+/// Lifts the soft block on every Bluetooth radio, as `rfkill unblock
+/// bluetooth` does, by writing one `struct rfkill_event` (idx: u32, type,
+/// op, soft, hard: u8) to /dev/rfkill. The session user may write to it
+/// (logind's uaccess ACL).
+fn rfkill_unblock_bluetooth() -> std::io::Result<()> {
+    use std::io::Write;
+    const TYPE_BLUETOOTH: u8 = 2;
+    const OP_CHANGE_ALL: u8 = 3;
+    let mut event = [0u8; 8];
+    event[4] = TYPE_BLUETOOTH;
+    event[5] = OP_CHANGE_ALL;
+    // event[6], soft = 0: unblocked.
+    std::fs::OpenOptions::new().write(true).open("/dev/rfkill")?.write_all(&event)
 }
 
 /// Looking for devices near started or stopped. BlueZ counts it per

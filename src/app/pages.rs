@@ -80,36 +80,37 @@ impl App {
             }
             Page::Bluetooth => {
                 column = column.push(self.page_header(T.bluetooth, Some((self.bt.powered, Message::SetBluetooth))));
-                if self.bt.powered {
-                    for device in &self.bt.devices {
-                        let subtitle = match (device.connected, device.battery) {
-                            (true, Some(b)) => Some(format!("{} · {b}%", T.connected)),
-                            (true, None) => Some(T.connected.to_string()),
-                            _ => None,
+                // The paired ones stay while it's off: a click turns it on to connect.
+                for device in &self.bt.devices {
+                    let subtitle = match (device.connected, device.battery) {
+                        (true, Some(b)) => Some(format!("{} · {b}%", T.connected)),
+                        (true, None) => Some(T.connected.to_string()),
+                        _ => None,
+                    };
+                    let icon_name = format!("{}-symbolic", device.icon);
+                    column = column.push(self.item(
+                        named(&icon_name),
+                        device.name.clone(),
+                        subtitle,
+                        device.connected,
+                        Some(Message::BtConnect(device.path.clone(), !device.connected)),
+                    ));
+                    // A headset: music in high quality, or calls with its microphone.
+                    if let Some(card) = self.bt_cards.iter().find(|c| device.connected && c.of(device.path.as_str())) {
+                        let pick = |label: &'static str, on: bool, profile: &String| -> Element<'static, Message> {
+                            let b = if on { button::suggested(label) } else { button::standard(label) };
+                            b.on_press(Message::BtProfile(card.name.clone(), profile.clone())).into()
                         };
-                        let icon_name = format!("{}-symbolic", device.icon);
-                        column = column.push(self.item(
-                            named(&icon_name),
-                            device.name.clone(),
-                            subtitle,
-                            device.connected,
-                            Some(Message::BtConnect(device.path.clone(), !device.connected)),
-                        ));
-                        // A headset: music in high quality, or calls with its microphone.
-                        if let Some(card) = self.bt_cards.iter().find(|c| device.connected && c.of(device.path.as_str())) {
-                            let pick = |label: &'static str, on: bool, profile: &String| -> Element<'static, Message> {
-                                let b = if on { button::suggested(label) } else { button::standard(label) };
-                                b.on_press(Message::BtProfile(card.name.clone(), profile.clone())).into()
-                            };
-                            column = column.push(
-                                widget::Row::new()
-                                    .spacing(6)
-                                    .padding([0, 10, 4, 42])
-                                    .push(pick(T.music, !card.calling, &card.music))
-                                    .push(pick(T.calls, card.calling, &card.calls)),
-                            );
-                        }
+                        column = column.push(
+                            widget::Row::new()
+                                .spacing(6)
+                                .padding([0, 10, 4, 42])
+                                .push(pick(T.music, !card.calling, &card.music))
+                                .push(pick(T.calls, card.calling, &card.calls)),
+                        );
                     }
+                }
+                if self.bt.powered {
                     // Others near, to pair with a click; waves while it looks.
                     let mut head = widget::Row::new().spacing(8).align_y(Alignment::Center).push(text::heading(T.other_devices).width(Length::Fill));
                     if self.bt.discovering && self.prefs.animate {
