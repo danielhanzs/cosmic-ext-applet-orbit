@@ -89,7 +89,7 @@ impl App {
                             .map(|ip| ip.split('/').next().unwrap_or(ip).to_string());
                         column = column.push(status_row(
                             named(wifi_icon(ap.strength)),
-                            ap.ssid.clone(),
+                            wifi_name(ap),
                             address,
                             Some(T.connected),
                             Some(Message::Page(Page::Network)),
@@ -106,7 +106,7 @@ impl App {
                     column = column.push(container(head).padding([4, INSET]));
                     for ap in self.net.access_points.iter().filter(|ap| !ap.active) {
                         let message = self.net.wifi_device.as_ref().map(|_| Message::Join(ap.clone()));
-                        column = column.push(self.item(named(wifi_icon(ap.strength)), ap.ssid.clone(), None, false, message));
+                        column = column.push(self.item(named(wifi_icon(ap.strength)), wifi_name(ap), None, false, message));
                     }
                 }
                 footer = Some((T.network_settings, &["wireless"]));
@@ -578,6 +578,11 @@ fn focus_week(days: &pomodoro::Days, today: civil::Date) -> Element<'static, Mes
                 .push_maybe((streak > 0).then(|| text::caption(format!("🔥 {streak}")).font(cosmic::font::bold()))),
         )
         .into()
+}
+
+/// A network's name, with a lock when it asks for a password.
+fn wifi_name(ap: &sys::AccessPoint) -> String {
+    if ap.secure { format!("{} 🔒", ap.ssid) } else { ap.ssid.clone() }
 }
 
 /// How far a page's content sits in from the popup's sides.
