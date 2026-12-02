@@ -113,15 +113,18 @@ impl App {
             let now = self.now.time();
             events.iter().find(|e| e.end.or(e.start).is_none_or(|t| t >= now))
         });
-        let summary = match (next, &self.events) {
-            (Some(e), _) => match e.start {
+        let counting = self.countdown();
+        // Closed, the countdown stands here; open, on a line of its own.
+        let summary = match (next, &self.events, counting.as_ref().filter(|_| !self.prefs.calendar_open)) {
+            (Some(e), ..) => match e.start {
                 Some(start) => format!("{} {}", i18n::clock(start), e.summary),
                 None => e.summary.clone(),
             },
+            (None, Some(_), Some(counting)) => counting.clone(),
             // Today had events, all over by now.
-            (None, Some(_)) if self.today.as_ref().is_some_and(|e| !e.is_empty()) => T.no_more_events.to_string(),
-            (None, Some(_)) => T.no_events.to_string(),
-            (None, None) => T.no_calendar.to_string(),
+            (None, Some(_), None) if self.today.as_ref().is_some_and(|e| !e.is_empty()) => T.no_more_events.to_string(),
+            (None, Some(_), None) => T.no_events.to_string(),
+            (None, None, _) => T.no_calendar.to_string(),
         };
         let shown = self.openness("calendar", self.prefs.calendar_open);
         let head = button::custom(
@@ -164,7 +167,19 @@ impl App {
             _ => (true, 0.0),
         };
         let agenda = self.prefs.calendar_agenda;
-        let mut column = widget::Column::new().spacing(8).push(widget::container(self.calendar_switch(agenda)).center_x(Length::Fill));
+        // "Trip to Rome · in 23 days", and a button to let it go.
+        let counting = counting.map(|label| {
+            widget::Row::new()
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(icon::from_name("starred-symbolic").size(12))
+                .push(container(text::caption(label).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                .push(small_button("window-close-symbolic", T.unpin.to_string(), Message::Countdown(None)))
+        });
+        let mut column = widget::Column::new()
+            .spacing(8)
+            .push_maybe(counting)
+            .push(widget::container(self.calendar_switch(agenda)).center_x(Length::Fill));
         if !agenda {
             let grid = container(self.month_grid()).padding(if forward { [0.0, 0.0, 0.0, slide] } else { [0.0, slide, 0.0, 0.0] });
             // The wheel over it turns the months.
@@ -394,7 +409,29 @@ impl App {
             .push(container(info).width(Length::Fill))
             .push_maybe(event.birthday.then(|| self.cake(day, false, 16.0, 16.0)))
             .push_maybe(self.join_button(event))
+            // On a day to come: count the days down to it, or no more.
+            .push_maybe((day > self.now.date()).then(|| {
+                let to = calendar::Countdown::to(event, day);
+                let pinned = self.prefs.countdown.as_ref() == Some(&to);
+                small_button(
+                    if pinned { "starred-symbolic" } else { "non-starred-symbolic" },
+                    if pinned { T.unpin } else { T.countdown }.to_string(),
+                    Message::Countdown((!pinned).then_some(to)),
+                )
+            }))
             .into()
+    }
+
+    /// "Trip to Rome · in 23 days": the event counted down to. None in a
+    /// preview: its name is the user's own.
+    fn countdown(&self) -> Option<String> {
+        let to = self.prefs.countdown.as_ref().filter(|_| !private())?;
+        let when = match to.days_left(self.now.date())? {
+            0 => T.today.to_string(),
+            1 => T.tomorrow.to_string(),
+            days => i18n::in_days(days),
+        };
+        Some(format!("{} · {when}", to.name))
     }
 
     /// Month or agenda, side by side.

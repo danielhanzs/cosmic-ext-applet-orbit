@@ -129,6 +129,27 @@ pub fn agenda(days: &HashMap<civil::Date, Vec<Event>>, from: civil::Date, count:
         .collect()
 }
 
+/// The event counted down to: its name and its day ("2026-12-24").
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Countdown {
+    pub name: String,
+    pub date: String,
+}
+
+impl Countdown {
+    pub fn to(event: &Event, day: civil::Date) -> Self {
+        Self { name: event.summary.clone(), date: day.to_string() }
+    }
+
+    /// Days to go from `today` (0: it's today); None once its day has
+    /// passed, or doesn't read.
+    pub fn days_left(&self, today: civil::Date) -> Option<i64> {
+        let days = (self.date.parse::<civil::Date>().ok()? - today).get_days() as i64;
+        (days >= 0).then_some(days)
+    }
+}
+
 /// How much of the year is gone by the end of `date`, 0 to 1.
 pub fn year_done(date: civil::Date) -> f32 {
     date.day_of_year() as f32 / date.days_in_year() as f32
@@ -730,6 +751,18 @@ mod tests {
         let dates: Vec<_> = shown.iter().map(|(d, e)| (*d, e.len())).collect();
         assert_eq!(dates, [(civil::date(2026, 12, 29), 1), (civil::date(2027, 1, 2), 2), (civil::date(2027, 1, 3), 1)]);
         assert!(agenda(&HashMap::new(), civil::date(2026, 12, 28), AGENDA_DAYS).is_empty());
+    }
+
+    #[test]
+    fn counts_down() {
+        let to = Countdown::to(&Event::timed("Trip", civil::time(9, 0, 0, 0), civil::time(10, 0, 0, 0)), civil::date(2027, 1, 2));
+        assert_eq!(to, Countdown { name: "Trip".into(), date: "2027-01-02".into() });
+        assert_eq!(to.days_left(civil::date(2026, 12, 10)), Some(23));
+        assert_eq!(to.days_left(civil::date(2027, 1, 1)), Some(1));
+        assert_eq!(to.days_left(civil::date(2027, 1, 2)), Some(0));
+        // Past, or saved as something else: gone.
+        assert_eq!(to.days_left(civil::date(2027, 1, 3)), None);
+        assert_eq!(Countdown::default().days_left(civil::date(2027, 1, 3)), None);
     }
 
     #[test]

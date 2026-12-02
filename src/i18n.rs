@@ -425,6 +425,7 @@ strings!(
     usage_renewed,
     calendar_weekends,
     calendar_holidays,
+    countdown,
     week_start,
     agenda_days,
     clock_date,
@@ -499,7 +500,6 @@ pub fn runs_out(at: &str) -> String {
 }
 
 /// "in 23 days", where the language puts the number.
-#[allow(dead_code)]
 pub fn in_days(days: i64) -> String {
     using("in-days", &[days.to_string()])
 }

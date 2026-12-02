@@ -688,6 +688,8 @@ pub enum Message {
     Agenda(civil::Date, Option<HashMap<civil::Date, Vec<Event>>>),
     /// The calendar open on the agenda (true) or the month.
     CalendarAgenda(bool),
+    /// The event to count the days down to; none: no more.
+    Countdown(Option<calendar::Countdown>),
     CheckCamera,
     A11y(desktop::A11y),
     Reader(desktop::ReaderResponse),
@@ -996,6 +998,13 @@ impl App {
         self.agenda_read = Some((from, Instant::now()));
         let days = self.prefs.agenda_days();
         run(async move { Message::Agenda(from, calendar::range(from, days).await) })
+    }
+
+    /// The countdown let go once its day has passed.
+    fn expire_countdown(&mut self) {
+        if self.prefs.countdown.as_ref().is_some_and(|to| to.days_left(self.now.date()).is_none()) {
+            self.pref(|p| p.countdown = None);
+        }
     }
 
     /// A seek or an app's volume set if it stays as it is for a moment.
@@ -2146,6 +2155,7 @@ impl App {
             self.events_read = None;
             self.weather_read = None;
             self.meetings_told.clear();
+            self.expire_countdown();
             let weather = if self.weather_wanted() { self.update(Message::CheckWeather) } else { Task::none() };
             return Task::batch([self.load_events(), weather]);
         }
@@ -2824,6 +2834,8 @@ impl cosmic::Application for App {
         tasks.push(run(async {
             Message::NotificationsLoaded(tokio::task::spawn_blocking(notifications::load).await.unwrap_or_default())
         }));
+        // A countdown whose day passed while Orbit wasn't running.
+        app.expire_countdown();
         // ORBIT_PREVIEW=fullscreen,islands,calendar,weather: opens by itself, set
         // so for this run only (nothing is saved), for screenshots.
         if let Some(preview) = preview() {
@@ -3724,6 +3736,7 @@ impl cosmic::Application for App {
                 self.pref(|p| p.calendar_agenda = on);
                 return self.load_agenda();
             }
+            Message::Countdown(to) => self.pref(|p| p.countdown = to),
             Message::ToggleCalendar => {
                 self.toggled = Some(("calendar", Instant::now()));
                 self.pref(|p| p.calendar_open = !p.calendar_open);
