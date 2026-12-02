@@ -188,6 +188,8 @@ strings!(
     side_hint,
     fullscreen_hint,
     columns_hint,
+    compact_popup,
+    compact_popup_hint,
     cards_drag_hint,
     tile_style,
     style_high,

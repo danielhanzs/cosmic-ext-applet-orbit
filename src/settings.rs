@@ -470,7 +470,7 @@ impl Settings {
             )
             .add(settings::item::builder(T.dense).description(T.dense_hint).control(switch(p.dense, |p, on| p.dense = on)));
         // What these do is in sight just below: the layout, as it would be.
-        let layout = settings::section()
+        let mut layout = settings::section()
             .title(T.cards)
             .add(settings::item::builder(T.columns).description(T.columns_hint).control(segments(
                 vec![(1u8, "1"), (2, "2"), (3, "3")],
@@ -478,6 +478,14 @@ impl Settings {
                 |p, v| p.columns = Some(v),
             )))
             .add(settings::item(T.islands, switch(p.islands, |p, on| p.islands = on)));
+        // One column only: with more, every card has room.
+        if p.columns() == 1 {
+            layout = layout.add(
+                settings::item::builder(T.compact_popup)
+                    .description(T.compact_popup_hint)
+                    .control(switch(p.compact, |p, on| p.compact = on)),
+            );
+        }
         let drag_hint = if p.columns() > 1 { T.cards_drag_hint } else { T.cards_drag_hint_one };
         let mut page = vec![opens.into(), layout.into(), text::caption(drag_hint).into(), self.layout_preview()];
         // The hidden ones by name, the first few: what the page has to add.

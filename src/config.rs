@@ -495,6 +495,8 @@ pub struct Prefs {
     pub pinned: Vec<Section>,
     /// What's under "More" shown.
     pub more_open: bool,
+    /// The cards not pinned wait under "More". Off, as it was: all in view.
+    pub compact: bool,
     /// Today's next meeting on the panel, from `meeting_ahead` minutes before.
     pub meeting_panel: bool,
     /// A notification as a meeting starts.
@@ -599,6 +601,7 @@ impl Default for Prefs {
             placement: Vec::new(),
             pinned: vec![Section::Status, Section::Controls, Section::Island],
             more_open: false,
+            compact: false,
             meeting_panel: true,
             meeting_notify: true,
             meeting_ahead: 10,
