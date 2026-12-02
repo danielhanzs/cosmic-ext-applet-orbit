@@ -9,6 +9,10 @@
     <a href="#translating">Translating</a> ·
     <a href="#support">Support</a>
   </p>
+  <p>
+    <a href="https://github.com/sponsors/danielhanzs"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
+    <a href="https://ko-fi.com/danielhanzs"><img src="https://img.shields.io/badge/Buy_me_a_coffee_on_Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white" alt="Buy me a coffee on Ko-fi"></a>
+  </p>
 </div>
 
 Orbit is a control panel applet for the COSMIC™ desktop. It puts quick
@@ -260,8 +264,12 @@ language is one file in `i18n/`. Edit it, keep the ids and open a pull request.
 ## Support
 
 Orbit is free and open source, made in spare time. If it's useful to you, you
-can help keep it going on [GitHub Sponsors](https://github.com/sponsors/danielhanzs)
-or [Ko-fi](https://ko-fi.com/danielhanzs).
+can help keep it going:
+
+<p>
+  <a href="https://github.com/sponsors/danielhanzs"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
+  <a href="https://ko-fi.com/danielhanzs"><img src="https://img.shields.io/badge/Buy_me_a_coffee_on_Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white" alt="Buy me a coffee on Ko-fi"></a>
+</p>
 
 ## Credits
 
