@@ -6,7 +6,7 @@ license = "GPL-3.0-only"
 description = "Orbit: a control panel applet for the COSMIC™ desktop — quick toggles, sliders, calendar and media in one popup"
 
 [dependencies]
-jiff = "0.2"
+jiff = "1.0"
 libc = "0.2"
 cosmic-settings-a11y-manager-subscription = { git = "https://github.com/pop-os/cosmic-settings", rev = "f1d00fc" }
 cosmic-settings-accessibility-subscription = { git = "https://github.com/pop-os/cosmic-settings", rev = "f1d00fc" }
