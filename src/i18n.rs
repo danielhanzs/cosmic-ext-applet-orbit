@@ -441,6 +441,7 @@ strings!(
     import_settings,
     settings_file_hint,
     import_failed,
+    search,
     air_quality,
     aqi,
     aqi_good,
