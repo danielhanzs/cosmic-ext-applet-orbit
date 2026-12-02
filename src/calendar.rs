@@ -321,9 +321,12 @@ async fn read(first: civil::Date, days: i8) -> zbus::Result<HashMap<civil::Date,
                     )
                     .await;
                 match reply.and_then(|r| r.body().deserialize::<Vec<String>>().map_err(Into::into)) {
-                    Ok(objects) => events.extend(objects.iter().flat_map(|ics| parse(ics, tz)).filter(|e| e.on(day)).map(|mut e| {
-                        e.holiday = *holidays && e.start.is_none();
-                        e
+                    Ok(objects) => events.extend(objects.iter().flat_map(|ics| {
+                        let holiday = *holidays && !observance(ics);
+                        parse(ics, tz).into_iter().filter(|e| e.on(day)).map(move |mut e| {
+                            e.holiday = holiday && e.start.is_none();
+                            e
+                        })
                     })),
                     Err(err) => tracing::warn!("calendar query: {err}"),
                 }
@@ -385,6 +388,14 @@ fn is_holidays(keyfile: &str) -> bool {
     path.contains(GOOGLE)
         || path.split('/').filter_map(|part| base32hex(part.strip_suffix("@virtual")?)).any(|id| id.ends_with(GOOGLE))
         || FEEDS.iter().any(|(end, folder)| host.ends_with(end) && path.starts_with(folder))
+}
+
+/// What Google's holiday calendars hold as only observed (Saint Nicholas'
+/// Day, New Year's Eve), not a day off: by the description they give it.
+// ponytail: the English calendars' word ("en.…#holiday") only; the other
+// languages' observances stay red until their words are listed here.
+fn observance(ics: &str) -> bool {
+    ics.lines().any(|line| line.starts_with("DESCRIPTION:Observance"))
 }
 
 /// Text written in base32hex ("cln2sq…"), as Google's CalDAV writes a
@@ -826,5 +837,9 @@ mod tests {
         )));
         assert!(!is_holidays("[Data Source]\nDisplayName=Personal\n\n[Calendar]\nBackendName=local\n"));
         assert_eq!(base32hex("not base32hex!"), None);
+        // Days off, not what's only observed.
+        let event = |about: &str| format!("BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20261206\r\nCLASS:PUBLIC\r\nDESCRIPTION:{about}\r\nSUMMARY:x\r\nEND:VEVENT\r\n");
+        assert!(observance(&event("Observance\\nTo hide observances\\, go to Google Calendar Settings > Holidays in Hungary")));
+        assert!(!observance(&event("Public holiday")));
     }
 }
