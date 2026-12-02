@@ -39,6 +39,11 @@ if pkill -u "$user" -f "^[^ ]*/$bin( |\$)"; then
         echo "Installed and restarted the running applet."
         exit 0
     fi
+    # One started by hand: not the panel's to bring back.
+    if ! in_panel; then
+        echo "Installed. Add \"Orbit\" in Settings > Desktop > Panel > Applets."
+        exit 0
+    fi
 elif ! in_panel; then
     echo "Installed. Add \"Orbit\" in Settings > Desktop > Panel > Applets."
     exit 0

@@ -394,13 +394,18 @@ async fn antigravity() -> Option<Provider> {
     // Its running service's own note for local tools: where it listens (on
     // this computer only) and the key it answers to. The key goes to curl
     // on its input, not among its arguments, which other users could read.
-    let script = r#"for f in $(ls -t "$HOME"/.gemini/antigravity/daemon/hub_*.json 2>/dev/null | head -n 5); do
+    let script = r#"for f in $(ls -t "$HOME"/.gemini/antigravity/daemon/hub_*.json 2>/dev/null | head -n 3); do
         pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$f")
         port=$(sed -n 's/.*"httpPort": *\([0-9]*\).*/\1/p' "$f")
         key=$(sed -n 's/.*"csrfToken": *"\([A-Za-z0-9-]*\)".*/\1/p' "$f")
         [ -n "$pid" ] && [ -n "$port" ] && [ -n "$key" ] || continue
         grep -qa language_server "/proc/$pid/cmdline" 2>/dev/null || continue
-        printf 'header = "X-Codeium-Csrf-Token: %s"\n' "$key" | curl -sf -m 4 --config - -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' -d '{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}' "http://127.0.0.1:$port/exa.language_server_pb.LanguageServerService/GetUserStatus" | head -c 1048576 && exit 0
+        # Straight to this computer, whatever proxy the session has (the key
+        # would go to it in the clear); the next one if this doesn't answer.
+        out=$(printf 'header = "X-Codeium-Csrf-Token: %s"\n' "$key" | curl -q -sf --noproxy '*' --connect-timeout 1 -m 1.5 --config - -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' -d '{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}' "http://127.0.0.1:$port/exa.language_server_pb.LanguageServerService/GetUserStatus") || continue
+        [ -n "$out" ] || continue
+        printf '%s' "$out" | head -c 1048576
+        exit 0
     done"#;
     let status: Value = serde_json::from_str(&home(script, "").await?).ok()?;
     Some(Provider { name: "Antigravity", limits: antigravity_limits(&status) })
@@ -423,16 +428,18 @@ fn antigravity_limits(status: &Value) -> Vec<Limit> {
         if seen.contains(&allowance) {
             continue;
         }
-        seen.push(allowance);
         // "Gemini 4 Neon (High)": "Gemini", or with another Gemini
         // allowance there already, "Gemini 4 Neon".
         let label = model["label"].as_str().unwrap_or_default();
         let whole = label.split(" (").next().unwrap_or(label).trim();
         let family = whole.split_whitespace().next().unwrap_or_default();
         let name = if found.iter().any(|(n, _)| n == family) { whole } else { family };
-        if name.is_empty() {
+        // Nameless, or a name there already: no bar, and its allowance
+        // still open to a model that has a name of its own.
+        if name.is_empty() || found.iter().any(|(n, _)| n == name) {
             continue;
         }
+        seen.push(allowance);
         found.push((name.to_string(), limit(Window::Named(name.to_string()), (1.0 - left) * 100.0, resets.parse().ok())));
     }
     found.into_iter().map(|(_, limit)| limit).take(4).collect()
@@ -460,6 +467,17 @@ mod tests {
         assert_eq!(limits.iter().map(|l| l.percent).collect::<Vec<_>>(), [25.0, 50.0, 100.0]);
         assert!(limits[2].severe && limits[2].resets.is_some());
         assert!(antigravity_limits(&Value::Null).is_empty());
+        // A nameless model doesn't hide the allowance it shares; no name twice.
+        let status: Value = serde_json::from_str(
+            r#"{"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[
+                {"quotaInfo":{"remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Gemini 4 Neon (High)","quotaInfo":{"remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Gemini 4 Neon (Low)","quotaInfo":{"remainingFraction":0.5,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Gemini 4 Neon (Tiny)","quotaInfo":{"remainingFraction":0.25,"resetTime":"2099-01-01T00:00:00Z"}}]}}}"#,
+        )
+        .unwrap();
+        let limits = antigravity_limits(&status);
+        assert_eq!(limits.iter().map(|l| l.window.clone()).collect::<Vec<_>>(), [named("Gemini"), named("Gemini 4 Neon")]);
     }
 
     #[test]
