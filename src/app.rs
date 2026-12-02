@@ -427,6 +427,8 @@ pub struct App {
     events_read: Option<(civil::Date, Instant)>,
     /// Today's meetings told of as they started: start and title.
     meetings_told: HashSet<(civil::Time, String)>,
+    /// Today's timed meetings currently in progress: start and title.
+    meetings_active: HashSet<(civil::Time, String)>,
     /// Orbit's own notifications with buttons, by id: what they do, and
     /// when sent. Forgotten as they close, or after a day.
     noted: HashMap<u32, (Followup, Instant)>,
@@ -706,6 +708,8 @@ pub enum Message {
     Note(iced::widget::text_editor::Action),
     /// A to-do line of the note ticked or unticked, by its line number.
     NoteCheck(usize),
+    /// Completed to-do lines removed from the note.
+    NoteClearDone,
     Seek,
     Eject(sys::Drive),
     Ejected(Result<(), String>, Vec<sys::Drive>),
@@ -776,6 +780,7 @@ pub enum Message {
     PomodoroSkip,
     PomodoroReset,
     PomodoroPanel(bool),
+    PomodoroPreset(u16, u16, u16),
     ChargeAlert(bool),
     StreamVolume(u32, f32),
     StreamRelease,
@@ -849,6 +854,8 @@ pub enum Message {
     TaskAdded(String, Result<(), String>, Option<Vec<tasks::Task>>),
     /// A timer this long, and its name (or none).
     StartTimer(Duration, String),
+    /// An alarm added directly from popup search.
+    QuickAlarm(civil::Time, String),
     /// By when it ends: others may have ended meanwhile.
     StopTimer(Instant),
     TimerInput(String),
@@ -856,7 +863,8 @@ pub enum Message {
     /// The alarm typed, set.
     AddAlarm,
     RemoveAlarm(u32),
-    AlarmDaily(u32, bool),
+    AlarmRepeat(u32),
+    SnoozeAlarm(String),
     /// The connected headsets that switch between music and calls.
     BtCards(Vec<audio::BtCard>),
     /// A card set to a profile.
@@ -929,6 +937,8 @@ pub enum Followup {
     /// A recording's file.
     Recording(String),
     Weather,
+    /// Snooze a rung alarm for 5 minutes.
+    SnoozeAlarm { name: String },
 }
 
 /// A notification with buttons (key, label); remembered by its id.
@@ -945,6 +955,7 @@ fn follow(followup: &Followup, key: &str, popup_open: bool) -> Option<Message> {
             std::path::Path::new(path).parent().map(|dir| Message::OpenPath(dir.to_string_lossy().into_owned()))
         }
         (Followup::Weather, "default") if !popup_open => Some(Message::Toggle),
+        (Followup::SnoozeAlarm { name }, "snooze") => Some(Message::SnoozeAlarm(name.clone())),
         _ => None,
     }
 }
@@ -2119,7 +2130,10 @@ impl App {
         // Searching: what's typed on top, settings to open under.
         if searching {
             columns[0].insert(0, shape(self.search_line(), islands, dense));
-            if let Some(sum) = self.sum_line() {
+            if let Some(quick) = self.quick_line() {
+                columns[0].insert(1, shape(quick, islands, dense));
+                found = true;
+            } else if let Some(sum) = self.sum_line() {
                 columns[0].insert(1, shape(sum, islands, dense));
                 found = true;
             }
@@ -2609,6 +2623,7 @@ impl App {
             self.events_read = None;
             self.weather_read = None;
             self.meetings_told.clear();
+            self.meetings_active.clear();
             self.expire_countdown();
             let weather = if self.weather_wanted() { self.update(Message::CheckWeather) } else { Task::none() };
             return Task::batch([self.load_events(), weather]);
@@ -2617,13 +2632,16 @@ impl App {
         self.meeting_started()
     }
 
-    /// The next meeting wanted, on the panel or as it starts.
+    /// The next meeting wanted, on the panel or as it starts or ends.
     fn meeting_wanted(&self) -> bool {
-        self.prefs.meeting_panel || self.prefs.meeting_notify || self.scene_wants(crate::config::Trigger::MeetingStarts)
+        self.prefs.meeting_panel
+            || self.prefs.meeting_notify
+            || self.scene_wants(&crate::config::Trigger::MeetingStarts)
+            || self.scene_wants(&crate::config::Trigger::MeetingEnds)
     }
 
-    fn scene_wants(&self, trigger: crate::config::Trigger) -> bool {
-        self.prefs.scenes.iter().any(|s| s.triggers.contains(&trigger))
+    fn scene_wants(&self, trigger: &crate::config::Trigger) -> bool {
+        self.prefs.scenes.iter().any(|s| s.triggers.contains(trigger))
     }
 
     /// Scenes whose time or battery level just came.
@@ -2664,18 +2682,54 @@ impl App {
     }
 
     /// A notification for each meeting just begun, once; the scenes a
-    /// meeting switches on.
+    /// meeting switches on when starting or ending.
     fn meeting_started(&mut self) -> app::Task<Message> {
-        let wanted = self.prefs.meeting_notify || self.scene_wants(crate::config::Trigger::MeetingStarts);
-        if !wanted || private() {
+        let want_start = self.prefs.meeting_notify || self.scene_wants(&crate::config::Trigger::MeetingStarts);
+        let want_end = self.scene_wants(&crate::config::Trigger::MeetingEnds);
+        if (!want_start && !want_end) || private() {
             return Task::none();
         }
         let now = self.now.time();
+        let mut on = Vec::new();
+        if want_end {
+            if let Some(events) = &self.today {
+                for e in events {
+                    if let (Some(start), Some(end)) = (e.start, e.end)
+                        && end > start
+                        && start <= now
+                        && now < end
+                    {
+                        self.meetings_active.insert((start, e.summary.clone()));
+                    }
+                }
+                let mut ended = false;
+                self.meetings_active.retain(|(start, summary)| {
+                    let done = events.iter().any(|e| {
+                        e.start == Some(*start)
+                            && e.summary == *summary
+                            && e.end.is_some_and(|end| end > *start && end <= now)
+                    });
+                    if done {
+                        ended = true;
+                    }
+                    !done
+                });
+                if ended {
+                    on.extend(crate::autoscene::with(&self.prefs.scenes, &crate::config::Trigger::MeetingEnds));
+                }
+            }
+        }
         let told = &mut self.meetings_told;
-        let begun: Vec<_> = (self.today.iter().flatten())
-            .filter(|e| e.coming(now, 0) == Some(0) && told.insert((e.start.unwrap_or_default(), e.summary.clone())))
-            .collect();
-        let on = if begun.is_empty() { Vec::new() } else { crate::autoscene::with(&self.prefs.scenes, crate::config::Trigger::MeetingStarts) };
+        let begun: Vec<_> = if want_start {
+            (self.today.iter().flatten())
+                .filter(|e| e.coming(now, 0) == Some(0) && told.insert((e.start.unwrap_or_default(), e.summary.clone())))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !begun.is_empty() {
+            on.extend(crate::autoscene::with(&self.prefs.scenes, &crate::config::Trigger::MeetingStarts));
+        }
         let notes: Vec<_> = (begun.into_iter().filter(|_| self.prefs.meeting_notify))
             .map(|e| {
                 let mut body = meeting_details(e);
@@ -3203,6 +3257,7 @@ impl cosmic::Application for App {
             agenda_read: None,
             week_shown: None,
             meetings_told: HashSet::new(),
+            meetings_active: HashSet::new(),
             noted: HashMap::new(),
             scene_watch: Default::default(),
             password: None,
@@ -3289,6 +3344,11 @@ impl cosmic::Application for App {
             group_toggled: None,
             keys: 0,
         };
+        app.pomodoro.configure(
+            app.prefs.pomodoro_focus,
+            app.prefs.pomodoro_break,
+            app.prefs.pomodoro_long_break,
+        );
         let mut tasks: Vec<_> = [
             Source::Network,
             Source::Bluetooth,
@@ -3591,6 +3651,11 @@ impl cosmic::Application for App {
                 let usage_was = self.usage_wanted();
                 let meeting_was = self.meeting_wanted();
                 let old = std::mem::replace(&mut self.prefs, fresh);
+                self.pomodoro.configure(
+                    self.prefs.pomodoro_focus,
+                    self.prefs.pomodoro_break,
+                    self.prefs.pomodoro_long_break,
+                );
                 self.apply_clock();
                 self.find_zone();
                 // A tile deleted and a new one made get the same id: the old
@@ -3926,6 +3991,15 @@ impl cosmic::Application for App {
                     }
                 }
             }
+            Message::NoteClearDone => {
+                if let Some(text) = crate::checklist::clear_done(&self.note.text()) {
+                    self.note = iced::widget::text_editor::Content::with_text(&text);
+                    if !private() {
+                        self.note_changed = Some(Instant::now());
+                        self.save_note();
+                    }
+                }
+            }
             Message::Seek => {
                 if let (Some(at), Some(media)) = (self.seek_drag.take(), self.media.as_mut()) {
                     let to = Duration::from_secs_f32(at);
@@ -4054,7 +4128,12 @@ impl cosmic::Application for App {
                     chime |= !rung.is_empty();
                     for a in rung {
                         let title = if a.name.is_empty() { T.alarm.to_string() } else { crate::alarms::title(&a.name) };
-                        tasks.push(fire(desktop::notify(title, i18n::clock(a.time()))));
+                        tasks.push(notify_with(
+                            title,
+                            i18n::clock(a.time()),
+                            vec![("snooze", T.snooze_five.to_string())],
+                            Followup::SnoozeAlarm { name: a.name },
+                        ));
                     }
                 }
                 if chime {
@@ -4182,6 +4261,9 @@ impl cosmic::Application for App {
                     self.wifi_lost = Some(Instant::now());
                 }
                 self.wifi_was_up = up;
+                let ssid = self.net.access_points.iter().find(|a| a.active).map(|a| a.ssid.as_str());
+                let wifi_scenes = self.scene_watch.wifi(&self.prefs.scenes, ssid);
+                let wifi_task = self.scenes_on(wifi_scenes);
                 // The Wi-Fi page shows the address of the network in use:
                 // fetched again once it changes, or while it has none yet.
                 if self.page == Page::Wifi {
@@ -4189,7 +4271,7 @@ impl cosmic::Application for App {
                         self.details.as_ref().is_none_or(|d| d.name != p.name || d.ipv4.is_none())
                     });
                     if stale {
-                        return Task::batch([self.settled(Source::Network), run(async { Message::Details(sys::details().await) })]);
+                        return Task::batch([self.settled(Source::Network), wifi_task, run(async { Message::Details(sys::details().await) })]);
                     }
                 }
                 // A hotspot made from its page: show its password once it's there.
@@ -4197,11 +4279,12 @@ impl cosmic::Application for App {
                     if let Some(path) = self.net.hotspot.as_ref().map(|h| h.path.clone()) {
                         return Task::batch([
                             self.settled(Source::Network),
+                            wifi_task,
                             run(async move { Message::HotspotPassword(sys::wifi_password(path).await) }),
                         ]);
                     }
                 }
-                return self.settled(Source::Network);
+                return Task::batch([self.settled(Source::Network), wifi_task]);
             }
             Message::Bluetooth(bt) => {
                 // BlueZ talks often (signal strength while looking): the
@@ -4752,7 +4835,16 @@ impl cosmic::Application for App {
             }
             Message::StartTimer(length, name) => {
                 self.timer_input.clear();
+                self.query.clear();
                 self.timers.push((Instant::now() + length, length, name));
+            }
+            Message::QuickAlarm(time, name) => {
+                self.query.clear();
+                let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
+                let at = crate::alarms::next(time, &Zoned::now()).as_second();
+                self.alarms.push(crate::alarms::Alarm { id, hour: time.hour(), minute: time.minute(), name, daily: false, weekdays: false, at });
+                self.alarms.sort_by_key(|a| a.at);
+                crate::config::save_alarms(&self.alarms);
             }
             Message::StopTimer(ends) => self.timers.retain(|(e, _, _)| *e != ends),
             Message::AlarmInput(input) => self.alarm_input = input.chars().take(40).collect(),
@@ -4761,7 +4853,7 @@ impl cosmic::Application for App {
                     self.alarm_input.clear();
                     let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
                     let at = crate::alarms::next(time, &Zoned::now()).as_second();
-                    self.alarms.push(crate::alarms::Alarm { id, hour: time.hour(), minute: time.minute(), name, daily: false, at });
+                    self.alarms.push(crate::alarms::Alarm { id, hour: time.hour(), minute: time.minute(), name, daily: false, weekdays: false, at });
                     self.alarms.sort_by_key(|a| a.at);
                     crate::config::save_alarms(&self.alarms);
                 }
@@ -4770,9 +4862,31 @@ impl cosmic::Application for App {
                 self.alarms.retain(|a| a.id != id);
                 crate::config::save_alarms(&self.alarms);
             }
-            Message::AlarmDaily(id, daily) => {
+            Message::AlarmRepeat(id) => {
                 if let Some(a) = self.alarms.iter_mut().find(|a| a.id == id) {
-                    a.daily = daily;
+                    (a.daily, a.weekdays) = match (a.daily, a.weekdays) {
+                        (false, false) => (true, false),
+                        (true, false) => (false, true),
+                        _ => (false, false),
+                    };
+                    a.at = crate::alarms::next_for(a.time(), a.weekdays, &Zoned::now()).as_second();
+                    self.alarms.sort_by_key(|a| a.at);
+                    crate::config::save_alarms(&self.alarms);
+                }
+            }
+            Message::SnoozeAlarm(name) => {
+                if let Ok(target) = Zoned::now().checked_add(jiff::Span::new().minutes(5)) {
+                    let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
+                    self.alarms.push(crate::alarms::Alarm {
+                        id,
+                        hour: target.hour(),
+                        minute: target.minute(),
+                        name,
+                        daily: false,
+                        weekdays: false,
+                        at: target.timestamp().as_second(),
+                    });
+                    self.alarms.sort_by_key(|a| a.at);
                     crate::config::save_alarms(&self.alarms);
                 }
             }
@@ -4821,6 +4935,18 @@ impl cosmic::Application for App {
                 self.focus_dnd();
             }
             Message::PomodoroPanel(on) => self.pref(|p| p.pomodoro_panel = on),
+            Message::PomodoroPreset(focus, short_break, long_break) => {
+                self.pref(|p| {
+                    p.pomodoro_focus = focus;
+                    p.pomodoro_break = short_break;
+                    p.pomodoro_long_break = long_break;
+                });
+                self.pomodoro.configure(
+                    self.prefs.pomodoro_focus,
+                    self.prefs.pomodoro_break,
+                    self.prefs.pomodoro_long_break,
+                );
+            }
             Message::ChargeAlert(on) => {
                 self.pref(|p| p.charge_alert = on);
                 self.charge_alert = sys::ChargeAlert::default();
@@ -5541,5 +5667,28 @@ mod tests {
         assert!(matches!(follow(&Followup::Weather, "default", false), Some(Message::Toggle)));
         // Open already: a click doesn't close it.
         assert!(follow(&Followup::Weather, "default", true).is_none());
+        let snooze = Followup::SnoozeAlarm { name: "Wake up".into() };
+        assert!(matches!(follow(&snooze, "snooze", false), Some(Message::SnoozeAlarm(n)) if n == "Wake up"));
+        assert!(follow(&snooze, "default", false).is_none());
+    }
+
+    #[test]
+    fn tile_rows_pack_four_columns() {
+        assert!(rows(&[], &[]).is_empty());
+
+        let tiles = [Tile::Wifi, Tile::Bluetooth, Tile::Vpn, Tile::Dnd, Tile::Dark];
+        let small = [Tile::Bluetooth, Tile::Vpn, Tile::Dnd];
+        // Wifi(2) + Bluetooth(1) + Vpn(1) = 4; then Dnd(1) + Dark(2) = 3.
+        let packed = rows(&tiles, &small);
+        assert_eq!(packed.len(), 2);
+        assert_eq!(packed[0], vec![(0, Tile::Wifi), (1, Tile::Bluetooth), (2, Tile::Vpn)]);
+        assert_eq!(packed[1], vec![(3, Tile::Dnd), (4, Tile::Dark)]);
+
+        // Wide tile after 3 columns wraps to next row, preserving original indices.
+        let wrap = [Tile::Bluetooth, Tile::Vpn, Tile::Dnd, Tile::Wifi];
+        let packed_wrap = rows(&wrap, &small);
+        assert_eq!(packed_wrap.len(), 2);
+        assert_eq!(packed_wrap[0], vec![(0, Tile::Bluetooth), (1, Tile::Vpn), (2, Tile::Dnd)]);
+        assert_eq!(packed_wrap[1], vec![(3, Tile::Wifi)]);
     }
 }

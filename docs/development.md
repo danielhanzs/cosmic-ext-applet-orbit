@@ -18,7 +18,20 @@ Rust 1.93 or newer is needed, as libcosmic asks.
 | `src/app.rs` | the applet: its state and messages, the panel button, popup layouts, tiles |
 | `src/app/cards.rs` | the popup's cards |
 | `src/app/pages.rs` | the pages behind the tiles' arrows, the password prompt |
-| `src/app/editor.rs` | the editor: its tabs, tiles, cards and their settings |
+| `src/app/search.rs` | popup search, accented folding, and settings hits |
+| `src/settings.rs` | the settings window: its pages, tiles, cards, scenes and export/import |
+| `src/calc.rs` | inline calculator, base conversion, and unit converter in popup search |
+| `src/autoscene.rs` | automatic scene trigger evaluation (time, camera, meetings, battery, Wi-Fi) |
+| `src/alarms.rs` | named timers, daily/weekday alarms, and next-ring calculation |
+| `src/checklist.rs` | note checklist parsing, completion counts, and toggling |
+| `src/script.rs` | custom script card command execution and JSON/text parsing |
+| `src/capture.rs` | screen recording (`gpu-screen-recorder`) and color picker |
+| `src/phone.rs` | KDE Connect phone status, battery, ringing, and notifications |
+| `src/air.rs` | Open-Meteo air quality and pollen readings and alerts |
+| `src/weather_alerts.rs` | upcoming precipitation, hail, and ice weather alerts |
+| `src/moon.rs` | moon phase calculation and illumination |
+| `src/sky.rs`, `src/tilefx.rs`, `src/flourish.rs` | animated card backdrops, tile ripple effects, and visual flourishes |
+| `src/shift.rs`, `src/shortcut.rs` | layout-preserving slide animation widget; `--toggle` IPC |
 | `src/sys.rs` | NetworkManager (incl. DNS, details, hotspot), BlueZ, UPower, power profiles, brightness, drives, the user, change signals |
 | `src/agent.rs` | NetworkManager secret agent and keyring access |
 | `src/audio.rs` | volume, outputs, microphone and camera use |

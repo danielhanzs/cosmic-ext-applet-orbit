@@ -87,4 +87,12 @@ mod tests {
         assert_eq!(got[1].variant, "dvorak");
         assert!(parse("", "", "").is_empty());
     }
+
+    #[test]
+    fn fallback_names_and_empty_codes() {
+        let got = parse("de,,fr", "nodeadkeys", "");
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].name, "DE (nodeadkeys)");
+        assert_eq!(got[1].name, "FR");
+    }
 }

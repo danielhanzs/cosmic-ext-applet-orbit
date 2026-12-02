@@ -237,7 +237,7 @@ mod keyring {
     const SERVICE: &str = "org.freedesktop.secrets";
     const SCHEMA: &str = "org.freedesktop.NetworkManager.Connection";
 
-    fn attributes<'a>(uuid: &'a str, setting: &'a str, key: &'a str) -> HashMap<&'a str, &'a str> {
+    pub(super) fn attributes<'a>(uuid: &'a str, setting: &'a str, key: &'a str) -> HashMap<&'a str, &'a str> {
         HashMap::from([
             ("connection-uuid", uuid),
             ("setting-name", setting),
@@ -388,5 +388,53 @@ mod keyring {
         if let Err(err) = result {
             tracing::warn!("cannot save to the keyring: {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_setting_to_secret_key() {
+        assert_eq!(secret_key("vpn"), Some("password"));
+        assert_eq!(secret_key("802-11-wireless-security"), Some("psk"));
+        assert_eq!(secret_key("802-1x"), Some("password"));
+        assert_eq!(secret_key("802-3-ethernet"), None);
+    }
+
+    #[test]
+    fn extracts_text_from_settings_map() {
+        let mut conn = HashMap::new();
+        conn.insert("uuid".into(), OwnedValue::try_from(Value::from("abc-123")).unwrap());
+        conn.insert("id".into(), OwnedValue::try_from(Value::from("Home Wi-Fi")).unwrap());
+        conn.insert("autoconnect".into(), OwnedValue::from(true));
+        let settings = HashMap::from([("connection".into(), conn)]);
+        assert_eq!(text(&settings, "connection", "uuid").as_deref(), Some("abc-123"));
+        assert_eq!(text(&settings, "connection", "id").as_deref(), Some("Home Wi-Fi"));
+        assert_eq!(text(&settings, "connection", "autoconnect"), None);
+        assert_eq!(text(&settings, "missing", "uuid"), None);
+    }
+
+    #[test]
+    fn request_answer_fires_once() {
+        let (tx, mut rx) = oneshot::channel();
+        let req = Request {
+            connection: "Work VPN".into(),
+            path: "/org/freedesktop/NetworkManager/Settings/1".into(),
+            reply: Arc::new(Mutex::new(Some(tx))),
+        };
+        req.answer(Some(("s3cr3t".into(), true)));
+        req.answer(None);
+        assert_eq!(rx.try_recv().unwrap(), Some(Some(("s3cr3t".into(), true))));
+    }
+
+    #[test]
+    fn keyring_attributes_follow_nm_schema() {
+        let attrs = keyring::attributes("u-1", "vpn", "password");
+        assert_eq!(attrs.get("connection-uuid").copied(), Some("u-1"));
+        assert_eq!(attrs.get("setting-name").copied(), Some("vpn"));
+        assert_eq!(attrs.get("setting-key").copied(), Some("password"));
+        assert_eq!(attrs.get("xdg:schema").copied(), Some("org.freedesktop.NetworkManager.Connection"));
     }
 }

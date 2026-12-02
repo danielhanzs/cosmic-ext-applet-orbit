@@ -2878,12 +2878,12 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
     let mut column = widget::Column::new().spacing(8).push(text::body(T.switch_on_by_itself));
     for (at, trigger) in form.triggers.iter().enumerate() {
         let mut row = widget::Row::new().spacing(8).align_y(Alignment::Center);
-        row = match *trigger {
+        row = match trigger {
             Trigger::At { hour, minute } => row
                 .push(text::body(T.trigger_time).width(Length::Fill))
                 .push(widget::dropdown(
                     (0..24).map(|h| format!("{h:02}")).collect::<Vec<_>>(),
-                    Some(hour as usize),
+                    Some(*hour as usize),
                     edit(at, |t, i| {
                         if let Trigger::At { hour, .. } = t {
                             *hour = i as u8;
@@ -2892,7 +2892,7 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
                 ))
                 .push(widget::dropdown(
                     MINUTES.map(|m| format!("{m:02}")).to_vec(),
-                    MINUTES.iter().position(|m| *m == minute),
+                    MINUTES.iter().position(|m| m == minute),
                     edit(at, |t, i| {
                         if let Trigger::At { minute, .. } = t {
                             *minute = MINUTES[i];
@@ -2901,11 +2901,27 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
                 )),
             Trigger::BatteryBelow(percent) => row.push(text::body(T.trigger_battery).width(Length::Fill)).push(widget::dropdown(
                 PERCENTS.map(|p| format!("{p}%")).to_vec(),
-                PERCENTS.iter().position(|p| *p == percent),
+                PERCENTS.iter().position(|p| p == percent),
                 edit(at, |t, i| *t = Trigger::BatteryBelow(PERCENTS[i])),
             )),
             Trigger::CameraOn => row.push(text::body(T.trigger_camera).width(Length::Fill)),
+            Trigger::CameraOff => row.push(text::body(T.trigger_camera_off).width(Length::Fill)),
             Trigger::MeetingStarts => row.push(text::body(T.trigger_meeting).width(Length::Fill)),
+            Trigger::MeetingEnds => row.push(text::body(T.trigger_meeting_ends).width(Length::Fill)),
+            Trigger::PluggedIn => row.push(text::body(T.trigger_plugged_in).width(Length::Fill)),
+            Trigger::Unplugged => row.push(text::body(T.trigger_unplugged).width(Length::Fill)),
+            Trigger::WifiConnected(ssid) => {
+                let form_for_ssid = form.clone();
+                row.push(text::body(T.trigger_wifi).width(Length::Fill)).push(
+                    widget::text_input(T.wifi_name_hint, ssid.clone())
+                        .on_input(move |val| {
+                            let mut s = form_for_ssid.clone();
+                            s.triggers[at] = Trigger::WifiConnected(val);
+                            Message::SceneForm(s)
+                        })
+                        .width(Length::Fixed(160.0)),
+                )
+            }
         };
         let mut without = form.clone();
         without.triggers.remove(at);
@@ -2915,11 +2931,32 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
         let form = form.clone();
         move |i: usize| {
             let mut s = form.clone();
-            s.triggers.push([Trigger::At { hour: 22, minute: 0 }, Trigger::CameraOn, Trigger::MeetingStarts, Trigger::BatteryBelow(20)][i.min(3)]);
+            let chosen = match i {
+                0 => Trigger::At { hour: 22, minute: 0 },
+                1 => Trigger::CameraOn,
+                2 => Trigger::CameraOff,
+                3 => Trigger::MeetingStarts,
+                4 => Trigger::MeetingEnds,
+                5 => Trigger::BatteryBelow(20),
+                6 => Trigger::PluggedIn,
+                7 => Trigger::Unplugged,
+                _ => Trigger::WifiConnected(String::new()),
+            };
+            s.triggers.push(chosen);
             Message::SceneForm(s)
         }
     };
-    let kinds = vec![T.trigger_time, T.trigger_camera, T.trigger_meeting, T.trigger_battery];
+    let kinds = vec![
+        T.trigger_time,
+        T.trigger_camera,
+        T.trigger_camera_off,
+        T.trigger_meeting,
+        T.trigger_meeting_ends,
+        T.trigger_battery,
+        T.trigger_plugged_in,
+        T.trigger_unplugged,
+        T.trigger_wifi,
+    ];
     column.push(settings::item(T.add, widget::dropdown(kinds, None, add))).into()
 }
 

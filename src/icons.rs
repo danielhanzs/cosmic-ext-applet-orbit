@@ -116,3 +116,34 @@ pub fn memory() -> icon::Handle {
     let contacts: String = (0..6).map(|i| format!(r#"<rect x="{}" y="11.4" width="1.200" height="1.800" rx=".3"/>"#, 2.2 + i as f32 * 2.08)).collect();
     svg(&format!(r#"<path fill-rule="evenodd" d="M1 3.800h14v6.900H1zm1.400 1.400v4.100h11.200V5.200z"/>{chips}{contacts}"#))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qr_valid_and_too_large() {
+        assert!(qr("WIFI:S:Orbit;T:WPA;P:secret;;").is_some());
+        let huge = "a".repeat(5000);
+        assert!(qr(&huge).is_none());
+    }
+
+    #[test]
+    fn battery_icon_naming_and_clamping() {
+        let icon_name = |p, chg, lim| format!("{:?}", battery(p, chg, lim));
+        assert!(icon_name(-10.0, false, false).contains("cosmic-applet-battery-level-0-symbolic"));
+        assert!(icon_name(150.0, false, false).contains("cosmic-applet-battery-level-100-symbolic"));
+        assert!(icon_name(100.0, true, true).contains("cosmic-applet-battery-level-80-limited-charging-symbolic"));
+        assert!(icon_name(49.0, false, true).contains("cosmic-applet-battery-level-50-limited-symbolic"));
+    }
+
+    #[test]
+    fn svg_generators_construct() {
+        let _ = meter(-5.0, 150.0);
+        let _ = power_profile("performance");
+        let _ = power_profile("power-saver");
+        let _ = power_profile("balanced");
+        let _ = sun(true);
+        let _ = sun(false);
+    }
+}

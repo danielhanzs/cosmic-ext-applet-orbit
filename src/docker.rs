@@ -157,4 +157,15 @@ mod tests {
         assert_eq!(web("9000/tcp"), None);
         assert_eq!(web("0.0.0.0:53->53/udp"), None);
     }
+
+    #[test]
+    fn handles_empty_and_malformed_lines() {
+        assert!(parse("").is_empty());
+        assert!(parse("not-json\n\n").is_empty());
+        let partial = parse("not-json\n{\"ID\":\"1\"}\n");
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].containers[0].id, "1");
+        assert_eq!(web(""), None);
+        assert_eq!(web("127.0.0.1:abc->80/tcp"), None);
+    }
 }

@@ -5,6 +5,15 @@
 
 use std::time::Instant;
 
+/// Visual tone for a script card header dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Ok,
+    Warn,
+    Error,
+}
+
 /// What a script printed. Every field may be left out.
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 #[serde(default)]
@@ -16,6 +25,7 @@ pub struct Output {
     pub lines: Vec<Line>,
     /// 0 to 1: a bar.
     pub progress: Option<f32>,
+    pub tone: Option<Tone>,
     pub actions: Vec<Action>,
 }
 
@@ -27,6 +37,8 @@ pub struct Line {
     pub detail: Option<String>,
     /// Run when the row is clicked.
     pub command: Option<String>,
+    /// Copied to the clipboard when the row is clicked (if `command` is None).
+    pub copy: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
@@ -48,15 +60,54 @@ pub struct State {
 
 const ROWS: usize = 12;
 
+/// Strips ANSI CSI (`\x1b[...`) and OSC (`\x1b]...`) escape sequences.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// JSON when it reads as such; otherwise each line of text a row. Long
 /// text is cut: the card stays a card.
 pub fn parse(stdout: &str) -> Output {
-    let mut out = serde_json::from_str::<Output>(stdout.trim()).unwrap_or_else(|_| Output {
+    let parsed = serde_json::from_str::<Output>(stdout.trim());
+    let is_json = parsed.is_ok();
+    let mut out = parsed.unwrap_or_else(|_| Output {
         lines: stdout
             .lines()
-            .map(str::trim_end)
+            .map(|l| strip_ansi(l.trim_end()))
             .filter(|l| !l.trim().is_empty())
-            .map(|l| Line { text: l.to_string(), ..Line::default() })
+            .map(|l| Line { text: l, ..Line::default() })
             .collect(),
         ..Output::default()
     });
@@ -66,22 +117,34 @@ pub fn parse(stdout: &str) -> Output {
             s.push('…');
         }
     };
+    if let Some(title) = &mut out.title {
+        *title = strip_ansi(title);
+    }
     for s in [&mut out.title, &mut out.icon].into_iter().flatten() {
         cap(s, 60);
     }
     if let Some(text) = &mut out.text {
+        *text = strip_ansi(text);
         cap(text, 400);
     }
     out.lines.truncate(ROWS);
     for line in &mut out.lines {
+        if is_json {
+            line.text = strip_ansi(&line.text);
+        }
         cap(&mut line.text, 120);
         if let Some(detail) = &mut line.detail {
+            *detail = strip_ansi(detail);
             cap(detail, 120);
+        }
+        if let Some(copy) = &mut line.copy {
+            cap(copy, 400);
         }
     }
     out.actions.truncate(6);
     out.actions.retain(|a| !a.command.trim().is_empty());
     for a in &mut out.actions {
+        a.label = strip_ansi(&a.label);
         cap(&mut a.label, 30);
     }
     out.progress = out.progress.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0));
@@ -138,9 +201,26 @@ mod tests {
     #[test]
     fn garbage() {
         let long = "x".repeat(500);
-        let out = parse(&format!("{{\"title\": oops\n{long}\n\u{1b}[31m"));
+        let out = parse(&format!("{{\"title\": oops\n{long}\n\u{1b}[31mred\u{1b}[0m"));
         assert_eq!(out.lines.len(), 3);
         assert_eq!(out.lines[1].text.chars().count(), 121);
+        assert_eq!(out.lines[2].text, "red");
         assert_eq!(parse(""), Output::default());
+    }
+
+    #[test]
+    fn ansi_copy_and_tone() {
+        assert_eq!(strip_ansi("\x1b[1;32mOK\x1b[0m \x1b]0;title\x07done"), "OK done");
+        assert_eq!(strip_ansi("\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\"), "link");
+
+        let out = parse(
+            r#"{"title":"\u001b[33mBuild\u001b[0m","tone":"warn","lines":[{"text":"Commit","detail":"abc1234","copy":"abc1234"}]}"#,
+        );
+        assert_eq!(out.title.as_deref(), Some("Build"));
+        assert_eq!(out.tone, Some(Tone::Warn));
+        assert_eq!(out.lines[0].copy.as_deref(), Some("abc1234"));
+
+        assert_eq!(parse(r#"{"tone":"ok"}"#).tone, Some(Tone::Ok));
+        assert_eq!(parse(r#"{"tone":"error"}"#).tone, Some(Tone::Error));
     }
 }

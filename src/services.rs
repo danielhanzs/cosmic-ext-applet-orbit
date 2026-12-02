@@ -135,4 +135,13 @@ mod tests {
         // Nothing after the unit: after `--`, systemctl takes all as units.
         assert_eq!(argv(true, &["stop", "--", "a.service"]), ["--user", "--no-pager", "stop", "--", "a.service"]);
     }
+
+    #[test]
+    fn handles_empty_and_malformed_json() {
+        assert!(merge("", "").is_empty());
+        assert!(merge("not-json", "also-bad").is_empty());
+        let units = merge(r#"[{"unit":"ssh.service","load":"loaded","active":"active","sub":"running","description":"OpenSSH"}]"#, "[]");
+        assert!(search(&units, "missing").is_empty());
+        assert_eq!(search(&units, "  SSH ").len(), 1);
+    }
 }

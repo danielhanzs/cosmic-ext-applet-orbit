@@ -81,4 +81,13 @@ mod tests {
         assert_eq!(parse_level("VCP 10 ERR"), None);
         assert_eq!(parse_level("VCP 10 C 5 0"), None);
     }
+
+    #[test]
+    fn handles_empty_and_malformed_ddcutil() {
+        assert!(parse_detect("").is_empty());
+        assert!(parse_detect("No displays found\n").is_empty());
+        assert_eq!(parse_detect("Display nope\n   Monitor: A:B:C\n"), Vec::new());
+        assert_eq!(parse_level(""), None);
+        assert_eq!(parse_level("VCP 10 C x 100"), None);
+    }
 }

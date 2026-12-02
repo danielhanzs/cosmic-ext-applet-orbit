@@ -39,34 +39,42 @@ done"#;
 fn parse_ssh(text: &str) -> Vec<SshHost> {
     let mut hosts: Vec<SshHost> = Vec::new();
     // The hosts of the block being read, and what it says of them.
-    let (mut names, mut hostname, mut user): (Vec<String>, String, String) = (Vec::new(), String::new(), String::new());
-    let mut flush = |names: &mut Vec<String>, hostname: &str, user: &str| {
+    let (mut names, mut hostname, mut user, mut port): (Vec<String>, String, String, String) =
+        (Vec::new(), String::new(), String::new(), String::new());
+    let mut flush = |names: &mut Vec<String>, hostname: &str, user: &str, port: &str| {
         for name in names.drain(..) {
             let host = if hostname.is_empty() { name.clone() } else { hostname.to_string() };
-            let target = if user.is_empty() { host } else { format!("{user}@{host}") };
+            let mut target = if user.is_empty() { host } else { format!("{user}@{host}") };
+            if !port.is_empty() && port != "22" {
+                target.push(':');
+                target.push_str(port);
+            }
             if !hosts.iter().any(|h| h.name == name) {
                 hosts.push(SshHost { name, target });
             }
         }
     };
-    for line in text.lines().map(str::trim) {
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
         let Some((key, value)) = line.split_once(|c: char| c.is_whitespace() || c == '=') else { continue };
         let value = value.trim_start_matches(|c: char| c.is_whitespace() || c == '=').trim();
         match key.to_lowercase().as_str() {
             "host" | "match" => {
-                flush(&mut names, &hostname, &user);
+                flush(&mut names, &hostname, &user, &port);
                 hostname.clear();
                 user.clear();
+                port.clear();
                 if key.eq_ignore_ascii_case("host") {
                     names = value.split_whitespace().filter(|n| !n.contains(['*', '?', '!']) && safe_word(n)).map(String::from).collect();
                 }
             }
             "hostname" => hostname = value.to_string(),
             "user" => user = value.to_string(),
+            "port" => port = value.to_string(),
             _ => {}
         }
     }
-    flush(&mut names, &hostname, &user);
+    flush(&mut names, &hostname, &user, &port);
     hosts
 }
 
@@ -253,11 +261,19 @@ mod tests {
 
     #[test]
     fn reads_ssh_config() {
-        let config = "Host *\n  ServerAliveInterval 30\nHost web web2\n  HostName example.com\n  User deploy\n\
-                      Host db\n  HostName=10.0.0.5\nHost -oProxyCommand=x\nMatch all\n  User x\n";
+        let config = "Host *\n  ServerAliveInterval 30\nHost web web2 # production nodes\n  HostName example.com # main IP\n  User deploy\n  Port 2222\n\
+                      Host db\n  HostName=10.0.0.5\n  Port 22\nHost -oProxyCommand=x\nMatch all\n  User x\n  Port 9999\nHost bastion\n  HostName jump.internal\n";
         let hosts = parse_ssh(config);
         let got: Vec<(&str, &str)> = hosts.iter().map(|h| (h.name.as_str(), h.target.as_str())).collect();
-        assert_eq!(got, [("web", "deploy@example.com"), ("web2", "deploy@example.com"), ("db", "10.0.0.5")]);
+        assert_eq!(
+            got,
+            [
+                ("web", "deploy@example.com:2222"),
+                ("web2", "deploy@example.com:2222"),
+                ("db", "10.0.0.5"),
+                ("bastion", "jump.internal"),
+            ]
+        );
         assert!(safe_word("me@host.example") && !safe_word("-oProxyCommand=x") && !safe_word("a b"));
     }
 

@@ -247,4 +247,11 @@ mod tests {
         let ids = ["3", "10", "1", "x"].map(String::from).to_vec();
         assert_eq!(super::newest(ids), ["10", "3", "1", "x"]);
     }
+
+    #[test]
+    fn newest_handles_empty_and_non_numeric() {
+        assert!(super::newest(Vec::new()).is_empty());
+        let ids = ["a", "0", "2"].map(String::from).to_vec();
+        assert_eq!(super::newest(ids), ["2", "a", "0"]);
+    }
 }

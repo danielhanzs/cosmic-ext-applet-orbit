@@ -126,4 +126,12 @@ mod tests {
         assert_eq!(parse_hex(""), None);
         assert_eq!(parse_hex("#12345"), None);
     }
+
+    #[test]
+    fn rejects_invalid_hex_strings() {
+        assert_eq!(parse_hex("ff00ff"), None);
+        assert_eq!(parse_hex("#zzzzzz"), None);
+        assert_eq!(parse_hex("#1234567"), None);
+        assert_eq!(hex((0.0, 0.0, 0.0)), "#000000");
+    }
 }

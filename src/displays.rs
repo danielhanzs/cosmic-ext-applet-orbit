@@ -123,4 +123,16 @@ output "DP-3" enabled=#true {
         assert_eq!((d[1].model.as_str(), d[1].enabled, d[1].mode), ("Dell Inc. DELL P2416D", true, None));
         assert_eq!((d[0].mirroring.as_deref(), d[1].mirroring.as_deref()), (None, Some("eDP-1")));
     }
+
+    #[test]
+    fn handles_empty_and_malformed_kdl() {
+        assert!(parse("").is_empty());
+        let bad = "scale 2.0\noutput \"HDMI-1\" enabled=#false {\n  scale nope\n  mode 1920 1080 current=#true\n}\n";
+        let d = parse(bad);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].name, "HDMI-1");
+        assert!(!d[0].enabled);
+        assert_eq!(d[0].scale, 1.0);
+        assert_eq!(d[0].mode, None);
+    }
 }

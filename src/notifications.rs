@@ -52,6 +52,67 @@ pub struct Notification {
 /// How long "remind me later" puts one off.
 pub const SNOOZE: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// Extracts a 6–8 digit verification/2FA code when the text looks like an OTP message.
+pub fn otp_code(summary: &str, body: &str) -> Option<String> {
+    const WORDS: [&str; 16] = [
+        "code",
+        "kód",
+        "kod",
+        "otp",
+        "pin",
+        "token",
+        "passcode",
+        "verification",
+        "verify",
+        "mfa",
+        "2fa",
+        "login",
+        "belépés",
+        "belépési",
+        "azonosító",
+        "hitelesítés",
+    ];
+    let combined = format!("{summary} {body}");
+    let lower = combined.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has_keyword = words.iter().any(|w| WORDS.contains(w) || *w == "hitelesítő")
+        || words.windows(2).any(|p| p == ["sign", "in"]);
+    if !has_keyword {
+        return None;
+    }
+    fn trim_punct(s: &str) -> &str {
+        s.trim_matches(|c: char| matches!(c, '.' | ':' | ',' | ';' | '!' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\''))
+    }
+    let tokens: Vec<&str> = combined.split_whitespace().collect();
+    for (i, raw) in tokens.iter().enumerate() {
+        let tok = trim_punct(raw);
+        if tok.is_empty() || tok.contains("://") || tok.contains('/') || tok.contains('@') || tok.starts_with('+') || tok.starts_with('#') {
+            continue;
+        }
+        // Single token: "482910", "123-456", "83920145".
+        let digits = match tok.split_once('-') {
+            Some((a, b)) if !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()) => {
+                format!("{a}{b}")
+            }
+            Some(_) => continue,
+            None => tok.to_string(),
+        };
+        if (6..=8).contains(&digits.len()) && digits.bytes().all(|c| c.is_ascii_digit()) {
+            return Some(digits);
+        }
+        // Split across a space: "123 456".
+        if tok.len() == 3
+            && tok.bytes().all(|c| c.is_ascii_digit())
+            && let Some(next) = tokens.get(i + 1).map(|n| trim_punct(n))
+            && next.len() == 3
+            && next.bytes().all(|c| c.is_ascii_digit())
+        {
+            return Some(format!("{tok}{next}"));
+        }
+    }
+    None
+}
+
 /// The snoozed ones whose time has come, taken out of `snoozed` and made
 /// new again.
 pub fn due(snoozed: &mut Vec<Notification>, now: SystemTime) -> Vec<Notification> {
@@ -493,5 +554,23 @@ mod tests {
     fn sent_icon() {
         assert_eq!(app_icon("", None, "dialog-information", None), "dialog-information");
         assert_eq!(app_icon("", None, "file:///nowhere/logo.png", None), "");
+    }
+
+    #[test]
+    fn extracts_otp_codes() {
+        assert_eq!(otp_code("Security", "Your verification code is 482910.").as_deref(), Some("482910"));
+        assert_eq!(otp_code("Belépési kód", "Kód: 123-456").as_deref(), Some("123456"));
+        assert_eq!(otp_code("Auth", "OTP: 83920145").as_deref(), Some("83920145"));
+        assert_eq!(otp_code("Login", "Use 123 456 to sign in").as_deref(), Some("123456"));
+        assert_eq!(otp_code("Sign-In", "482910").as_deref(), Some("482910"));
+        assert_eq!(otp_code("Calendar", "Meeting at 14:30 in room 123456"), None);
+        assert_eq!(otp_code("Shop", "Order #123456 shipped"), None);
+        assert_eq!(otp_code("Verify", "Open https://example.com/123456"), None);
+        assert_eq!(otp_code("Verification", "Call +3612345678"), None);
+        // Substring words like "pinned", "opinion", "VSCode", "postcode" must not match.
+        assert_eq!(otp_code("Chat", "Message pinned in channel 123456"), None);
+        assert_eq!(otp_code("Forum", "My opinion on build 20260401"), None);
+        assert_eq!(otp_code("Update", "VSCode 1940213 released"), None);
+        assert_eq!(otp_code("Post", "New postcode 123456 added"), None);
     }
 }

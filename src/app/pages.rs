@@ -403,7 +403,18 @@ impl App {
                         .width(Length::Fill)
                         .push(text::title1(left))
                         .push(text::body(self.phase_name()))
-                        .push(self.pomodoro_controls()),
+                        .push(self.pomodoro_controls())
+                        .push(
+                            [(25, 5, 15), (50, 10, 20), (15, 3, 10)]
+                                .into_iter()
+                                .fold(widget::Row::new().spacing(4).align_y(Alignment::Center), |row, (f, b, lb)| {
+                                    row.push(choice(
+                                        format!("{f} / {b}"),
+                                        self.prefs.pomodoro_focus == f && self.prefs.pomodoro_break == b,
+                                        Message::PomodoroPreset(f, b, lb),
+                                    ))
+                                }),
+                        ),
                 );
                 column = column.push(
                     widget::Row::new()

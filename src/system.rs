@@ -19,6 +19,12 @@ pub struct Sample {
     cpu: (u64, u64),
     /// Memory in use and in all, in kB.
     pub memory: (u64, u64),
+    /// Swap in use and in all, in kB (None if no swap).
+    pub swap: Option<(u64, u64)>,
+    /// System uptime in seconds, from /proc/uptime.
+    pub uptime_secs: Option<u64>,
+    /// 1, 5 and 15 minute load averages, from /proc/loadavg.
+    pub load_avg: Option<(f32, f32, f32)>,
     /// Bytes received and sent, since boot, on the real interfaces.
     network: (u64, u64),
 }
@@ -36,12 +42,17 @@ pub struct Load {
 pub async fn sample() -> Option<Sample> {
     let stat = tokio::fs::read_to_string("/proc/stat").await.ok()?;
     let meminfo = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
+    let uptime_text = tokio::fs::read_to_string("/proc/uptime").await.ok();
+    let loadavg_text = tokio::fs::read_to_string("/proc/loadavg").await.ok();
     // The sandbox's own network is only loopback: the host's counters.
     let net = crate::host::command("cat").arg("/proc/net/dev").output().await.ok()?;
     Some(Sample {
         at: Instant::now(),
         cpu: cpu(&stat)?,
         memory: memory(&meminfo)?,
+        swap: swap(&meminfo),
+        uptime_secs: uptime_text.as_deref().and_then(uptime),
+        load_avg: loadavg_text.as_deref().and_then(load_avg),
         network: network(&String::from_utf8_lossy(&net.stdout)),
     })
 }
@@ -66,12 +77,50 @@ fn cpu(stat: &str) -> Option<(u64, u64)> {
     Some((all - idle, all))
 }
 
+fn meminfo_field(meminfo: &str, name: &str) -> Option<u64> {
+    meminfo.lines().find_map(|l| l.strip_prefix(name)?.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+}
+
 fn memory(meminfo: &str) -> Option<(u64, u64)> {
-    let field = |name: &str| {
-        meminfo.lines().find_map(|l| l.strip_prefix(name)?.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
-    };
-    let total = field("MemTotal:")?;
-    Some((total.saturating_sub(field("MemAvailable:")?), total))
+    let total = meminfo_field(meminfo, "MemTotal:")?;
+    Some((total.saturating_sub(meminfo_field(meminfo, "MemAvailable:")?), total))
+}
+
+fn swap(meminfo: &str) -> Option<(u64, u64)> {
+    let total = meminfo_field(meminfo, "SwapTotal:")?;
+    if total == 0 {
+        return None;
+    }
+    let free = meminfo_field(meminfo, "SwapFree:")?;
+    Some((total.saturating_sub(free), total))
+}
+
+/// Parses whole uptime seconds from `/proc/uptime` ("12345.67 98765.43").
+fn uptime(text: &str) -> Option<u64> {
+    let secs: f64 = text.split_whitespace().next()?.parse().ok()?;
+    (secs.is_finite() && secs >= 0.0).then(|| secs as u64)
+}
+
+/// Parses 1, 5, and 15 minute load averages from `/proc/loadavg`.
+fn load_avg(text: &str) -> Option<(f32, f32, f32)> {
+    let mut f = text.split_whitespace();
+    let (a, b, c) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+    Some((a, b, c))
+}
+
+/// "2d 4h", "3h 15m", "42m"
+pub fn format_uptime(secs: u64) -> String {
+    let mins = secs / 60;
+    let days = mins / (24 * 60);
+    let hours = (mins / 60) % 24;
+    let rem_mins = mins % 60;
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {rem_mins}m")
+    } else {
+        format!("{rem_mins}m")
+    }
 }
 
 /// Summed over the interfaces, but loopback and the virtual ones that
@@ -223,6 +272,13 @@ pub struct Disk {
     pub total: u64,
 }
 
+impl Disk {
+    /// True when usage is at or above 90%.
+    pub fn high(&self) -> bool {
+        self.total > 0 && (self.used as f64 / self.total as f64) >= 0.90
+    }
+}
+
 /// The root's, and the home's if it's another filesystem. From the host's
 /// df: a sandbox's / is its own.
 pub async fn disks() -> Vec<Disk> {
@@ -317,5 +373,22 @@ mod tests {
         let out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
                    /dev/nvme0n1p3 1000 600 300 67% /\n/dev/nvme0n1p3 1000 600 300 67% /\n/dev/sda1 50 10 40 20% /home\n";
         assert_eq!(df(out), vec![Disk { mount: "/".into(), used: 600, total: 900 }, Disk { mount: "/home".into(), used: 10, total: 50 }]);
+        assert!(Disk { mount: "/".into(), used: 90, total: 100 }.high());
+        assert!(!Disk { mount: "/".into(), used: 89, total: 100 }.high());
+        assert!(!Disk { mount: "/".into(), used: 0, total: 0 }.high());
+    }
+
+    #[test]
+    fn reads_swap_uptime_and_loadavg() {
+        let mem = "MemTotal: 16000000 kB\nMemAvailable: 10000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 6000000 kB\n";
+        assert_eq!(swap(mem), Some((2000000, 8000000)));
+        assert_eq!(swap("SwapTotal: 0 kB\nSwapFree: 0 kB\n"), None);
+        assert_eq!(uptime("7325.45 14000.00\n"), Some(7325));
+        assert_eq!(uptime("bad"), None);
+        assert_eq!(load_avg("0.42 0.38 0.31 2/512 12345\n"), Some((0.42, 0.38, 0.31)));
+        assert_eq!(load_avg(""), None);
+        assert_eq!(format_uptime(42 * 60), "42m");
+        assert_eq!(format_uptime(3 * 3600 + 15 * 60), "3h 15m");
+        assert_eq!(format_uptime(2 * 86400 + 4 * 3600), "2d 4h");
     }
 }

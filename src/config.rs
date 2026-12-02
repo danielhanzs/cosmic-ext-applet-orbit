@@ -98,16 +98,26 @@ pub struct Scene {
 }
 
 /// What switches a scene on by itself, at the moment it comes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Trigger {
     /// Each day at this local time.
     At { hour: u8, minute: u8 },
     /// An app starts using the camera.
     CameraOn,
+    /// The last app stops using the camera.
+    CameraOff,
     /// A timed calendar event starts.
     MeetingStarts,
+    /// A timed calendar event ends.
+    MeetingEnds,
     /// The battery drops below this percent while discharging.
     BatteryBelow(u8),
+    /// The charger is plugged in.
+    PluggedIn,
+    /// The charger is unplugged.
+    Unplugged,
+    /// Connected to a Wi-Fi network with this name (SSID).
+    WifiConnected(String),
 }
 
 impl Scene {
@@ -506,6 +516,10 @@ pub struct Prefs {
     pub muted_apps: Vec<String>,
     /// Tiles setting several things at once.
     pub scenes: Vec<Scene>,
+    /// Pomodoro lengths (in minutes).
+    pub pomodoro_focus: u16,
+    pub pomodoro_break: u16,
+    pub pomodoro_long_break: u16,
 }
 
 impl Default for Prefs {
@@ -607,6 +621,9 @@ impl Default for Prefs {
             meeting_ahead: 10,
             muted_apps: Vec::new(),
             scenes: Vec::new(),
+            pomodoro_focus: 25,
+            pomodoro_break: 5,
+            pomodoro_long_break: 15,
         }
     }
 }
@@ -1186,5 +1203,34 @@ mod tests {
         assert!(std::fs::read_to_string(&file).unwrap().contains("Script(3)"));
         assert_eq!(c.get::<Vec<Section>>("sections").unwrap(), [Section::Weather, Section::Script(3)]);
         _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backwards_compat_and_new_triggers_round_trip() {
+        // Old Prefs JSON without pomodoro_* fields uses defaults.
+        let old_prefs: Prefs = serde_json::from_str(r#"{"dense": true}"#).unwrap();
+        assert!(old_prefs.dense);
+        assert_eq!((old_prefs.pomodoro_focus, old_prefs.pomodoro_break, old_prefs.pomodoro_long_break), (25, 5, 15));
+
+        // Old Alarm JSON without weekdays defaults weekdays to false.
+        let old_alarm: crate::alarms::Alarm =
+            serde_json::from_str(r#"{"id":1,"hour":7,"minute":30,"at":1700000000}"#).unwrap();
+        assert!(!old_alarm.weekdays && !old_alarm.daily && old_alarm.name.is_empty());
+
+        // All new Trigger variants round-trip cleanly.
+        let triggers = vec![
+            Trigger::At { hour: 21, minute: 15 },
+            Trigger::CameraOn,
+            Trigger::CameraOff,
+            Trigger::MeetingStarts,
+            Trigger::MeetingEnds,
+            Trigger::BatteryBelow(15),
+            Trigger::PluggedIn,
+            Trigger::Unplugged,
+            Trigger::WifiConnected("Home-WiFi".into()),
+        ];
+        let json = serde_json::to_string(&triggers).unwrap();
+        let back: Vec<Trigger> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, triggers);
     }
 }

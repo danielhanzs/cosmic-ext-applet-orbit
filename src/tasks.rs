@@ -171,4 +171,13 @@ mod tests {
         assert!(parse(&done(&wrapped, "20261110T080000Z")).is_none());
         assert!(parse("BEGIN:VEVENT\r\nSUMMARY:x\r\nEND:VEVENT").is_none());
     }
+
+    #[test]
+    fn handles_empty_and_missing_fields() {
+        assert!(parse("").is_none());
+        let minimal = parse("BEGIN:VTODO\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO").unwrap();
+        assert_eq!((minimal.uid.as_str(), minimal.summary.as_str(), minimal.due), ("", "", None));
+        let cancelled = "BEGIN:VTODO\r\nUID:2\r\nSUMMARY:Old\r\nSTATUS:CANCELLED\r\nEND:VTODO";
+        assert!(parse(cancelled).is_none());
+    }
 }

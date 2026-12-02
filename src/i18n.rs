@@ -511,6 +511,17 @@ strings!(
     log_out,
     lock,
     account_settings,
+    clear_done,
+    weekdays,
+    snooze_five,
+    trigger_camera_off,
+    trigger_meeting_ends,
+    trigger_plugged_in,
+    trigger_unplugged,
+    trigger_wifi,
+    wifi_name_hint,
+    copy_code,
+    uptime,
 );
 
 pub static T: LazyLock<Strings> = LazyLock::new(|| load(&LOADER));

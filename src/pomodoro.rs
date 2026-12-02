@@ -18,16 +18,6 @@ pub enum Phase {
     LongBreak,
 }
 
-impl Phase {
-    pub fn length(self) -> Duration {
-        match self {
-            Phase::Focus => FOCUS,
-            Phase::Break => BREAK,
-            Phase::LongBreak => LONG_BREAK,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Pomodoro {
     pub phase: Phase,
@@ -36,20 +26,55 @@ pub struct Pomodoro {
     /// While running: when the phase ends. While paused: what's left.
     ends: Option<Instant>,
     left: Duration,
+    /// Total length of the active phase when it started/was reset.
+    phase_total: Duration,
     /// Started since the last reset, running or paused.
     started: bool,
+    focus: Duration,
+    short_break: Duration,
+    long_break: Duration,
 }
 
 impl Default for Pomodoro {
     fn default() -> Self {
-        Self { phase: Phase::Focus, done: 0, ends: None, left: FOCUS, started: false }
+        Self {
+            phase: Phase::Focus,
+            done: 0,
+            ends: None,
+            left: FOCUS,
+            phase_total: FOCUS,
+            started: false,
+            focus: FOCUS,
+            short_break: BREAK,
+            long_break: LONG_BREAK,
+        }
     }
 }
 
 impl Pomodoro {
+    /// Applies custom phase durations (in minutes).
+    /// If not yet started, updates the waiting countdown immediately.
+    pub fn configure(&mut self, focus_min: u16, break_min: u16, long_break_min: u16) {
+        self.focus = Duration::from_secs(u64::from(focus_min.clamp(1, 180)) * 60);
+        self.short_break = Duration::from_secs(u64::from(break_min.clamp(1, 60)) * 60);
+        self.long_break = Duration::from_secs(u64::from(long_break_min.clamp(1, 120)) * 60);
+        if !self.started {
+            self.left = self.phase_length(self.phase);
+            self.phase_total = self.left;
+        }
+    }
+
+    pub fn phase_length(&self, phase: Phase) -> Duration {
+        match phase {
+            Phase::Focus => self.focus,
+            Phase::Break => self.short_break,
+            Phase::LongBreak => self.long_break,
+        }
+    }
+
     /// How far the phase is, 0 to 1.
     pub fn done(&self, now: Instant) -> f32 {
-        1.0 - self.remaining(now).as_secs_f32() / self.phase.length().as_secs_f32()
+        1.0 - self.remaining(now).as_secs_f32() / self.phase_total.as_secs_f32()
     }
 
     pub fn running(&self) -> bool {
@@ -82,7 +107,18 @@ impl Pomodoro {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::default();
+        let (focus, short_break, long_break) = (self.focus, self.short_break, self.long_break);
+        *self = Self {
+            phase: Phase::Focus,
+            done: 0,
+            ends: None,
+            left: focus,
+            phase_total: focus,
+            started: false,
+            focus,
+            short_break,
+            long_break,
+        };
     }
 
     /// On to the next phase, running on if this one ran.
@@ -101,13 +137,14 @@ impl Pomodoro {
             }
             Phase::Break | Phase::LongBreak => Phase::Focus,
         };
-        self.left = self.phase.length();
+        self.left = self.phase_length(self.phase);
+        self.phase_total = self.left;
         self.ends = running.then(|| now + self.left);
     }
 
     /// Time focused so far in this focus phase; nothing in a break.
     pub fn focused(&self, now: Instant) -> Duration {
-        if self.phase == Phase::Focus { FOCUS.saturating_sub(self.remaining(now)) } else { Duration::ZERO }
+        if self.phase == Phase::Focus { self.phase_total.saturating_sub(self.remaining(now)) } else { Duration::ZERO }
     }
 
     /// The phase that just began, if the running one ended.
@@ -269,5 +306,37 @@ mod tests {
         let week = week(&days, day);
         assert_eq!(week.len(), 7);
         assert!(week.iter().any(|&(d, m)| d == day && m == 52));
+    }
+
+    #[test]
+    fn custom_durations_and_mid_session_reconfigure() {
+        let t0 = Instant::now();
+        let mut p = Pomodoro::default();
+        p.configure(50, 10, 20);
+        assert_eq!(p.remaining(t0), Duration::from_secs(50 * 60));
+        assert_eq!(p.done(t0), 0.0);
+
+        p.start(t0);
+        let at_1m = t0 + Duration::from_secs(60);
+        // Reconfiguring 50/10 -> 15/3 mid-session keeps active phase_total (50m).
+        p.configure(15, 3, 10);
+        assert_eq!(p.remaining(at_1m), Duration::from_secs(49 * 60));
+        assert!((p.done(at_1m) - (1.0 / 50.0)).abs() < 1e-4);
+        assert_eq!(p.focused(at_1m), Duration::from_secs(60));
+
+        // Reset picks up newly configured 15/3 durations.
+        p.reset();
+        assert_eq!(p.remaining(t0), Duration::from_secs(15 * 60));
+        p.start(t0);
+        let at_2m = t0 + Duration::from_secs(120);
+        // Switching 15/3 -> 50/10 mid-session must not inflate focused() to 37m.
+        p.configure(50, 10, 20);
+        assert_eq!(p.focused(at_2m), Duration::from_secs(120));
+        assert!((p.done(at_2m) - (2.0 / 15.0)).abs() < 1e-4);
+
+        // Next phases use the newly configured 50/10/20 lengths.
+        p.skip(at_2m);
+        assert_eq!(p.phase, Phase::Break);
+        assert_eq!(p.remaining(at_2m), Duration::from_secs(10 * 60));
     }
 }
