@@ -452,3 +452,5 @@ import-all = કમાન્ડ સાથે આયાત કરો
 import-prefs-only = ફક્ત સેટિંગ્સ
 calendar-holidays = રજાઓ લાલ રંગમાં
 countdown = આ સુધી કાઉન્ટડાઉન
+group-icons = આઇકન જૂથમાં ગોઠવો
+group-icons-hint = ચેતવણીઓ, સિસ્ટમ આઇકન અને ઘડિયાળ વચ્ચે જગ્યા ઉમેરે છે.

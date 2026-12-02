@@ -452,3 +452,5 @@ import-all = Importar con ordes
 import-prefs-only = Só os axustes
 calendar-holidays = Festivos en vermello
 countdown = Conta atrás ata este evento
+group-icons = Agrupar as iconas
+group-icons-hint = Engade espazo entre os avisos, as iconas do sistema e o reloxo.

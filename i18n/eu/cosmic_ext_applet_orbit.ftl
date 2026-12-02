@@ -452,3 +452,5 @@ import-all = Inportatu komandoekin
 import-prefs-only = Ezarpenak bakarrik
 calendar-holidays = Jaiegunak gorriz
 countdown = Atzerako kontaketa honetara arte
+group-icons = Taldekatu ikonoak
+group-icons-hint = Tartea gehitzen du alerten, sistemaren ikonoen eta erlojuaren artean.

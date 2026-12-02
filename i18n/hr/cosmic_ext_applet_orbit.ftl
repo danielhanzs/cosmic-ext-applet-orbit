@@ -452,3 +452,5 @@ import-all = Uvezi s naredbama
 import-prefs-only = Samo postavke
 calendar-holidays = Blagdani crvenom bojom
 countdown = Odbrojavaj do ovoga
+group-icons = Grupiraj ikone
+group-icons-hint = Dodaje razmak između upozorenja, ikona sustava i sata.

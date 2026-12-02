@@ -452,3 +452,5 @@ import-all = Flytja inn með skipunum
 import-prefs-only = Aðeins stillingar
 calendar-holidays = Frídagar í rauðu
 countdown = Telja niður að þessu
+group-icons = Flokka tákn
+group-icons-hint = Bætir bili milli tilkynninga, kerfistákna og klukkunnar.

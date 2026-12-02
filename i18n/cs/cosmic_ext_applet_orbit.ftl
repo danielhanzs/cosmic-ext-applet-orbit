@@ -452,3 +452,5 @@ import-all = Importovat s příkazy
 import-prefs-only = Pouze nastavení
 calendar-holidays = Svátky červeně
 countdown = Odpočítávat do této události
+group-icons = Seskupit ikony
+group-icons-hint = Přidá mezeru mezi upozornění, systémové ikony a hodiny.

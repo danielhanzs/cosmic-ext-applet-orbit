@@ -452,3 +452,5 @@ import-all = Importálás parancsokkal
 import-prefs-only = Csak a beállítások
 calendar-holidays = Ünnepnapok pirossal
 countdown = Visszaszámlálás eddig
+group-icons = Ikonok csoportosítása
+group-icons-hint = Térközt ad a figyelmeztetések, a rendszerikonok és az óra közé.

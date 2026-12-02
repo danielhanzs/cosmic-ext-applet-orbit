@@ -452,3 +452,5 @@ import-all = I-import kasama ang mga command
 import-prefs-only = Mga setting lang
 calendar-holidays = Pula ang mga holiday
 countdown = Mag-countdown hanggang dito
+group-icons = Igrupo ang mga icon
+group-icons-hint = Maglagay ng pagitan sa mga alerto, icon ng system at orasan.

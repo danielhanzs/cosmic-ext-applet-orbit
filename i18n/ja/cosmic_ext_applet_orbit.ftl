@@ -452,3 +452,5 @@ import-all = コマンドも含めてインポート
 import-prefs-only = 設定のみ
 calendar-holidays = 祝日を赤で表示
 countdown = この予定までカウントダウン
+group-icons = アイコンをグループ化
+group-icons-hint = 通知、システムアイコン、時計の間を広げます。

@@ -452,3 +452,5 @@ import-all = درون‌ریزی با فرمان‌ها
 import-prefs-only = فقط تنظیمات
 calendar-holidays = تعطیلات رسمی به رنگ قرمز
 countdown = شمارش معکوس تا این رویداد
+group-icons = گروه‌بندی نمادها
+group-icons-hint = بین هشدارها، نمادهای سیستم و ساعت فاصله می‌گذارد.

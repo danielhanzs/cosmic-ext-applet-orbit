@@ -452,3 +452,5 @@ import-all = कमांड के साथ आयात करें
 import-prefs-only = केवल सेटिंग्स
 calendar-holidays = छुट्टियाँ लाल रंग में
 countdown = इस तक उलटी गिनती
+group-icons = आइकन समूह में रखें
+group-icons-hint = अलर्ट, सिस्टम आइकन और घड़ी के बीच जगह जोड़ता है।

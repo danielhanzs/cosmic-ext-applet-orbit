@@ -452,3 +452,5 @@ import-all = Mit Befehlen importieren
 import-prefs-only = Nur Einstellungen
 calendar-holidays = Feiertage in Rot
 countdown = Countdown bis zu diesem Termin
+group-icons = Symbole gruppieren
+group-icons-hint = Mehr Abstand zwischen Hinweisen, Systemsymbolen und der Uhr.

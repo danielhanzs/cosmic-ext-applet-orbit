@@ -452,3 +452,5 @@ import-all = ייבוא עם פקודות
 import-prefs-only = הגדרות בלבד
 calendar-holidays = חגים באדום
 countdown = ספירה לאחור עד לאירוע הזה
+group-icons = קיבוץ סמלים
+group-icons-hint = מוסיף מרווח בין התראות, סמלי המערכת והשעון.

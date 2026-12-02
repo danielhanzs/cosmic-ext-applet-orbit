@@ -452,3 +452,5 @@ import-all = Ion-phortaich le àitheantan
 import-prefs-only = Roghainnean a-mhàin
 calendar-holidays = Làithean-fèille ann an dearg
 countdown = Cunnt sìos gu seo
+group-icons = Buidhnich na h-ìomhaigheagan
+group-icons-hint = Cuiridh seo beàrn eadar caismeachdan, ìomhaigheagan an t-siostaim is an gleoc.

@@ -452,3 +452,5 @@ import-all = ምስ ትእዛዛት ኣእቱ
 import-prefs-only = ቅጥዕታት ጥራይ
 calendar-holidays = በዓላት ብቐይሕ
 countdown = ክሳብ እዚ ንድሕሪት ቁጸር
+group-icons = ምልክታት ብጉጅለ ኣቐምጥ
+group-icons-hint = ኣብ መንጎ መጠንቀቕታታት፡ ምልክታት ስርዓትን ሰዓትን ቦታ ይውስኽ።

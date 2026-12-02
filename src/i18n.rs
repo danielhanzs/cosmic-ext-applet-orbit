@@ -445,6 +445,8 @@ strings!(
     agenda_days,
     clock_date,
     clock_seconds,
+    group_icons,
+    group_icons_hint,
     net_panel,
     battery_time_panel,
     clock_zone,
@@ -654,6 +656,15 @@ formatted!(hour_minute_second, fieldsets::T, {
     fs
 });
 
+formatted!(short_with_time, fieldsets::MDT, fieldsets::MDT::medium().with_time_precision(TimePrecision::Minute));
+formatted!(short_with_seconds, fieldsets::MDT, fieldsets::MDT::medium().with_time_precision(TimePrecision::Second));
+
+/// "Oct 29, 2:05 PM" or "okt. 29. 14:05", as COSMIC's clock writes them:
+/// each region with its own separator.
+pub fn short_date_time(at: jiff::civil::DateTime, seconds: bool) -> String {
+    if seconds { short_with_seconds(at.date(), at.time()) } else { short_with_time(at.date(), at.time()) }
+}
+
 /// "14:30:05" or "2:30:05 PM"
 pub fn clock_seconds(time: jiff::civil::Time) -> String {
     hour_minute_second(jiff::civil::date(2026, 1, 1), time)
@@ -795,6 +806,11 @@ mod tests {
         let afternoon = jiff::civil::time(14, 30, 5, 0);
         set_hours(Some(true));
         assert!(clock(afternoon).starts_with("14") && clock_seconds(afternoon).contains("05") && !twelve_hours());
+        // The date and the time together: both there, seconds only if asked.
+        let at = jiff::civil::date(2026, 12, 2).at(14, 30, 5, 0);
+        let (plain, exact) = (short_date_time(at, false), short_date_time(at, true));
+        assert!(plain.contains("14") && plain.contains("30") && plain.contains('2') && !plain.contains("05"), "{plain}");
+        assert!(exact.contains("30") && exact.contains("05"), "{exact}");
         set_hours(Some(false));
         assert!(clock(afternoon).contains('2') && !clock(afternoon).contains("14") && twelve_hours(), "{}", clock(afternoon));
         set_hours(None);

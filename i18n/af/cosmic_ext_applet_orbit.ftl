@@ -452,3 +452,5 @@ import-all = Voer in met opdragte
 import-prefs-only = Slegs instellings
 calendar-holidays = Vakansiedae in rooi
 countdown = Tel af na hierdie
+group-icons = Groepeer ikone
+group-icons-hint = Los spasie tussen waarskuwings, stelselikone en die horlosie.

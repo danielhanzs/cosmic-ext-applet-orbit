@@ -452,3 +452,5 @@ import-all = استيراد مع الأوامر
 import-prefs-only = الإعدادات فقط
 calendar-holidays = العطل الرسمية بالأحمر
 countdown = عدّ تنازلي لهذا الحدث
+group-icons = تجميع الأيقونات
+group-icons-hint = أضف مسافة بين التنبيهات وأيقونات النظام والساعة.

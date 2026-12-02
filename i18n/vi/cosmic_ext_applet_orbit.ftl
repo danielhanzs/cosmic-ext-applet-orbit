@@ -452,3 +452,5 @@ import-all = Nhập kèm lệnh
 import-prefs-only = Chỉ cài đặt
 calendar-holidays = Ngày lễ màu đỏ
 countdown = Đếm ngược đến sự kiện này
+group-icons = Nhóm biểu tượng
+group-icons-hint = Thêm khoảng cách giữa cảnh báo, biểu tượng hệ thống và đồng hồ.

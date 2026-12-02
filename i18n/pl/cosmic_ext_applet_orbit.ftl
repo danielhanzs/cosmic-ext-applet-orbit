@@ -452,3 +452,5 @@ import-all = Importuj z poleceniami
 import-prefs-only = Tylko ustawienia
 calendar-holidays = Święta na czerwono
 countdown = Odliczaj do tego wydarzenia
+group-icons = Grupuj ikony
+group-icons-hint = Dodaje odstęp między alertami, ikonami systemu i zegarem.

@@ -452,3 +452,5 @@ import-all = Kter s tludna
 import-prefs-only = Iɣewwaṛen kan
 calendar-holidays = Ussan n tfaska s uzeggaɣ
 countdown = Asiḍen ɣer deffir ar tedyant-a
+group-icons = Sggrew tignitin
+group-icons-hint = Rnu tallunt gar yilɣa, tignitin n unagraw d tsaɛett.

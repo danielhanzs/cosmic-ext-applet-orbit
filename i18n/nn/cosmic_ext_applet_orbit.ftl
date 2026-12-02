@@ -452,3 +452,5 @@ import-all = Importer med kommandoar
 import-prefs-only = Berre innstillingar
 calendar-holidays = Heilagdagar i raudt
 countdown = Tel ned til dette
+group-icons = Grupper ikon
+group-icons-hint = Gir meir plass mellom varsel, systemikon og klokka.

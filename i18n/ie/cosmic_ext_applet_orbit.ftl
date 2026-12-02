@@ -452,3 +452,5 @@ import-all = Importar con comandes
 import-prefs-only = Solmen parametres
 calendar-holidays = Dies de festa in rubi
 countdown = Contar retro til to-ci
+group-icons = Gruppar icones
+group-icons-hint = Adjunte spacie inter alertes, icones del sistema e li horloge.

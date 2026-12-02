@@ -452,3 +452,5 @@ import-all = ᱠᱚᱢᱟᱸᱰ ᱠᱚ ᱥᱟᱶ ᱤᱢᱯᱚᱨᱴ ᱢᱮ
 import-prefs-only = ᱮᱠᱮᱱ ᱥᱟᱡᱟᱣ ᱠᱚ
 calendar-holidays = ᱪᱷᱩᱴᱤ ᱢᱟᱦᱟᱸ ᱠᱚ ᱟᱨᱟᱜ ᱨᱚᱝ ᱛᱮ
 countdown = ᱱᱚᱶᱟ ᱦᱟᱹᱵᱤᱡ ᱩᱞᱴᱟᱹ ᱞᱮᱠᱷᱟ
+group-icons = ᱟᱭᱠᱚᱱ ᱜᱟᱶᱛᱟ ᱢᱮ
+group-icons-hint = ᱦᱩᱥᱤᱭᱟᱹᱨ, ᱥᱤᱥᱴᱚᱢ ᱟᱭᱠᱚᱱ ᱟᱨ ᱜᱷᱚᱰᱤ ᱛᱟᱞᱟ ᱨᱮ ᱡᱟᱭᱜᱟ ᱥᱮᱞᱮᱫᱽ ᱢᱮ ᱾

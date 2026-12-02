@@ -452,3 +452,5 @@ import-all = Komutlarla içe aktar
 import-prefs-only = Yalnızca ayarlar
 calendar-holidays = Resmî tatiller kırmızı
 countdown = Bu etkinliğe geri say
+group-icons = Simgeleri grupla
+group-icons-hint = Uyarılar, sistem simgeleri ve saat arasına boşluk ekler.

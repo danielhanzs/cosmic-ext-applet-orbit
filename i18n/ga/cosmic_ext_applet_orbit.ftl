@@ -452,3 +452,5 @@ import-all = Iompórtáil le horduithe
 import-prefs-only = Socruithe amháin
 calendar-holidays = Laethanta saoire i ndearg
 countdown = Comhaireamh síos go dtí seo
+group-icons = Grúpáil deilbhíní
+group-icons-hint = Cuireann sé spás idir foláirimh, deilbhíní an chórais agus an clog.

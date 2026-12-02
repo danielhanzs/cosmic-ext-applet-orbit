@@ -452,3 +452,5 @@ import-all = Buyruqlar bilan import qilish
 import-prefs-only = Faqat sozlamalar
 calendar-holidays = Bayram kunlari qizil rangda
 countdown = Shu tadbirgacha teskari sanash
+group-icons = Belgilarni guruhlash
+group-icons-hint = Ogohlantirishlar, tizim belgilari va soat orasiga joy qoʻshadi.

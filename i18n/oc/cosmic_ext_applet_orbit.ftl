@@ -452,3 +452,5 @@ import-all = Importar amb las comandas
 import-prefs-only = Sonque los paramètres
 calendar-holidays = Jorns feriats en roge
 countdown = Compte a rebors fins a aqueste eveniment
+group-icons = Agropar las icònas
+group-icons-hint = Apond d'espaci entre las alèrtas, las icònas del sistèma e lo relòtge.

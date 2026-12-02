@@ -452,3 +452,5 @@ import-all = Importuoti su komandomis
 import-prefs-only = Tik nustatymus
 calendar-holidays = Šventinės dienos raudonai
 countdown = Skaičiuoti laiką iki šio įvykio
+group-icons = Grupuoti piktogramas
+group-icons-hint = Prideda tarpą tarp įspėjimų, sistemos piktogramų ir laikrodžio.

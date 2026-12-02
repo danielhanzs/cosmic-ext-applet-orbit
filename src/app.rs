@@ -4811,6 +4811,8 @@ impl cosmic::Application for App {
         // ones keep their place, and the button its end, as something appears.
         let mut icons: Vec<Element<'_, Message>> = Vec::new();
         let mut steady: Vec<Element<'_, Message>> = Vec::new();
+        // The last of the steady ones: the meters, the weather and the clock.
+        let mut readouts: Vec<Element<'_, Message>> = Vec::new();
         // Do not disturb: no bell either; they still wait in the center.
         if !self.notifications.is_empty() && !self.dnd {
             let text = format!("{}: {}", T.notifications, self.notifications.len());
@@ -4987,7 +4989,7 @@ impl cosmic::Application for App {
                         .push(applet.text(format!("{shown:.0}%"))),
                 )
             });
-            steady.push(tip(meters.into(), self.usage_summary()));
+            readouts.push(tip(meters.into(), self.usage_summary()));
         }
         if let Some(w) = self.weather.as_ref().filter(|_| self.prefs.weather_panel) {
             let shown = widget::Row::new()
@@ -4995,7 +4997,7 @@ impl cosmic::Application for App {
                 .align_y(Alignment::Center)
                 .push(status_icon(named(w.condition.icon(w.day)), size, Shade::Plain))
                 .push(applet.text(format!("{:.0}°", w.temperature)));
-            steady.push(tip(shown.into(), format!("{} · {} · {}", w.place, condition_name(w.condition), format!("{:.0}°", w.temperature))));
+            readouts.push(tip(shown.into(), format!("{} · {} · {}", w.place, condition_name(w.condition), format!("{:.0}°", w.temperature))));
         }
         if self.prefs.clock {
             let date = self.now.date();
@@ -5003,7 +5005,13 @@ impl cosmic::Application for App {
             // With seconds, the time as it is at this draw (a preview's stands still).
             let now = if seconds && preview().is_none() { jiff::Zoned::now() } else { self.now.clone() };
             let clock = if horizontal {
-                let time = if seconds { i18n::clock_seconds(now.time()) } else { i18n::clock(now.time()) };
+                // "Dec 2, 14:30": the date and the time written together, as
+                // COSMIC's clock writes them; or the time alone.
+                let time = match (self.prefs.clock_date, seconds) {
+                    (true, _) => i18n::short_date_time(now.datetime(), seconds),
+                    (false, true) => i18n::clock_seconds(now.time()),
+                    (false, false) => i18n::clock(now.time()),
+                };
                 // "14:30 · 08:30 EST": the second time zone's after ours (no
                 // seconds again: they're the same).
                 let time = match &self.zone {
@@ -5013,22 +5021,29 @@ impl cosmic::Application for App {
                     }
                     None => time,
                 };
-                // "Week 49  Dec 2  14:30": each as set.
+                // "Week 49  Dec 2, 14:30": the week before, if set.
                 let week = self.prefs.clock_week.then(|| i18n::week(date));
-                let day = self.prefs.clock_date.then(|| i18n::short_date(date));
-                week.into_iter().chain(day).chain([time]).collect::<Vec<_>>().join("  ")
+                week.into_iter().chain([time]).collect::<Vec<_>>().join("  ")
             } else {
                 let hour = if i18n::twelve_hours() { "%I" } else { "%H" };
                 now.strftime(&format!("{hour}\n%M{}", if seconds { "\n%S" } else { "" })).to_string()
             };
-            steady.push(tip(applet.text(clock).into(), i18n::long_date(date)));
+            readouts.push(tip(applet.text(clock).into(), i18n::long_date(date)));
         }
-        icons.extend(steady);
-        let content: Element<'_, Message> = if horizontal {
-            widget::row::with_children(icons).spacing(gap).align_y(Alignment::Center).into()
-        } else {
-            widget::column::with_children(icons).spacing(gap).align_x(Alignment::Center).into()
-        };
+        // Three groups, with a wider gap between when asked for: what's come
+        // up, the system's state, and the readouts with the clock. Twice the
+        // gap, but never less than 6 more, so it shows even at Small; an
+        // empty group leaves no gap.
+        let between = if self.prefs.group_icons { gap + gap.max(6) } else { gap };
+        fn line(children: Vec<Element<'_, Message>>, spacing: u16, horizontal: bool) -> Element<'_, Message> {
+            if horizontal {
+                widget::row::with_children(children).spacing(spacing).align_y(Alignment::Center).into()
+            } else {
+                widget::column::with_children(children).spacing(spacing).align_x(Alignment::Center).into()
+            }
+        }
+        let groups = [icons, steady, readouts].into_iter().filter(|g| !g.is_empty()).map(|g| line(g, gap, horizontal)).collect();
+        let content = line(groups, between, horizontal);
         let (major, minor) = applet.suggested_padding(true);
         let button = button::custom(content)
             .padding(if horizontal { [minor, major] } else { [major, minor] })

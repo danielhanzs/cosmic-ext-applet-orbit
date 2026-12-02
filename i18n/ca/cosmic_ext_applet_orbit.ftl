@@ -452,3 +452,5 @@ import-all = Importa amb les ordres
 import-prefs-only = Només els paràmetres
 calendar-holidays = Festius en vermell
 countdown = Compte enrere fins a aquest esdeveniment
+group-icons = Agrupa les icones
+group-icons-hint = Afegeix espai entre els avisos, les icones del sistema i el rellotge.

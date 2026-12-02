@@ -452,3 +452,5 @@ import-all = 连同命令一起导入
 import-prefs-only = 仅设置
 calendar-holidays = 节假日显示为红色
 countdown = 倒数到此日程
+group-icons = 图标分组
+group-icons-hint = 在提醒、系统图标和时钟之间留出空隙。

@@ -452,3 +452,5 @@ import-all = Importi kun komandoj
 import-prefs-only = Nur agordojn
 calendar-holidays = Festotagoj ruĝe
 countdown = Retronombri ĝis ĉi tio
+group-icons = Grupigi piktogramojn
+group-icons-hint = Aldonas spacon inter avertoj, sistemaj piktogramoj kaj la horloĝo.

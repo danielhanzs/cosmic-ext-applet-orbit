@@ -452,3 +452,5 @@ import-all = Uvozi z ukazi
 import-prefs-only = Samo nastavitve
 calendar-holidays = Prazniki v rdeči
 countdown = Odštevaj do tega dogodka
+group-icons = Združi ikone
+group-icons-hint = Doda razmik med opozorila, sistemske ikone in uro.

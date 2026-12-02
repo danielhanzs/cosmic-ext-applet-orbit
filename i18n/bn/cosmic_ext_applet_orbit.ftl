@@ -452,3 +452,5 @@ import-all = কমান্ডসহ ইমপোর্ট করুন
 import-prefs-only = শুধু সেটিংস
 calendar-holidays = ছুটির দিন লাল রঙে
 countdown = এটি পর্যন্ত কাউন্টডাউন
+group-icons = আইকন গ্রুপ করুন
+group-icons-hint = সতর্কবার্তা, সিস্টেম আইকন ও ঘড়ির মাঝে ফাঁকা জায়গা রাখে।

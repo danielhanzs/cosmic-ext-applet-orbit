@@ -452,3 +452,5 @@ import-all = Bi fermanan re bîne
 import-prefs-only = Tenê sazkarî
 calendar-holidays = Rojên betlaneyê bi sor
 countdown = Heta vê bûyerê paşve bijmêre
+group-icons = Îkonan kom bike
+group-icons-hint = Navbera hişyarî, îkonên pergalê û demjimêrê fireh dike.

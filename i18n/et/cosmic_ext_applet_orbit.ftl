@@ -452,3 +452,5 @@ import-all = Impordi koos käskudega
 import-prefs-only = Ainult seadistused
 calendar-holidays = Pühad punasega
 countdown = Loenda selleni
+group-icons = Rühmita ikoonid
+group-icons-hint = Lisab vahe teavituste, süsteemiikoonide ja kella vahele.

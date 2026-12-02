@@ -452,3 +452,5 @@ import-all = Importeren met opdrachten
 import-prefs-only = Alleen instellingen
 calendar-holidays = Feestdagen in rood
 countdown = Aftellen tot deze afspraak
+group-icons = Pictogrammen groeperen
+group-icons-hint = Meer ruimte tussen meldingen, systeempictogrammen en de klok.

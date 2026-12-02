@@ -452,3 +452,5 @@ import-all = Importă cu comenzi
 import-prefs-only = Doar setările
 calendar-holidays = Sărbători legale cu roșu
 countdown = Numărătoare inversă până la acest eveniment
+group-icons = Grupează pictogramele
+group-icons-hint = Adaugă spațiu între alerte, pictogramele de sistem și ceas.

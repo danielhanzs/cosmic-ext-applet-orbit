@@ -452,3 +452,5 @@ import-all = Tuo komentoineen
 import-prefs-only = Vain asetukset
 calendar-holidays = Pyhäpäivät punaisella
 countdown = Laske päiviä tähän
+group-icons = Ryhmittele kuvakkeet
+group-icons-hint = Lisää väliä ilmoitusten, järjestelmäkuvakkeiden ja kellon väliin.

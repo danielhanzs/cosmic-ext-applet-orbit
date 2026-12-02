@@ -452,3 +452,5 @@ import-all = นำเข้าพร้อมคำสั่ง
 import-prefs-only = เฉพาะการตั้งค่า
 calendar-holidays = วันหยุดเป็นสีแดง
 countdown = นับถอยหลังถึงกิจกรรมนี้
+group-icons = จัดกลุ่มไอคอน
+group-icons-hint = เพิ่มระยะห่างระหว่างการแจ้งเตือน ไอคอนระบบ และนาฬิกา

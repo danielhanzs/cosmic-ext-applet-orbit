@@ -452,3 +452,5 @@ import-all = 連指令一齊匯入
 import-prefs-only = 淨係設定
 calendar-holidays = 公眾假期用紅色顯示
 countdown = 倒數到呢個活動
+group-icons = 將圖示分組
+group-icons-hint = 喺提示、系統圖示同時鐘之間留空位。

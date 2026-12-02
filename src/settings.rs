@@ -703,11 +703,22 @@ impl Settings {
                     p.panel_icons,
                     |p, v| p.panel_icons = v,
                 )))
-                .add(settings::item::builder(T.panel_spacing).flex_control(segments(
-                    vec![(Spacing::Native, T.native), (Spacing::Small, T.small), (Spacing::Medium, T.medium), (Spacing::Large, T.large)],
-                    p.spacing,
-                    |p, v| p.spacing = v,
-                )))
+                // A dropdown, not segments: four of them don't fit beside the
+                // label, and wrapped under it they sat left-aligned and spilled
+                // out of narrow windows.
+                .add(settings::item(
+                    T.panel_spacing,
+                    pick(
+                        vec![(Spacing::Native, T.native), (Spacing::Small, T.small), (Spacing::Medium, T.medium), (Spacing::Large, T.large)],
+                        p.spacing,
+                        |p, v| p.spacing = v,
+                    ),
+                ))
+                .add(
+                    settings::item::builder(T.group_icons)
+                        .description(T.group_icons_hint)
+                        .control(switch(p.group_icons, |p, on| p.group_icons = on)),
+                )
                 .into(),
             alerts.into(),
             self.shortcut(),
@@ -749,7 +760,9 @@ impl Settings {
         let with_text = |handle: icon::Handle, label: String| -> Element<'static, Message> {
             widget::Row::new().spacing(4).align_y(Alignment::Center).push(glyph(handle, false)).push(text::body(label)).into()
         };
-        // As on the panel: what comes and goes first, what's always there after.
+        // As on the panel: what comes and goes first, what's always there
+        // after, the readouts and the clock last; each a group.
+        let mut groups = Vec::new();
         let mut items = Vec::new();
         if p.meeting_panel {
             items.push(with_text(named("x-office-calendar-symbolic"), format!("{} · 5 min", T.meeting_sample)));
@@ -761,6 +774,7 @@ impl Settings {
         if p.panel_icons == PanelIcons::Active {
             items.push(glyph(named("notification-disabled-symbolic"), false));
         }
+        groups.push(std::mem::take(&mut items));
         items.push(glyph(named("network-wireless-signal-excellent-symbolic"), false));
         if p.net_panel {
             items.push(text::body("↓1.2M ↑85K").into());
@@ -777,6 +791,7 @@ impl Settings {
         } else {
             items.push(glyph(crate::icons::battery(64.0, false, false), false));
         }
+        groups.push(std::mem::take(&mut items));
         if p.sections.contains(&Section::Usage) && p.usage_panel {
             items.push(with_text(crate::icons::meter(42.0, 18.0), "42%".into()));
         }
@@ -785,15 +800,21 @@ impl Settings {
         }
         if p.clock {
             let now = jiff::Zoned::now();
-            let mut clock = format!("{}  {}", i18n::short_date(now.date()), i18n::clock(now.time()));
+            let mut clock = i18n::short_date_time(now.datetime(), false);
             // The second time zone after it, as on the panel.
             if let Some(there) = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| now.in_tz(zone).ok()) {
                 clock = format!("{clock} · {} {}", i18n::clock(there.time()), there.strftime("%Z"));
             }
             items.push(text::body(clock).into());
         }
+        groups.push(items);
         let gap = p.spacing.gap(cosmic::theme::spacing().space_xs);
-        let bar = widget::container(widget::row::with_children(items).spacing(gap).align_y(Alignment::Center))
+        // With groups spaced out: twice the gap between them, at least 6 more.
+        let row = |children: Vec<Element<'static, Message>>, spacing: u16| -> Element<'static, Message> {
+            widget::row::with_children(children).spacing(spacing).align_y(Alignment::Center).into()
+        };
+        let groups = groups.into_iter().filter(|g| !g.is_empty()).map(|g| row(g, gap)).collect();
+        let bar = widget::container(row(groups, if p.group_icons { gap + gap.max(6) } else { gap }))
             .padding([6, 12])
             .class(cosmic::theme::Container::custom(|theme| {
                 let cosmic = theme.cosmic();
@@ -2704,6 +2725,7 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.calendar_week, None, Page::Panel, None),
         (T.panel_icons, Some(T.panel_icons_hint), Page::Panel, None),
         (T.panel_spacing, None, Page::Panel, None),
+        (T.group_icons, Some(T.group_icons_hint), Page::Panel, None),
         (T.low_battery, Some(T.low_battery_hint), Page::Panel, None),
         (T.wifi_dropped, Some(T.wifi_dropped_hint), Page::Panel, None),
         (T.shown_for, None, Page::Panel, None),

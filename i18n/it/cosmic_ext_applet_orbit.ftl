@@ -452,3 +452,5 @@ import-all = Importa con i comandi
 import-prefs-only = Solo impostazioni
 calendar-holidays = Festività in rosso
 countdown = Conto alla rovescia fino a questo evento
+group-icons = Raggruppa le icone
+group-icons-hint = Aggiunge spazio tra avvisi, icone di sistema e orologio.
