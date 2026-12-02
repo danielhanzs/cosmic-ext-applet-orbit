@@ -1910,6 +1910,12 @@ impl App {
             for pair in p.limits.chunks(if self.prefs.usage_pairs { 2 } else { 1 }) {
                 column = column.push(widget::Row::with_children(pair.iter().map(|limit| self.limit_view(limit, grow, now))).spacing(14));
             }
+            // Its last 24 hours, the newest on the right: what was used,
+            // or as the bars, what was left.
+            if let Some(levels) = self.usage_curve(p.name) {
+                let values = levels.iter().map(|used| if self.prefs.usage_left { 1.0 - used } else { *used }).collect();
+                column = column.push(iced::widget::canvas(sky::Curve { values, grow }).width(Length::Fill).height(Length::Fixed(28.0)));
+            }
         }
         column.into()
     }
@@ -1933,6 +1939,11 @@ impl App {
             color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
             ..Default::default()
         });
+        // Running out before it starts over: when, in place of that time.
+        let when = match self.runs_out(limit, now) {
+            Some(out) => text::caption(out).class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().warning_color().into()), ..Default::default() })),
+            None => text::caption(self.resets(limit).trim_start().to_string()).class(faint),
+        };
         widget::Column::new()
             .width(Length::Fill)
             .push(
@@ -1941,7 +1952,7 @@ impl App {
                     .align_y(Alignment::Center)
                     // Half the card wide, a long name gives way to the time.
                     .push(container(text::caption(window_name(&limit.window)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
-                    .push(text::caption(self.resets(limit).trim_start().to_string()).class(faint).wrapping(iced::widget::text::Wrapping::None)),
+                    .push(when.wrapping(iced::widget::text::Wrapping::None)),
             )
             .push(
                 widget::Row::new()

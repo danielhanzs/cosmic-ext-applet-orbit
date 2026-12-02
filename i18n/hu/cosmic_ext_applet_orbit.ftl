@@ -422,3 +422,5 @@ usage-pairs = Két sáv egy sorban
 usage-runs-out = Elfogy: { $apps }
 in-days = { $apps } nap múlva
 updated-to = Az Orbit frissült: { $apps }
+usage-forecast = Előrejelzés, mikor fogy el a keret
+usage-history = Az utolsó 24 óra görbeként

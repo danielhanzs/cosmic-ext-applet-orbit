@@ -422,3 +422,5 @@ usage-pairs = Two bars to a line
 usage-runs-out = Runs out { $apps }
 in-days = in { $apps } days
 updated-to = Orbit was updated to { $apps }
+usage-forecast = Forecast when a limit runs out
+usage-history = Last 24 hours as a curve

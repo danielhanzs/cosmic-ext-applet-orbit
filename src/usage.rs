@@ -95,6 +95,24 @@ impl Limit {
         let left = resets.duration_since(now).as_secs_f32() / length.as_secs_f32();
         Some((1.0 - left).clamp(0.0, 1.0))
     }
+
+    /// When it's used up, going on at the rate since it started: only
+    /// where that comes before it starts over. Not told in a window's
+    /// first twentieth, where a little used would look like a lot.
+    pub fn runs_out(&self, now: Timestamp) -> Option<Timestamp> {
+        let (length, resets) = (self.window.length()?.as_secs_f64(), self.resets?);
+        let left = resets.duration_since(now).as_secs_f64();
+        let (elapsed, used) = (length - left, f64::from(self.percent) / 100.0);
+        if used >= 1.0 || used <= 0.0 || elapsed < length * 0.05 {
+            return None;
+        }
+        // What's left of it takes as long as what's used took, in proportion.
+        let rest = elapsed * (1.0 - used) / used;
+        if rest >= left {
+            return None;
+        }
+        now.checked_add(jiff::SignedDuration::try_from_secs_f64(rest).ok()?).ok()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +167,89 @@ impl Provider {
         match (of(Window::Session), of(Window::Weekly)) {
             (None, None) => (nth(0), nth(1)),
             (session, weekly) => (session.unwrap_or(0.0), weekly.unwrap_or(0.0)),
+        }
+    }
+}
+
+/// An assistant's headline window over the last day, by the assistant's
+/// name: when read (Unix seconds) and how far used (0..100), oldest first.
+pub type History = std::collections::BTreeMap<String, Vec<(i64, f32)>>;
+
+/// How far back the history goes, and the points its curve draws (as
+/// many as `sky::Curve` has room for).
+const DAY: i64 = 24 * 3600;
+const POINTS: i64 = 40;
+/// Reads closer than this (the card opened, its refresh pressed) share a
+/// sample: the reads come every five minutes.
+const APART: i64 = 4 * 60;
+
+/// Adds what was just read to the history and drops what's over a day
+/// old; whether anything changed (and so is worth saving).
+pub fn record(history: &mut History, read: &[Provider], now: Timestamp) -> bool {
+    let now = now.as_second();
+    let mut changed = false;
+    for p in read {
+        let Some(percent) = p.headline().map(|l| l.percent) else { continue };
+        let samples = history.entry(p.name.to_string()).or_default();
+        match samples.last_mut() {
+            // Just read before: the newer share in its place.
+            Some((at, last)) if (0..APART).contains(&(now - *at)) => {
+                changed |= *last != percent;
+                *last = percent;
+            }
+            _ => {
+                samples.push((now, percent));
+                changed = true;
+            }
+        }
+    }
+    // Older than a day, or (the clock set back) from after now.
+    for samples in history.values_mut() {
+        let before = samples.len();
+        samples.retain(|(at, _)| (0..=DAY).contains(&(now - at)));
+        changed |= samples.len() != before;
+    }
+    let before = history.len();
+    history.retain(|_, samples| !samples.is_empty());
+    changed | (history.len() != before)
+}
+
+/// The last day's samples as a curve's levels (0..1), a point for each
+/// 36 minutes up to now: the last read in each, or else the one before
+/// it. Nothing for the time before the first sample.
+// ponytail: with no reads (computer off) the level stays as last read,
+// even over a reset; cut the curve there if that misleads.
+pub fn curve(samples: &[(i64, f32)], now: Timestamp) -> Vec<f32> {
+    let (now, step) = (now.as_second(), DAY / POINTS);
+    let mut levels = Vec::new();
+    let mut last = None;
+    let mut samples = samples.iter().filter(|(at, _)| (0..=DAY).contains(&(now - at))).peekable();
+    for i in 1..=POINTS {
+        let end = now - DAY + i * step;
+        while let Some((_, percent)) = samples.next_if(|(at, _)| *at <= end) {
+            last = Some(percent / 100.0);
+        }
+        levels.extend(last);
+    }
+    levels
+}
+
+/// A made-up curve for a preview: sessions filling up and starting over,
+/// the last one at `percent` now.
+pub fn sample_curve(percent: f32) -> Vec<f32> {
+    let peaks = [0.55, 0.9, 0.35, 0.7, percent / 100.0];
+    (0..POINTS as usize).map(|i| peaks[i / 8] * (i % 8 + 1) as f32 / 8.0).collect()
+}
+
+/// The history as kept from one run to the next, in Orbit's own folder.
+pub fn load_history() -> History {
+    crate::config::private("usage-history.json").and_then(|path| std::fs::read(path).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_history(history: &History) {
+    if let Some(path) = crate::config::private("usage-history.json") {
+        if let Err(err) = crate::config::write_private(&path, &serde_json::to_vec(history).unwrap_or_default()) {
+            tracing::warn!("cannot save the usage history: {err}");
         }
     }
 }
@@ -356,13 +457,17 @@ fn claude_limits(limits: &Value) -> Vec<Limit> {
 
 // ---------------------------------------------------------------- Codex
 
-async fn codex() -> Option<Provider> {
-    // The latest of the recent sessions that has told its limits.
-    let script = r#"for f in $(ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 5); do
-        line=$(grep -F '"rate_limits":{' "$f" | tail -n 1)
-        [ -n "$line" ] && { printf '%s' "$line" | head -c 65536; exit 0; }
+/// The limits Codex was last told: the last such line of the latest
+/// session log that has one, however long ago (a window whose time is
+/// over since then shows as started over). The newest 40 logs are looked
+/// at, each from its end, stopping at the first line found.
+const CODEX_SCRIPT: &str = r#"ls -t "$HOME"/.codex/sessions/*/*/*/rollout-*.jsonl 2>/dev/null | head -n 40 | while IFS= read -r f; do
+        line=$(tac "$f" 2>/dev/null | grep -m 1 -F '"rate_limits":{')
+        if [ -n "$line" ]; then printf '%s' "$line" | head -c 65536; break; fi
     done"#;
-    let line: Value = serde_json::from_str(&home(script, "").await?).ok()?;
+
+async fn codex() -> Option<Provider> {
+    let line: Value = serde_json::from_str(&home(CODEX_SCRIPT, "").await?).ok()?;
     Some(Provider { name: "Codex", limits: codex_limits(&line) })
 }
 
@@ -514,6 +619,111 @@ mod tests {
         assert_eq!(pair(vec![used(Window::Weekly, 70.0), used(Window::Session, 30.0)]), (30.0, 70.0));
         assert_eq!(pair(vec![used(Window::Named("a".into()), 20.0), used(Window::Named("b".into()), 40.0)]), (20.0, 40.0));
         assert_eq!(pair(vec![used(Window::Weekly, 70.0)]), (0.0, 70.0));
+    }
+
+    #[test]
+    fn forecasts() {
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let after = |minutes| now.checked_add(jiff::SignedDuration::from_mins(minutes)).unwrap();
+        let at = |window, percent, minutes| Limit { window, percent, resets: Some(after(minutes)), severe: false };
+        // Two of its five hours gone, half used: the rest takes two more.
+        assert_eq!(at(Window::Session, 50.0, 180).runs_out(now), Some(after(120)));
+        // A week half gone, 80% used: 21 hours left of it.
+        assert_eq!(at(Window::Weekly, 80.0, 84 * 60).runs_out(now), Some(after(21 * 60)));
+        // Behind its pace, or right on it: it lasts.
+        assert_eq!(at(Window::Session, 30.0, 180).runs_out(now), None);
+        assert_eq!(at(Window::Session, 40.0, 180).runs_out(now), None);
+        // Just started over (10 of 300 minutes in): no guessing yet.
+        assert_eq!(at(Window::Session, 20.0, 290).runs_out(now), None);
+        assert!(at(Window::Session, 20.0, 270).runs_out(now).is_some());
+        // Its length not known, no end told, used up, untouched, or over.
+        assert_eq!(at(Window::Named("Gemini".into()), 90.0, 60).runs_out(now), None);
+        assert_eq!(Limit { resets: None, ..at(Window::Session, 90.0, 60) }.runs_out(now), None);
+        assert_eq!(at(Window::Session, 100.0, 60).runs_out(now), None);
+        assert_eq!(at(Window::Session, 0.0, 60).runs_out(now), None);
+        assert_eq!(at(Window::Session, 90.0, -5).runs_out(now), None);
+    }
+
+    #[test]
+    fn keeps_a_day_of_history() {
+        let start: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let after = |minutes| start.checked_add(jiff::SignedDuration::from_mins(minutes)).unwrap();
+        let read = |name, session: f32| Provider {
+            name,
+            limits: vec![
+                Limit { window: Window::Weekly, percent: 99.0, resets: None, severe: true },
+                Limit { window: Window::Session, percent: session, resets: None, severe: false },
+            ],
+        };
+        let mut history = History::new();
+        // The session's share is kept, not the week's before it.
+        assert!(record(&mut history, &[read("Claude", 10.0), read("Codex", 5.0)], start));
+        assert_eq!(history["Claude"], [(start.as_second(), 10.0)]);
+        // Read again a minute later: the same sample, at its newer share;
+        // nothing to save when that's the same too.
+        assert!(record(&mut history, &[read("Claude", 12.0)], after(1)));
+        assert!(!record(&mut history, &[read("Claude", 12.0)], after(2)));
+        assert_eq!(history["Claude"], [(start.as_second(), 12.0)]);
+        assert!(record(&mut history, &[read("Claude", 20.0)], after(5)));
+        assert_eq!(history["Claude"].len(), 2);
+        // A day on: the first sample is dropped, and Codex, not read since.
+        assert!(record(&mut history, &[read("Claude", 30.0)], after(24 * 60 + 3)));
+        assert_eq!(history["Claude"], [(after(5).as_second(), 20.0), (after(24 * 60 + 3).as_second(), 30.0)]);
+        assert!(!history.contains_key("Codex"));
+        // An assistant with no window told leaves no sample.
+        assert!(!record(&mut history, &[Provider { name: "Codex", limits: Vec::new() }], after(24 * 60 + 3)));
+        assert!(!history.contains_key("Codex"));
+    }
+
+    #[test]
+    fn draws_the_history_as_forty_points() {
+        let now: Timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
+        let ago = |minutes: i64| now.as_second() - minutes * 60;
+        // A sample every five minutes of the day, rising: forty points,
+        // each the last of its 36 minutes, the newest at the end.
+        let day: Vec<(i64, f32)> = (0..=288).rev().map(|i| (ago(i * 5), 100.0 - i as f32 * 100.0 / 288.0)).collect();
+        let levels = curve(&day, now);
+        assert_eq!(levels.len(), 40);
+        assert_eq!(levels[39], 1.0);
+        assert!(levels.windows(2).all(|w| w[0] < w[1]) && levels.iter().all(|l| (0.0..=1.0).contains(l)));
+        // Only the last two hours known: the points of that time, the
+        // gap between the reads filled with the one before.
+        let late = [(ago(26 * 60), 90.0), (ago(110), 20.0), (ago(10), 60.0)];
+        assert_eq!(curve(&late, now), [0.2, 0.2, 0.2, 0.6]);
+        assert!(curve(&[], now).is_empty());
+        let made = sample_curve(31.0);
+        assert_eq!((made.len(), made[39]), (40, 0.31));
+    }
+
+    #[test]
+    fn finds_the_last_codex_limits() {
+        // Sessions as Codex keeps them, the newest two without limits.
+        let home = std::env::temp_dir().join(format!("orbit test codex {}", std::process::id()));
+        let day = home.join(".codex/sessions/2026/01/02");
+        std::fs::create_dir_all(&day).unwrap();
+        let told = |n: u32| format!(r#"{{"timestamp":"2026-01-02T00:00:00Z","payload":{{"rate_limits":{{"primary":{{"used_percent":{n}}}}}}}}}"#);
+        let quiet = r#"{"payload":{"text":"he said \"rate_limits\":{ and \"rate_limits\":null"}}"#;
+        let logs = [
+            ("rollout-2026-01-02T01-00-00-a.jsonl", format!("{}\n{quiet}\n", told(1))),
+            ("rollout-2026-01-02T02-00-00-b.jsonl", format!("{}\n{quiet}\n{}\n{quiet}\n", told(2), told(3))),
+            ("rollout-2026-01-02T03-00-00-c.jsonl", format!("{quiet}\n")),
+            ("rollout-2026-01-02T04-00-00-d.jsonl", String::new()),
+        ];
+        for (i, (name, text)) in logs.iter().enumerate() {
+            let file = std::fs::File::create(day.join(name)).unwrap();
+            std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
+            // Written a minute apart, the last the newest.
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000 + i as u64 * 60)).unwrap();
+        }
+        let run = || std::process::Command::new("sh").args(["-c", CODEX_SCRIPT]).env("HOME", &home).output().unwrap();
+        let out = run();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), told(3));
+        // No session at all: nothing, and no failure.
+        std::fs::remove_dir_all(home.join(".codex")).unwrap();
+        let out = run();
+        assert!(out.status.success() && out.stdout.is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

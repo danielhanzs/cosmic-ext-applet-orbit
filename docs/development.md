@@ -110,7 +110,7 @@ Options:
   `find:<text>` searches the services card for that
 - `weeks`: the calendar's week of the year and week numbers; `weekends`:
   its Saturdays and Sundays in red; `left`: the AI usage card showing what's
-  left; `dense`: tight spacing; `calm`: reduced animations
+  left; `history`: its last 24 hours as curves; `dense`: tight spacing; `calm`: reduced animations
 - a page: `displays`, `network`, `bluetooth-page`, `keepawake`
 
 `ORBIT_MONTH=1`…`12` shows that month's picture behind the calendar's head

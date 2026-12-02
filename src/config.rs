@@ -404,6 +404,10 @@ pub struct Prefs {
     pub usage_hidden: Vec<String>,
     /// The usage card's bars two to a line: the session beside the week.
     pub usage_pairs: bool,
+    /// When a window used faster than its time passes would run out.
+    pub usage_forecast: bool,
+    /// Under each assistant's bars, its last 24 hours as a curve.
+    pub usage_history: bool,
     /// On the panel, only the assistant nearest a limit.
     pub usage_panel_fullest: bool,
     /// A notification as a limit is nearly used up, and as it starts over.
@@ -526,6 +530,8 @@ impl Default for Prefs {
             usage_pace: true,
             usage_hidden: Vec::new(),
             usage_pairs: true,
+            usage_forecast: true,
+            usage_history: false,
             usage_panel_fullest: false,
             usage_alerts: false,
             calendar_weekends: false,
@@ -710,7 +716,7 @@ fn custom_path() -> Option<std::path::PathBuf> {
 }
 
 /// A file in Orbit's own config folder (private to it in the Flatpak).
-fn private(name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn private(name: &str) -> Option<std::path::PathBuf> {
     Some(config_home()?.join(crate::APP_ID).join(name))
 }
 
@@ -788,7 +794,7 @@ pub fn save_note(text: &str, at: std::time::Instant) {
 
 /// Written whole and then moved into place, readable by the user alone.
 /// Not in a preview: its changes are for that run only.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if std::env::var_os("ORBIT_PREVIEW").is_some() {
         return Ok(());
     }
