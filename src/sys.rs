@@ -493,7 +493,10 @@ pub async fn set_bluetooth(adapter: OwnedObjectPath, on: bool) -> zbus::Result<(
         return set_property(&conn, "org.bluez", &adapter, "org.bluez.Adapter1", "Powered", false.into()).await;
     }
     if let Err(e) = rfkill_unblock_bluetooth() {
-        tracing::warn!("rfkill unblock: {e}");
+        // In the Flatpak that device isn't there: the host's rfkill then.
+        if crate::host::output("rfkill", &["unblock", "bluetooth"], 3).await.is_err() {
+            tracing::warn!("rfkill unblock: {e}");
+        }
     }
     let mut result = Ok(());
     for attempt in 0..5u64 {
