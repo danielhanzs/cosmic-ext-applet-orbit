@@ -35,7 +35,7 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 <br><sub>Cards as separate islands</sub>
 </td>
 <td align="center">
-<img src="data/screenshots/settings.png" height="360" alt="Orbit's settings window: how the popup opens, its columns and cards">
+<img src="data/screenshots/settings.png" height="360" alt="Orbit's settings window: how the popup opens, its animations, sounds and spacing, columns and islands">
 <br><sub>The settings window</sub>
 </td>
 </tr>
