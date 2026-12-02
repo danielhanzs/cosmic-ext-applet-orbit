@@ -418,3 +418,4 @@ remember-open-hint = Desactivat: chascun carte comensa plicat.
 dense = Strett spacie
 dense-hint = Minu spacie inter li cartes e in ili.
 support = Subtener Orbit
+usage-pairs = Du barres per linea

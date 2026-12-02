@@ -418,3 +418,4 @@ remember-open-hint = Oʻchiq: har bir karta yigʻilgan holda boshlanadi.
 dense = Zich joylashuv
 dense-hint = Kartalar orasida va ichida kamroq joy.
 support = Orbitni qoʻllab-quvvatlash
+usage-pairs = Bir qatorda ikkita chiziq

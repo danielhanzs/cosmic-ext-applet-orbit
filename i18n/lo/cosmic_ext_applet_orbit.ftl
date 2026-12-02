@@ -418,3 +418,4 @@ remember-open-hint = ປິດ: ທຸກບັດເລີ່ມຕົ້ນແ
 dense = ໄລຍະຫ່າງແຄບ
 dense-hint = ພື້ນທີ່ໜ້ອຍລົງລະຫວ່າງບັດ ແລະ ພາຍໃນບັດ.
 support = ສະໜັບສະໜູນ Orbit
+usage-pairs = ສອງແຖບຕໍ່ແຖວ

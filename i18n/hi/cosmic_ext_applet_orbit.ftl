@@ -418,3 +418,4 @@ remember-open-hint = बंद: हर कार्ड सिमटा हुआ
 dense = कम अंतराल
 dense-hint = कार्डों के बीच और उनके अंदर कम जगह।
 support = Orbit का समर्थन करें
+usage-pairs = एक पंक्ति में दो बार

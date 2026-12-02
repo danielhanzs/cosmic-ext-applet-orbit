@@ -418,3 +418,4 @@ remember-open-hint = Fra: alle kort starter foldet sammen.
 dense = Tæt afstand
 dense-hint = Mindre plads mellem kortene og inde i dem.
 support = Støt Orbit
+usage-pairs = To bjælker pr. linje

@@ -418,3 +418,4 @@ remember-open-hint = Disattivato: ogni scheda parte ripiegata.
 dense = Spaziatura stretta
 dense-hint = Meno spazio tra le schede e al loro interno.
 support = Sostieni Orbit
+usage-pairs = Due barre per riga

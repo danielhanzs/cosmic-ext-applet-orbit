@@ -418,3 +418,4 @@ remember-open-hint = Vypnuto: každá karta začíná sbalená.
 dense = Těsné rozestupy
 dense-hint = Méně místa mezi kartami i uvnitř nich.
 support = Podpořte Orbit
+usage-pairs = Dva pruhy na řádek

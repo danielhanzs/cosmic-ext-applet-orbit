@@ -418,3 +418,4 @@ remember-open-hint = Off: every card starts folded.
 dense = Tight spacing
 dense-hint = Less room between the cards and inside them.
 support = Support Orbit
+usage-pairs = Two bars to a line

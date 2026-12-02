@@ -418,3 +418,4 @@ remember-open-hint = خاموش: همهٔ کارت‌ها جمع‌شده شرو
 dense = فاصله‌گذاری فشرده
 dense-hint = فضای کمتر بین کارت‌ها و درون آن‌ها.
 support = حمایت از Orbit
+usage-pairs = دو نوار در هر سطر

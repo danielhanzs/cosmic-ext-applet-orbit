@@ -416,6 +416,7 @@ strings!(
     usage_pace,
     usage_pace_hint,
     usage_antigravity_idle,
+    usage_pairs,
     support,
     usage_panel_fullest,
     usage_alerts,

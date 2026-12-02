@@ -418,3 +418,4 @@ remember-open-hint = બંધ: દરેક કાર્ડ સંકેલા�
 dense = ઓછું અંતર
 dense-hint = કાર્ડ્સ વચ્ચે અને તેમની અંદર ઓછી જગ્યા.
 support = Orbit ને સમર્થન આપો
+usage-pairs = એક લીટીમાં બે બાર

@@ -418,3 +418,4 @@ remember-open-hint = Girtî: her kart bi pêçayî dest pê dike.
 dense = Navbera teng
 dense-hint = Kêmtir cih di navbera kartan û di hundirê wan de.
 support = Piştgiriya Orbit bike
+usage-pairs = Du darik di rêzekê de

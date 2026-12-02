@@ -418,3 +418,4 @@ remember-open-hint = Väljas: iga kaart algab kokkuvoldituna.
 dense = Tihe paigutus
 dense-hint = Vähem ruumi kaartide vahel ja nende sees.
 support = Toeta Orbitit
+usage-pairs = Kaks riba ühel real

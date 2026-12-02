@@ -418,3 +418,4 @@ remember-open-hint = বন্ধ থাকলে: প্রতিটি কা�
 dense = ঘন বিন্যাস
 dense-hint = কার্ডগুলোর মাঝে ও ভেতরে কম ফাঁকা জায়গা।
 support = Orbit-কে সমর্থন করুন
+usage-pairs = এক সারিতে দুটি বার

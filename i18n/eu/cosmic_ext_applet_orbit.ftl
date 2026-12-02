@@ -418,3 +418,4 @@ remember-open-hint = Desaktibatuta: txartel guztiak tolestuta hasten dira.
 dense = Tarte estuak
 dense-hint = Leku gutxiago txartelen artean eta barruan.
 support = Lagundu Orbit
+usage-pairs = Bi barra lerro bakoitzean

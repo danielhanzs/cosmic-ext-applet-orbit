@@ -418,3 +418,4 @@ remember-open-hint = Af: elke kaart begin toegevou.
 dense = Nou spasiëring
 dense-hint = Minder ruimte tussen die kaarte en binne-in hulle.
 support = Ondersteun Orbit
+usage-pairs = Twee stawe per reël

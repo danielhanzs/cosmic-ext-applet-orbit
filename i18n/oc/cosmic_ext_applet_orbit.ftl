@@ -418,3 +418,4 @@ remember-open-hint = Desactivat: cada carta comença plegada.
 dense = Espaçament sarrat
 dense-hint = Mens d'espaci entre las cartas e dedins.
 support = Sosténer Orbit
+usage-pairs = Doas barras per linha

@@ -418,3 +418,4 @@ remember-open-hint = As: tosaíonn gach cárta fillte.
 dense = Spásáil dhlúth
 dense-hint = Níos lú spáis idir na cártaí agus iontu.
 support = Tacaigh le Orbit
+usage-pairs = Dhá bharra in aghaidh na líne

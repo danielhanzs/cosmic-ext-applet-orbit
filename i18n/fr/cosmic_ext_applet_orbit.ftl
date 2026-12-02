@@ -418,3 +418,4 @@ remember-open-hint = Désactivé : chaque carte démarre repliée.
 dense = Espacement serré
 dense-hint = Moins d'espace entre les cartes et à l'intérieur.
 support = Soutenir Orbit
+usage-pairs = Deux barres par ligne

@@ -418,3 +418,4 @@ remember-open-hint = Kapalı: her kart katlanmış başlar.
 dense = Sıkı aralık
 dense-hint = Kartların arasında ve içinde daha az boşluk.
 support = Orbit'i destekleyin
+usage-pairs = Satır başına iki çubuk

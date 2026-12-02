@@ -418,3 +418,4 @@ remember-open-hint = Desativado: todos os cartões começam recolhidos.
 dense = Espaçamento apertado
 dense-hint = Menos espaço entre os cartões e dentro deles.
 support = Apoie o Orbit
+usage-pairs = Duas barras por linha

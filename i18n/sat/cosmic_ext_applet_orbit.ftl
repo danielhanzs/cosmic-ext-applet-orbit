@@ -418,3 +418,4 @@ remember-open-hint = ᱵᱚᱸᱫᱚ: ᱡᱚᱛᱚ ᱠᱟᱰ ᱵᱚᱸᱫᱚ ᱞ
 dense = ᱠᱚᱢ ᱡᱟᱭᱜᱟ
 dense-hint = ᱠᱟᱰ ᱠᱚ ᱛᱟᱞᱟ ᱨᱮ ᱟᱨ ᱵᱷᱤᱛᱤᱨ ᱨᱮ ᱠᱚᱢ ᱡᱟᱭᱜᱟ ᱾
 support = Orbit ᱜᱚᱲᱚ ᱮᱢ ᱢᱮ
+usage-pairs = ᱢᱤᱫ ᱛᱷᱟᱨ ᱨᱮ ᱵᱟᱨᱭᱟ ᱵᱟᱨ

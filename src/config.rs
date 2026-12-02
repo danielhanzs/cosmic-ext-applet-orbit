@@ -402,6 +402,8 @@ pub struct Prefs {
     pub usage_pace: bool,
     /// Assistants (their names) the usage card and panel leave out.
     pub usage_hidden: Vec<String>,
+    /// The usage card's bars two to a line: the session beside the week.
+    pub usage_pairs: bool,
     /// On the panel, only the assistant nearest a limit.
     pub usage_panel_fullest: bool,
     /// A notification as a limit is nearly used up, and as it starts over.
@@ -523,6 +525,7 @@ impl Default for Prefs {
             usage_left: false,
             usage_pace: true,
             usage_hidden: Vec::new(),
+            usage_pairs: true,
             usage_panel_fullest: false,
             usage_alerts: false,
             calendar_weekends: false,

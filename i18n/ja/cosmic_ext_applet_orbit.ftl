@@ -418,3 +418,4 @@ remember-open-hint = オフ: すべてのカードが折りたたまれた状態
 dense = 間隔を詰める
 dense-hint = カード間とカード内の余白を減らします。
 support = Orbit を支援
+usage-pairs = 1 行に 2 本のバー

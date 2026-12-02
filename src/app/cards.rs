@@ -1891,13 +1891,7 @@ impl App {
                     .push(button::text(T.card_settings).on_press(Message::OpenSettings(Some("usage")))),
             );
         }
-        let (grow, now, left) = (self.intro(), jiff::Timestamp::now(), self.prefs.usage_left);
-        let faint = || {
-            theme::Text::Custom(|theme| iced::widget::text::Style {
-                color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
-                ..Default::default()
-            })
-        };
+        let (grow, now) = (self.intro(), jiff::Timestamp::now());
         for (i, p) in shown.into_iter().enumerate() {
             // Each assistant under a dot of its own color.
             let color = match p.name {
@@ -1912,37 +1906,52 @@ impl App {
                 container(widget::Row::new().spacing(8).align_y(Alignment::Center).push(dot).push(text::body(p.name).font(cosmic::font::bold())))
                     .padding([if i > 0 { 6 } else { 0 }, 0, 0, 0]),
             );
-            for limit in &p.limits {
-                let used = limit.percent / 100.0;
-                // Used: filling up as the popup opens; left: running down.
-                let fill = if left { 1.0 - used * grow } else { used * grow };
-                let pace = limit.gone(now).filter(|_| self.prefs.usage_pace).map(|gone| if left { 1.0 - gone } else { gone });
-                // Near the limit: in its bar's color.
-                let mut share = text::body(format!("{:.0}%", fill * 100.0)).font(cosmic::font::bold());
-                if used >= 0.9 {
-                    share = share.class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().destructive_color().into()), ..Default::default() }));
-                } else if used >= 0.75 {
-                    share = share.class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().warning_color().into()), ..Default::default() }));
-                }
-                column = column.push(
-                    widget::Column::new()
-                        .push(
-                            widget::Row::new()
-                                .spacing(8)
-                                .align_y(Alignment::Center)
-                                .push(text::caption(window_name(&limit.window)).width(Length::Fill))
-                                .push(text::caption(self.resets(limit).trim_start().to_string()).class(faint()))
-                                .push(share),
-                        )
-                        .push(
-                            iced::widget::canvas(sky::Meter { fill, level: used, pace, t: self.moving() })
-                                .width(Length::Fill)
-                                .height(Length::Fixed(sky::Meter::HEIGHT)),
-                        ),
-                );
+            // Two windows to a line, so set (the session beside the week);
+            // one left over (a model's) across the card.
+            for pair in p.limits.chunks(if self.prefs.usage_pairs { 2 } else { 1 }) {
+                column = column.push(widget::Row::with_children(pair.iter().map(|limit| self.limit_view(limit, grow, now))).spacing(14));
             }
         }
         column.into()
+    }
+
+    /// One window: its name and when it starts over, then its bar with
+    /// the share beside it.
+    fn limit_view(&self, limit: &usage::Limit, grow: f32, now: jiff::Timestamp) -> Element<'_, Message> {
+        let left = self.prefs.usage_left;
+        let used = limit.percent / 100.0;
+        // Used: filling up as the popup opens; left: running down.
+        let fill = if left { 1.0 - used * grow } else { used * grow };
+        let pace = limit.gone(now).filter(|_| self.prefs.usage_pace).map(|gone| if left { 1.0 - gone } else { gone });
+        // Near the limit: in its bar's color.
+        let mut share = text::body(format!("{:.0}%", fill * 100.0)).font(cosmic::font::bold());
+        if used >= 0.9 {
+            share = share.class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().destructive_color().into()), ..Default::default() }));
+        } else if used >= 0.75 {
+            share = share.class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().warning_color().into()), ..Default::default() }));
+        }
+        let faint = theme::Text::Custom(|theme| iced::widget::text::Style {
+            color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
+            ..Default::default()
+        });
+        widget::Column::new()
+            .width(Length::Fill)
+            .push(
+                widget::Row::new()
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    // Half the card wide, a long name gives way to the time.
+                    .push(container(text::caption(window_name(&limit.window)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                    .push(text::caption(self.resets(limit).trim_start().to_string()).class(faint).wrapping(iced::widget::text::Wrapping::None)),
+            )
+            .push(
+                widget::Row::new()
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .push(iced::widget::canvas(sky::Meter { fill, level: used, pace, t: self.moving() }).width(Length::Fill).height(Length::Fixed(sky::Meter::HEIGHT)))
+                    .push(container(share).align_right(Length::Fixed(40.0))),
+            )
+            .into()
     }
 
     /// A script card of the user's: what its command printed, as text,

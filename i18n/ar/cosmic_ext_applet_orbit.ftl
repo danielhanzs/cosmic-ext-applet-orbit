@@ -418,3 +418,4 @@ remember-open-hint = عند الإيقاف: تبدأ كل بطاقة مطوية.
 dense = تباعد ضيّق
 dense-hint = مساحة أقل بين البطاقات وداخلها.
 support = ادعم Orbit
+usage-pairs = شريطان في كل سطر

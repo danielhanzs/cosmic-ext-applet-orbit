@@ -418,3 +418,4 @@ remember-open-hint = Av: alle kort starter sammenfoldet.
 dense = Tett avstand
 dense-hint = Mindre plass mellom kortene og inni dem.
 support = Støtt Orbit
+usage-pairs = To stolper per linje

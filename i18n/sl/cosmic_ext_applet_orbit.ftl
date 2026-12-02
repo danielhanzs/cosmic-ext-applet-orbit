@@ -418,3 +418,4 @@ remember-open-hint = Izklopljeno: vsaka kartica se začne zložena.
 dense = Tesni razmiki
 dense-hint = Manj prostora med karticami in v njih.
 support = Podprite Orbit
+usage-pairs = Dva stolpca v vrstici

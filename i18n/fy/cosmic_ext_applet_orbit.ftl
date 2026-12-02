@@ -418,3 +418,4 @@ remember-open-hint = Ut: elke kaart begjint ynklapt.
 dense = Krappe romte
 dense-hint = Minder romte tusken de kaarten en deryn.
 support = Stypje Orbit
+usage-pairs = Twa balken op ien rigel

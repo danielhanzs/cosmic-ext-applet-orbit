@@ -1561,6 +1561,7 @@ impl Settings {
                     .description(T.usage_alerts_hint)
                     .control(switch(p.usage_alerts, |p, on| p.usage_alerts = on)),
             )
+            .add(settings::item(T.usage_pairs, switch(p.usage_pairs, |p, on| p.usage_pairs = on)))
             .add(settings::item(T.usage_left, switch(p.usage_left, |p, on| p.usage_left = on)))
             .add(
                 settings::item::builder(T.usage_pace)

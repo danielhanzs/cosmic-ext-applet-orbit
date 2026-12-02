@@ -418,3 +418,4 @@ remember-open-hint = ਬੰਦ: ਹਰ ਕਾਰਡ ਸਮੇਟਿਆ ਹੋਇ
 dense = ਘੱਟ ਵਿੱਥ
 dense-hint = ਕਾਰਡਾਂ ਵਿਚਾਲੇ ਅਤੇ ਉਨ੍ਹਾਂ ਦੇ ਅੰਦਰ ਘੱਟ ਥਾਂ।
 support = Orbit ਦਾ ਸਮਰਥਨ ਕਰੋ
+usage-pairs = ਇੱਕ ਕਤਾਰ ਵਿੱਚ ਦੋ ਪੱਟੀਆਂ

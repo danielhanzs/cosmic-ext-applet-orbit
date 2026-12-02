@@ -418,3 +418,4 @@ remember-open-hint = Desactivado: todas las tarjetas empiezan plegadas.
 dense = Espaciado ajustado
 dense-hint = Menos espacio entre las tarjetas y dentro de ellas.
 support = Apoya a Orbit
+usage-pairs = Dos barras por línea

@@ -418,3 +418,4 @@ remember-open-hint = Dheth: tòisichidh gach cairt paisgte.
 dense = Beàrnadh teann
 dense-hint = Nas lugha de rùm eadar na cairtean agus nam broinn.
 support = Cuir taic ri Orbit
+usage-pairs = Dà bhàr air gach loidhne

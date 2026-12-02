@@ -418,3 +418,4 @@ remember-open-hint = Av: alla kort börjar hopfällda.
 dense = Tätt avstånd
 dense-hint = Mindre utrymme mellan korten och inuti dem.
 support = Stöd Orbit
+usage-pairs = Två staplar per rad

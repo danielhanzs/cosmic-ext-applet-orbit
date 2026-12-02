@@ -418,3 +418,4 @@ remember-open-hint = Desactivado: todas as tarxetas comezan pregadas.
 dense = Espazado axustado
 dense-hint = Menos espazo entre as tarxetas e dentro delas.
 support = Apoia Orbit
+usage-pairs = Dúas barras por liña

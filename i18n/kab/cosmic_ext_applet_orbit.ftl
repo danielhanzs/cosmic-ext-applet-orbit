@@ -418,3 +418,4 @@ remember-open-hint = Yensa: yal takarḍa tbeddu teḍfes.
 dense = Tallunt meẓẓiyen
 dense-hint = Drus n umkan gar tkarḍiwin akked daxel-nsent.
 support = Mudd afus i Orbit
+usage-pairs = Sin yifeggagen deg yizirig

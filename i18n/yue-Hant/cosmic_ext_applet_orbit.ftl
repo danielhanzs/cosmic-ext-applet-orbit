@@ -418,3 +418,4 @@ remember-open-hint = 關閉：每張卡片一開始都係摺埋。
 dense = 緊湊間距
 dense-hint = 卡片之間同卡片入面嘅空位少啲。
 support = 支持 Orbit
+usage-pairs = 每行兩條橫條

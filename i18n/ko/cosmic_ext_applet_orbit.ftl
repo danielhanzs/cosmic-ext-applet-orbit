@@ -418,3 +418,4 @@ remember-open-hint = 끔: 모든 카드가 접힌 상태로 시작합니다.
 dense = 촘촘한 간격
 dense-hint = 카드 사이와 카드 안의 여백을 줄입니다.
 support = Orbit 후원하기
+usage-pairs = 한 줄에 막대 두 개

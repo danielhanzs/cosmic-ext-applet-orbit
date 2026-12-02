@@ -418,3 +418,4 @@ remember-open-hint = כבוי: כל כרטיס מתחיל מקופל.
 dense = ריווח צפוף
 dense-hint = פחות מקום בין הכרטיסים ובתוכם.
 support = תמיכה ב־Orbit
+usage-pairs = שני פסים בשורה
