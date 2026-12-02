@@ -3092,6 +3092,10 @@ impl cosmic::Application for App {
                     self.weather_others.clear();
                     self.weather = None;
                     tasks.push(self.update(Message::CheckWeather));
+                    // Another place shown: it too, not left bare till turned to again.
+                    if self.weather_index > 0 {
+                        tasks.push(self.update(Message::WeatherPlace(self.weather_index)));
+                    }
                 } else if !wanted && self.weather_wanted() && self.weather.is_none() {
                     tasks.push(self.update(Message::CheckWeather));
                 } else if !air_was && self.air_wanted() && self.weather_wanted() {
@@ -3849,7 +3853,9 @@ impl cosmic::Application for App {
                 return run(async move { Message::OtherWeather(key, weather::read(Some(place), language, fahrenheit, air).await) });
             }
             Message::OtherWeather(key, weather) => {
-                if let Some(w) = weather {
+                // Not one asked for in the units as they were a moment ago.
+                let (fahrenheit, ms) = self.units();
+                if let Some(w) = weather.filter(|w| (w.fahrenheit, w.ms) == (fahrenheit, ms && !fahrenheit)) {
                     self.weather_others.insert(key, (Instant::now(), w));
                 }
             }
