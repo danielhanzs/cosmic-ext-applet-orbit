@@ -109,7 +109,7 @@ pub fn run() {
             },
         );
         for p in crate::usage::read().await {
-            let found = p.limits.iter().map(|l| format!("{:?} {:.0}%", l.window, l.percent)).collect::<Vec<_>>().join(", ");
+            let found = p.limits.iter().map(|l| format!("{} {:.0}%", crate::app::window_name(&l.window), l.percent)).collect::<Vec<_>>().join(", ");
             line(&format!("{} usage", p.name), Ok(found));
         }
         let layouts = keyboard::layouts();

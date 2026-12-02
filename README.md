@@ -157,7 +157,9 @@ your keyring or asks you.
 <details>
 <summary><b>Showing Claude Code usage</b></summary>
 
-Orbit reads Codex limits by itself. For Claude Code, the **AI usage** page
+Orbit reads Codex limits by itself, and Antigravity's while Antigravity
+runs (it asks Antigravity's own service on your computer, nothing online).
+For Claude Code, the **AI usage** page
 of Orbit's settings sets it up with a click (keeping a status line you
 have), or add this to `~/.claude/settings.json` yourself:
 
@@ -175,6 +177,10 @@ umask 077; tee ~/.claude/orbit-status.json | your-status-line-command
 ```
 
 The numbers update each time Claude Code answers.
+
+On the same page you can leave an assistant out, show what's left instead of
+what's used, and turn off the pace mark: the line on each bar showing how
+much of its time has passed.
 
 </details>
 

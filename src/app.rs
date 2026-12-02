@@ -1969,13 +1969,23 @@ impl App {
     /// "Claude Team · Session 27% ↻ 11:39".
     fn usage_summary(&self) -> String {
         let mut lines = Vec::new();
-        for p in &self.usage {
+        for p in self.usage_shown() {
             lines.push(p.name.to_string());
             for l in &p.limits {
-                lines.push(format!("  {}: {:.0}%{}", window_name(&l.window), l.percent, self.resets(l)));
+                lines.push(format!("  {}: {:.0}%{}", window_name(&l.window), self.share(l.percent), self.resets(l)));
             }
         }
         lines.join("\n")
+    }
+
+    /// The assistants read, without those turned off in the settings.
+    fn usage_shown(&self) -> impl Iterator<Item = &usage::Provider> {
+        self.usage.iter().filter(|p| !self.prefs.usage_hidden.iter().any(|hidden| hidden == p.name))
+    }
+
+    /// A window's share as shown: what's used of it, or (so set) what's left.
+    fn share(&self, used: f32) -> f32 {
+        if self.prefs.usage_left { 100.0 - used } else { used }
     }
 
     /// "  ↻ 11:39" today, "  ↻ K 00:59" another day; nothing unknown.
@@ -2012,7 +2022,9 @@ impl App {
                 name: "Claude",
                 limits: vec![limit(usage::Window::Session, 31.0, 2), limit(usage::Window::Weekly, 70.0, 50), limit(usage::Window::Model("Opus".into()), 38.0, 50)],
             };
-            return run(async { Message::Usage(vec![claude]) });
+            let named = |name: &str, percent| limit(usage::Window::Named(name.into()), percent, 3);
+            let antigravity = usage::Provider { name: "Antigravity", limits: vec![named("Gemini", 82.0), named("Claude", 12.0)] };
+            return run(async { Message::Usage(vec![claude, antigravity]) });
         }
         run(async { Message::Usage(usage::read().await) })
     }
@@ -2800,6 +2812,12 @@ impl cosmic::Application for App {
                     "medium" => app.prefs.tile_style = crate::config::TileStyle::Medium,
                     "low" => app.prefs.tile_style = crate::config::TileStyle::Low,
                     "calendar" => app.prefs.calendar_open = true,
+                    // The week beside the date and before the month's rows.
+                    "weeks" => {
+                        app.prefs.calendar_week = true;
+                        app.prefs.calendar_week_column = true;
+                    }
+                    "left" => app.prefs.usage_left = true,
                     "weather" => {
                         app.prefs.weather_open = true;
                         app.prefs.weather_hourly = true;
@@ -4607,13 +4625,13 @@ impl cosmic::Application for App {
         }
         // Each assistant's meter (its session and week) and the session's
         // share; every window and when it starts over, on hover.
-        let read: Vec<&usage::Provider> = self.usage.iter().collect();
+        let read: Vec<&usage::Provider> = self.usage_shown().collect();
         if self.usage_wanted() && self.prefs.usage_panel && !read.is_empty() {
             let meters = read.iter().fold(widget::Row::new().spacing(gap), |row, p| {
-                let of = |window: usage::Window| p.limits.iter().find(|l| l.window == window).map_or(0.0, |l| l.percent);
                 let severe = p.limits.iter().any(|l| l.severe);
-                let meter = icons::meter(of(usage::Window::Session), of(usage::Window::Weekly));
-                let shown = p.headline().map_or(0.0, |l| l.percent);
+                let (first, second) = p.pair();
+                let meter = icons::meter(self.share(first), self.share(second));
+                let shown = self.share(p.headline().map_or(0.0, |l| l.percent));
                 row.push(
                     widget::Row::new()
                         .spacing(4)
@@ -4758,6 +4776,7 @@ pub(crate) fn window_name(window: &usage::Window) -> String {
         usage::Window::Session => T.session_window.to_string(),
         usage::Window::Weekly => T.weekly.to_string(),
         usage::Window::Model(model) => format!("{} · {model}", T.weekly),
+        usage::Window::Named(name) => name.clone(),
     }
 }
 

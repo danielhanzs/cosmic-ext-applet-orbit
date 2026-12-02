@@ -19,7 +19,7 @@ use crate::{
     config::{Custom, SCENE_ICONS, Scene, ScriptCard, Trigger},
     config::{BarLabel, Detail, HourStyle, Layout, Measure, Palette, PanelIcons, Prefs, Section, Spacing, TileStyle, WifiBadge},
     i18n::{self, T},
-    usage::{self, ClaudeStatus, CodexStatus},
+    usage::{self, AntigravityStatus, ClaudeStatus, CodexStatus},
     weather,
 };
 
@@ -940,6 +940,13 @@ impl Settings {
                         ))
                         .into(),
                 );
+                column.push(
+                    settings::section()
+                        .add(settings::item(T.calendar_week, switch(self.prefs.calendar_week, |p, on| p.calendar_week = on)))
+                        .add(settings::item(T.calendar_year_day, switch(self.prefs.calendar_year_day, |p, on| p.calendar_year_day = on)))
+                        .add(settings::item(T.calendar_week_column, switch(self.prefs.calendar_week_column, |p, on| p.calendar_week_column = on)))
+                        .into(),
+                );
                 column.push(self.calendar_list());
                 column.push(scenery(self.prefs.calendar_scenery, |p, v| p.calendar_scenery = v));
             }
@@ -1513,7 +1520,24 @@ impl Settings {
                         p.sections.push(Section::Usage);
                     }
                 }),
-            ));
+            ))
+            .add(settings::item(T.usage_left, switch(p.usage_left, |p, on| p.usage_left = on)))
+            .add(
+                settings::item::builder(T.usage_pace)
+                    .description(T.usage_pace_hint)
+                    .control(switch(p.usage_pace, |p, on| p.usage_pace = on)),
+            );
+        // Each assistant, on the card and the panel or left out.
+        let shown = |name: &'static str| {
+            widget::toggler(!p.usage_hidden.iter().any(|hidden| hidden == name)).on_toggle(move |on| {
+                set(move |p| {
+                    p.usage_hidden.retain(|hidden| hidden != name);
+                    if !on {
+                        p.usage_hidden.push(name.to_string());
+                    }
+                })
+            })
+        };
 
         let format_limits = |provider: &usage::Provider| -> String {
             provider
@@ -1546,7 +1570,7 @@ impl Settings {
                     .on_press_maybe((!self.claude_setting_up).then_some(Message::SetupClaude)),
             );
         }
-        claude_controls = claude_controls.push(refresh());
+        claude_controls = claude_controls.push(refresh()).push(shown("Claude"));
 
         let mut sources = settings::section().add(
             settings::item::builder("Claude Code")
@@ -1576,7 +1600,20 @@ impl Settings {
         if let Some(desc) = codex_desc {
             codex = codex.description(desc);
         }
-        sources = sources.add(codex.control(refresh()));
+        let controls = |name| widget::Row::new().spacing(8).align_y(Alignment::Center).push(refresh()).push(shown(name));
+        sources = sources.add(codex.control(controls("Codex")));
+
+        let antigravity_desc = match self.usage_status.as_ref().map(|s| &s.antigravity) {
+            Some(AntigravityStatus::Active(provider)) => Some(format_limits(provider)),
+            Some(AntigravityStatus::Idle) => Some(T.usage_antigravity_idle.to_string()),
+            Some(AntigravityStatus::NotFound) => Some(T.usage_not_found.to_string()),
+            None => None,
+        };
+        let mut antigravity = settings::item::builder("Antigravity");
+        if let Some(desc) = antigravity_desc {
+            antigravity = antigravity.description(desc);
+        }
+        sources = sources.add(antigravity.control(controls("Antigravity")));
 
         vec![show.into(), sources.into()]
     }

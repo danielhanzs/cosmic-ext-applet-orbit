@@ -409,6 +409,13 @@ strings!(
     agenda,
     no_events_week,
     calendar_layout,
+    calendar_week,
+    calendar_year_day,
+    calendar_week_column,
+    usage_left,
+    usage_pace,
+    usage_pace_hint,
+    usage_antigravity_idle,
     air_quality,
     aqi,
     aqi_good,
@@ -450,12 +457,17 @@ strings!(
 pub static T: LazyLock<Strings> = LazyLock::new(|| load(&LOADER));
 
 /// Messages that take the names of apps, placed where the language puts them.
-const WITH_APPS: [&str; 3] = ["recording", "filming", "mute-app"];
+const WITH_APPS: [&str; 4] = ["recording", "filming", "mute-app", "week-n"];
 
 /// "Discord, Zoom using the microphone": `what` is one of `WITH_APPS`.
 pub fn using(what: &str, apps: &[String]) -> String {
     debug_assert!(WITH_APPS.contains(&what));
     LOADER.get_args(what, std::collections::HashMap::from([("apps", apps.join(", "))]))
+}
+
+/// "Week 49": the week of the year, where the language puts its number.
+pub fn week(number: i8) -> String {
+    using("week-n", &[number.to_string()])
 }
 
 /// "Good morning" from 5, afternoon from noon, evening from 6 PM, night from 10.

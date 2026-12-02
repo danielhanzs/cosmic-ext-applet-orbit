@@ -959,6 +959,70 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Star {
     }
 }
 
+/// A limit's bar: filled as far as `fill` (0..1) in the color of `level`
+/// (0..1 used: the accent, amber from three quarters, red from nine
+/// tenths), deepening toward its end; a mark at `pace` (the window's time
+/// gone); and for `t` seconds in, a light passing over once.
+pub struct Meter {
+    pub fill: f32,
+    pub level: f32,
+    pub pace: Option<f32>,
+    pub t: Option<f32>,
+}
+
+impl Meter {
+    pub const HEIGHT: f32 = 12.0;
+
+    /// The color for so much used.
+    pub fn color(level: f32, theme: &cosmic::Theme) -> Color {
+        let cosmic = theme.cosmic();
+        match level {
+            l if l >= 0.9 => cosmic.destructive_color().into(),
+            // An amber of its own: the theme's warning is pale as a bar.
+            l if l >= 0.75 => Color::from_rgb8(0xFF, 0xA8, 0x1F),
+            _ => cosmic.accent_color().into(),
+        }
+    }
+}
+
+impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Meter {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &Renderer, theme: &cosmic::Theme, bounds: Rectangle, _: mouse::Cursor) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let on: Color = theme.cosmic().on_bg_color().into();
+        let color = Self::color(self.level, theme);
+        // The bar, with room above and below for the mark to stand out of it.
+        let (w, h, top) = (bounds.width, bounds.height - 4.0, 2.0);
+        let bar = |width: f32| Path::rounded_rectangle(Point::new(0.0, top), Size::new(width, h), (h / 2.0).into());
+        frame.fill(&bar(w), faded(on, 0.12));
+        let fill = self.fill.clamp(0.0, 1.0) * w;
+        if fill > 0.5 {
+            // Never narrower than its round ends.
+            let fill = fill.max(h);
+            let deepening = canvas::gradient::Linear::new(Point::new(0.0, 0.0), Point::new(fill, 0.0))
+                .add_stop(0.0, faded(color, 0.55))
+                .add_stop(1.0, color);
+            frame.fill(&bar(fill), deepening);
+            // The light: a soft band from end to end, once, as the popup opens.
+            if let Some(t) = self.t.filter(|t| (0.6..1.7).contains(t)) {
+                let (band, x) = (fill.min(28.0), (t - 0.6) / 1.1);
+                let at = (fill - band) * x * x * (3.0 - 2.0 * x);
+                let glint = canvas::gradient::Linear::new(Point::new(at, 0.0), Point::new(at + band, 0.0))
+                    .add_stop(0.0, faded(Color::WHITE, 0.0))
+                    .add_stop(0.5, faded(Color::WHITE, 0.45 * (x * PI).sin()))
+                    .add_stop(1.0, faded(Color::WHITE, 0.0));
+                frame.fill(&Path::rounded_rectangle(Point::new(at, top), Size::new(band, h), (h / 2.0).into()), glint);
+            }
+        }
+        if let Some(pace) = self.pace {
+            let x = (pace.clamp(0.0, 1.0) * w).clamp(1.0, w - 1.0);
+            frame.fill(&Path::rounded_rectangle(Point::new(x - 1.0, 0.0), Size::new(2.0, bounds.height), 1.0.into()), faded(on, 0.75));
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
 /// From 0 to 1 over `seconds`, fast then slow.
 pub fn ease(elapsed: f32, seconds: f32) -> f32 {
     let x = (elapsed / seconds).clamp(0.0, 1.0);

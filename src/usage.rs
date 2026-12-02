@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! The AI coding assistants' usage limits, as CodexBar shows them: Claude
-//! Code's and Codex's session and weekly windows. Read only from what the
-//! tools themselves write on this computer: no sign-in of theirs is read,
-//! nothing is asked of their makers' servers.
+//! Code's and Codex's session and weekly windows, Antigravity's by model.
+//! Read only from what the tools themselves tell on this computer: no
+//! sign-in of theirs is read, nothing is asked of their makers' servers.
 //!
 //! - Codex writes its limits into its session logs as it works.
+//! - Antigravity, while it runs, answers on this computer only (127.0.0.1)
+//!   to the key it leaves for its own tools in `~/.gemini/antigravity/daemon`.
 //! - Claude Code hands them to its status line command; one line in its
 //!   settings keeps a copy for Orbit (see the README):
 //!   `tee ~/.claude/orbit-status.json | <the status line as it was>`.
@@ -27,6 +29,15 @@ pub const CLAUDE_SNIPPET: &str = r#""statusLine": {
 pub struct Status {
     pub claude: ClaudeStatus,
     pub codex: CodexStatus,
+    pub antigravity: AntigravityStatus,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AntigravityStatus {
+    Active(Provider),
+    /// Installed, not running: only it knows its limits.
+    Idle,
+    NotFound,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +62,19 @@ pub enum Window {
     Weekly,
     /// A weekly allowance for one model ("Opus").
     Model(String),
+    /// A window of its own name, its length not told ("Gemini").
+    Named(String),
+}
+
+impl Window {
+    /// How long it runs, where that's known.
+    fn length(&self) -> Option<jiff::SignedDuration> {
+        match self {
+            Window::Session => Some(jiff::SignedDuration::from_hours(5)),
+            Window::Weekly | Window::Model(_) => Some(jiff::SignedDuration::from_hours(7 * 24)),
+            Window::Named(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +85,16 @@ pub struct Limit {
     pub resets: Option<Timestamp>,
     /// Near the limit.
     pub severe: bool,
+}
+
+impl Limit {
+    /// The share of the window's time gone by `now` (0..1): used further
+    /// than this, it runs out before it starts over. None when not known.
+    pub fn gone(&self, now: Timestamp) -> Option<f32> {
+        let (length, resets) = (self.window.length()?, self.resets?);
+        let left = resets.duration_since(now).as_secs_f32() / length.as_secs_f32();
+        Some((1.0 - left).clamp(0.0, 1.0))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +108,16 @@ impl Provider {
     pub fn headline(&self) -> Option<&Limit> {
         self.limits.iter().find(|l| l.window == Window::Session).or(self.limits.first())
     }
+
+    /// The panel's two bars: the session and the week, or else the first two.
+    pub fn pair(&self) -> (f32, f32) {
+        let of = |window: Window| self.limits.iter().find(|l| l.window == window).map(|l| l.percent);
+        let nth = |n: usize| self.limits.get(n).map_or(0.0, |l| l.percent);
+        match (of(Window::Session), of(Window::Weekly)) {
+            (None, None) => (nth(0), nth(1)),
+            (session, weekly) => (session.unwrap_or(0.0), weekly.unwrap_or(0.0)),
+        }
+    }
 }
 
 /// The output of a script run on the host, in the user's home (a Flatpak
@@ -84,14 +128,27 @@ async fn home(script: &str, arg: &str) -> Option<String> {
 
 /// Every assistant that has told its limits, with them.
 pub async fn read() -> Vec<Provider> {
-    let (claude, codex) = tokio::join!(claude(), codex());
-    claude.into_iter().chain(codex).filter(|p| !p.limits.is_empty()).collect()
+    let (claude, codex, antigravity) = tokio::join!(claude(), codex(), antigravity());
+    claude.into_iter().chain(codex).chain(antigravity).filter(|p| !p.limits.is_empty()).collect()
 }
 
 /// Inspects Claude Code and Codex state on the host.
 pub async fn probe() -> Status {
-    let (claude, codex) = tokio::join!(probe_claude(), probe_codex());
-    Status { claude, codex }
+    let (claude, codex, antigravity) = tokio::join!(probe_claude(), probe_codex(), probe_antigravity());
+    Status { claude, codex, antigravity }
+}
+
+async fn probe_antigravity() -> AntigravityStatus {
+    if let Some(p) = antigravity().await
+        && !p.limits.is_empty()
+    {
+        return AntigravityStatus::Active(p);
+    }
+    if home(r#"test -d "$HOME/.gemini/antigravity" && echo YES"#, "").await.is_some() {
+        AntigravityStatus::Idle
+    } else {
+        AntigravityStatus::NotFound
+    }
 }
 
 async fn probe_claude() -> ClaudeStatus {
@@ -259,7 +316,7 @@ fn claude_limits(limits: &Value) -> Vec<Limit> {
     found.sort_by_key(|l| match l.window {
         Window::Session => 0,
         Window::Weekly => 1,
-        Window::Model(_) => 2,
+        Window::Model(_) | Window::Named(_) => 2,
     });
     found
 }
@@ -298,9 +355,96 @@ fn codex_limits(line: &Value) -> Vec<Limit> {
         .collect()
 }
 
+// ----------------------------------------------------------- Antigravity
+
+async fn antigravity() -> Option<Provider> {
+    // Its running service's own note for local tools: where it listens (on
+    // this computer only) and the key it answers to. The key goes to curl
+    // on its input, not among its arguments, which other users could read.
+    let script = r#"for f in $(ls -t "$HOME"/.gemini/antigravity/daemon/hub_*.json 2>/dev/null | head -n 5); do
+        pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$f")
+        port=$(sed -n 's/.*"httpPort": *\([0-9]*\).*/\1/p' "$f")
+        key=$(sed -n 's/.*"csrfToken": *"\([A-Za-z0-9-]*\)".*/\1/p' "$f")
+        [ -n "$pid" ] && [ -n "$port" ] && [ -n "$key" ] || continue
+        grep -qa language_server "/proc/$pid/cmdline" 2>/dev/null || continue
+        printf 'header = "X-Codeium-Csrf-Token: %s"\n' "$key" | curl -sf -m 4 --config - -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' -d '{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}' "http://127.0.0.1:$port/exa.language_server_pb.LanguageServerService/GetUserStatus" | head -c 1048576 && exit 0
+    done"#;
+    let status: Value = serde_json::from_str(&home(script, "").await?).ok()?;
+    Some(Provider { name: "Antigravity", limits: antigravity_limits(&status) })
+}
+
+/// Its status: {"userStatus": {"cascadeModelConfigData":
+/// {"clientModelConfigs": [{"label": "Gemini 4 Neon (High)", "quotaInfo":
+/// {"remainingFraction" (left out at zero), "resetTime"}}]}}}. Models
+/// sharing an allowance tell the same: one bar for each allowance, named
+/// by its first model's family ("Gemini", "Claude"). Of the account, its
+/// name and address in there, nothing is kept.
+fn antigravity_limits(status: &Value) -> Vec<Limit> {
+    let mut found: Vec<(String, Limit)> = Vec::new();
+    let mut seen: Vec<(String, u64)> = Vec::new();
+    for model in status["userStatus"]["cascadeModelConfigData"]["clientModelConfigs"].as_array().into_iter().flatten() {
+        let quota = &model["quotaInfo"];
+        let Some(resets) = quota["resetTime"].as_str() else { continue };
+        let left = quota["remainingFraction"].as_f64().unwrap_or(0.0);
+        let allowance = (resets.to_string(), left.to_bits());
+        if seen.contains(&allowance) {
+            continue;
+        }
+        seen.push(allowance);
+        // "Gemini 4 Neon (High)": "Gemini", or with another Gemini
+        // allowance there already, "Gemini 4 Neon".
+        let label = model["label"].as_str().unwrap_or_default();
+        let whole = label.split(" (").next().unwrap_or(label).trim();
+        let family = whole.split_whitespace().next().unwrap_or_default();
+        let name = if found.iter().any(|(n, _)| n == family) { whole } else { family };
+        if name.is_empty() {
+            continue;
+        }
+        found.push((name.to_string(), limit(Window::Named(name.to_string()), (1.0 - left) * 100.0, resets.parse().ok())));
+    }
+    found.into_iter().map(|(_, limit)| limit).take(4).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_antigravity() {
+        let status: Value = serde_json::from_str(
+            r#"{"userStatus":{"name":"x","email":"x","cascadeModelConfigData":{"clientModelConfigs":[
+                {"label":"Gemini 4 Neon (High)","quotaInfo":{"remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Gemini 4 Neon (Low)","quotaInfo":{"remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Orchestrator (Neon)","quotaInfo":{"remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Gemini 4 Hydrogen (Low)","quotaInfo":{"remainingFraction":0.5,"resetTime":"2099-01-01T00:00:00Z"}},
+                {"label":"Claude Opus 5.5 (High)","quotaInfo":{"resetTime":"2099-01-01T02:00:00Z"}},
+                {"label":"No quota told"}]}}}"#,
+        )
+        .unwrap();
+        let limits = antigravity_limits(&status);
+        let named = |n: &str| Window::Named(n.into());
+        assert_eq!(limits.iter().map(|l| l.window.clone()).collect::<Vec<_>>(), [named("Gemini"), named("Gemini 4 Hydrogen"), named("Claude")]);
+        assert_eq!(limits.iter().map(|l| l.percent).collect::<Vec<_>>(), [25.0, 50.0, 100.0]);
+        assert!(limits[2].severe && limits[2].resets.is_some());
+        assert!(antigravity_limits(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn paces() {
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let at = |window, hours| Limit { window, percent: 0.0, resets: now.checked_add(jiff::SignedDuration::from_hours(hours)).ok(), severe: false };
+        assert_eq!(at(Window::Session, 5).gone(now), Some(0.0));
+        assert!((at(Window::Session, 1).gone(now).unwrap() - 0.8).abs() < 1e-6);
+        assert_eq!(at(Window::Weekly, 84).gone(now), Some(0.5));
+        // Past its end, or longer ahead than it lasts: within 0..1.
+        assert_eq!((at(Window::Session, -1).gone(now), at(Window::Session, 9).gone(now)), (Some(1.0), Some(0.0)));
+        assert_eq!(at(Window::Named("Gemini".into()), 1).gone(now), None);
+        let pair = |limits: Vec<Limit>| Provider { name: "x", limits }.pair();
+        let used = |window, percent| Limit { window, percent, resets: None, severe: false };
+        assert_eq!(pair(vec![used(Window::Weekly, 70.0), used(Window::Session, 30.0)]), (30.0, 70.0));
+        assert_eq!(pair(vec![used(Window::Named("a".into()), 20.0), used(Window::Named("b".into()), 40.0)]), (20.0, 40.0));
+        assert_eq!(pair(vec![used(Window::Weekly, 70.0)]), (0.0, 70.0));
+    }
 
     #[test]
     fn reads_claude() {

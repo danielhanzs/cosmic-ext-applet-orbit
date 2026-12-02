@@ -108,6 +108,8 @@ Options:
   `clocks`, `notes`, `docker` (its first stack open), `services`, `ssh`,
   `ports`, `vms`, `usage`;
   `find:<text>` searches the services card for that
+- `weeks`: the calendar's week of the year and week numbers; `left`: the AI
+  usage card showing what's left
 - a page: `displays`, `network`, `bluetooth-page`, `keepawake`
 
 `ORBIT_MONTH=1`…`12` shows that month's picture behind the calendar's head

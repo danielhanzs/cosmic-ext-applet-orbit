@@ -380,6 +380,18 @@ pub struct Prefs {
     pub hidden_calendars: Vec<String>,
     /// The calendar open on the week ahead's events, not the month.
     pub calendar_agenda: bool,
+    /// Beside today's date: the day of the year ("336/365") over its bar.
+    pub calendar_year_day: bool,
+    /// Beside today's date: the week of the year ("Week 49").
+    pub calendar_week: bool,
+    /// Each row of the month with its week's number before it.
+    pub calendar_week_column: bool,
+    /// The AI usage card's bars: what's left of a window, not what's used.
+    pub usage_left: bool,
+    /// A mark on those bars: how far the window's time has run.
+    pub usage_pace: bool,
+    /// Assistants (their names) the usage card and panel leave out.
+    pub usage_hidden: Vec<String>,
     pub weather_hours: u8,
     pub weather_style: HourStyle,
     /// Under each hour, or each label of the bar.
@@ -471,6 +483,12 @@ impl Default for Prefs {
             calendar_scenery: Scenery::Card,
             hidden_calendars: Vec::new(),
             calendar_agenda: false,
+            calendar_year_day: true,
+            calendar_week: false,
+            calendar_week_column: false,
+            usage_left: false,
+            usage_pace: true,
+            usage_hidden: Vec::new(),
             weather_hours: 24,
             weather_style: HourStyle::Bar,
             weather_hour_measure: Measure::Chance,

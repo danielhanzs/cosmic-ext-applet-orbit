@@ -20,7 +20,18 @@ impl App {
                 .push(widget::container(text::heading(title)).center_x(Length::Fill))
                 .push(button::icon(icon::from_name("go-next-symbolic")).on_press(Message::NextMonth)),
         );
-        let mut names = widget::Row::new();
+        // Before each row, so set, its week of the year.
+        let numbered = self.prefs.calendar_week_column;
+        let week_of = |text: String| {
+            numbered.then(|| {
+                widget::container(text::caption(text).class(theme::Text::Custom(|theme| iced::widget::text::Style {
+                    color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.45)),
+                    ..Default::default()
+                })))
+                .center_x(Length::Fixed(20.0))
+            })
+        };
+        let mut names = widget::Row::new().spacing(2).push_maybe(week_of(String::new()));
         for head in i18n::weekday_heads() {
             names = names.push(widget::container(text::caption(head)).center_x(Length::Fill));
         }
@@ -30,7 +41,9 @@ impl App {
             if week > 0 && monday.month() != first.month() {
                 break;
             }
-            let mut row = widget::Row::new().spacing(2);
+            // The week its middle day is in: the same wherever weeks start.
+            let week = monday.saturating_add(jiff::Span::new().days(3)).iso_week_date().week();
+            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week_of(week.to_string()));
             for i in 0..7 {
                 let day = monday.saturating_add(jiff::Span::new().days(i));
                 // The months before and after fill the rows, faint.
@@ -106,7 +119,18 @@ impl App {
                 .push(
                     widget::Column::new()
                         .push(self.calendar_title(today))
-                        .push(text::caption(summary).wrapping(iced::widget::text::Wrapping::None))
+                        .push(
+                            widget::Row::new()
+                                .spacing(6)
+                                .push(container(text::caption(summary).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                                // "Week 49", so set, under the day of the year.
+                                .push_maybe(self.prefs.calendar_week.then(|| {
+                                    text::caption(i18n::week(today.iso_week_date().week())).class(theme::Text::Custom(|theme| iced::widget::text::Style {
+                                        color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
+                                        ..Default::default()
+                                    }))
+                                })),
+                        )
                         .width(Length::Fill),
                 )
                 .push_maybe(self.meeting().and_then(|m| self.join_button(m)))
@@ -386,7 +410,7 @@ impl App {
     }
 
     /// Today's date, as the calendar's title: with a small star at
-    /// Christmas, and a ring of the year gone by.
+    /// Christmas, and (so set) the day of the year over its bar.
     fn calendar_title(&self, today: jiff::civil::Date) -> Element<'static, Message> {
         let christmas = today.month() == 12 && (24..=26).contains(&today.day());
         // The day of the year: "335/365" (numbers only, in any language),
@@ -417,7 +441,7 @@ impl App {
             .push(text::title4(i18n::long_date(today)))
             .push_maybe(christmas.then(|| iced::widget::canvas(sky::Star).width(Length::Fixed(10.0)).height(Length::Fixed(10.0))))
             .push(widget::space().width(Length::Fill))
-            .push(year)
+            .push_maybe(self.prefs.calendar_year_day.then_some(year))
             .into()
     }
 
@@ -1847,7 +1871,8 @@ impl App {
                 .push(tip_button("preferences-system-symbolic", T.card_settings, Some(Message::OpenSettings(Some("usage")))))
                 .push(self.refresh_button("usage", self.usage_reading, Message::UsageRefresh)),
         );
-        if self.usage.is_empty() && self.usage_at.is_some() {
+        let shown: Vec<&usage::Provider> = self.usage_shown().collect();
+        if shown.is_empty() && self.usage_at.is_some() {
             column = column.push(text::caption(T.usage_none)).push(
                 widget::Row::new()
                     .align_y(Alignment::Center)
@@ -1855,27 +1880,54 @@ impl App {
                     .push(button::text(T.card_settings).on_press(Message::OpenSettings(Some("usage")))),
             );
         }
-        for p in &self.usage {
+        let (grow, now, left) = (self.intro(), jiff::Timestamp::now(), self.prefs.usage_left);
+        let faint = || {
+            theme::Text::Custom(|theme| iced::widget::text::Style {
+                color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
+                ..Default::default()
+            })
+        };
+        for (i, p) in shown.into_iter().enumerate() {
+            // Each assistant under a dot of its own color.
+            let color = match p.name {
+                "Claude" => Color::from_rgb8(0xD9, 0x77, 0x57),
+                "Codex" => Color::from_rgb8(0x10, 0xA3, 0x7F),
+                _ => Color::from_rgb8(0x42, 0x85, 0xF4),
+            };
+            let dot = container(widget::space()).width(Length::Fixed(8.0)).height(Length::Fixed(8.0)).class(theme::Container::custom(move |_| {
+                container::Style { background: Some(color.into()), border: iced::Border { radius: 4.0.into(), ..Default::default() }, ..Default::default() }
+            }));
             column = column.push(
-                widget::Row::new()
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .push(text::body(p.name).font(cosmic::font::bold())),
+                container(widget::Row::new().spacing(8).align_y(Alignment::Center).push(dot).push(text::body(p.name).font(cosmic::font::bold())))
+                    .padding([if i > 0 { 6 } else { 0 }, 0, 0, 0]),
             );
             for limit in &p.limits {
-                let name = window_name(&limit.window);
-                let share = format!("{:.0}%{}", limit.percent * self.intro(), self.resets(limit));
+                let used = limit.percent / 100.0;
+                // Used: filling up as the popup opens; left: running down.
+                let fill = if left { 1.0 - used * grow } else { used * grow };
+                let pace = limit.gone(now).filter(|_| self.prefs.usage_pace).map(|gone| if left { 1.0 - gone } else { gone });
+                // Near the limit: in its bar's color.
+                let mut share = text::body(format!("{:.0}%", fill * 100.0)).font(cosmic::font::bold());
+                if used >= 0.9 {
+                    share = share.class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().destructive_color().into()), ..Default::default() }));
+                } else if used >= 0.75 {
+                    share = share.class(theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().warning_color().into()), ..Default::default() }));
+                }
                 column = column.push(
                     widget::Column::new()
-                        .spacing(2)
                         .push(
                             widget::Row::new()
+                                .spacing(8)
                                 .align_y(Alignment::Center)
-                                .push(text::caption(name).width(Length::Fill))
-                                // Near the limit: in the warning color.
-                                .push(if limit.severe { error_text(&share) } else { text::caption(share).into() }),
+                                .push(text::caption(window_name(&limit.window)).width(Length::Fill))
+                                .push(text::caption(self.resets(limit).trim_start().to_string()).class(faint()))
+                                .push(share),
                         )
-                        .push(widget::determinate_linear(limit.percent / 100.0 * self.intro()).width(Length::Fill)),
+                        .push(
+                            iced::widget::canvas(sky::Meter { fill, level: used, pace, t: self.moving() })
+                                .width(Length::Fill)
+                                .height(Length::Fixed(sky::Meter::HEIGHT)),
+                        ),
                 );
             }
         }
