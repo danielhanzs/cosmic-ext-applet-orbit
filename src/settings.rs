@@ -1567,7 +1567,9 @@ impl Settings {
                 settings::item::builder(T.usage_pace)
                     .description(T.usage_pace_hint)
                     .control(switch(p.usage_pace, |p, on| p.usage_pace = on)),
-            );
+            )
+            .add(settings::item(T.usage_forecast, switch(p.usage_forecast, |p, on| p.usage_forecast = on)))
+            .add(settings::item(T.usage_history, switch(p.usage_history, |p, on| p.usage_history = on)));
         // Each assistant, on the card and the panel or left out.
         let shown = |name: &'static str| {
             widget::toggler(!p.usage_hidden.iter().any(|hidden| hidden == name)).on_toggle(move |on| {

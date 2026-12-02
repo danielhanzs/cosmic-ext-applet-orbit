@@ -336,6 +336,10 @@ pub struct App {
     usage: Vec<usage::Provider>,
     usage_at: Option<Instant>,
     usage_reading: bool,
+    /// Their last day as read (None: not loaded yet), and as each one's
+    /// curve is drawn.
+    usage_history: Option<usage::History>,
+    usage_curves: Vec<(&'static str, Vec<f32>)>,
     /// SSH: the config's hosts, and a destination being typed.
     ssh_hosts: Vec<dev::SshHost>,
     ssh_input: String,
@@ -1986,7 +1990,8 @@ impl App {
         for p in self.usage_shown() {
             lines.push(p.name.to_string());
             for l in &p.limits {
-                lines.push(format!("  {}: {:.0}%{}", window_name(&l.window), self.share(l.percent), self.resets(l)));
+                let out = self.runs_out(l, jiff::Timestamp::now()).map_or(String::new(), |out| format!(" · {out}"));
+                lines.push(format!("  {}: {:.0}%{}{out}", window_name(&l.window), self.share(l.percent), self.resets(l)));
             }
         }
         lines.join("\n")
@@ -2018,11 +2023,47 @@ impl App {
 
     /// "  ↻ 11:39" today, "  ↻ K 00:59" another day; nothing unknown.
     fn resets(&self, limit: &usage::Limit) -> String {
-        limit.resets.map_or(String::new(), |at| {
-            let at = at.to_zoned(jiff::tz::TimeZone::system());
-            let day = if at.date() == self.now.date() { String::new() } else { format!("{} ", i18n::weekday_short(at.date())) };
-            format!("  ↻ {day}{}", i18n::clock(at.time()))
-        })
+        limit.resets.map_or(String::new(), |at| format!("  ↻ {}", self.day_clock(at)))
+    }
+
+    /// "11:39" today, "K 00:59" another day.
+    fn day_clock(&self, at: jiff::Timestamp) -> String {
+        let at = at.to_zoned(jiff::tz::TimeZone::system());
+        let day = if at.date() == self.now.date() { String::new() } else { format!("{} ", i18n::weekday_short(at.date())) };
+        format!("{day}{}", i18n::clock(at.time()))
+    }
+
+    /// "Runs out 14:20": a window used faster than its time passes, so
+    /// set to be told.
+    fn runs_out(&self, limit: &usage::Limit, now: jiff::Timestamp) -> Option<String> {
+        let at = limit.runs_out(now).filter(|_| self.prefs.usage_forecast)?;
+        Some(i18n::runs_out(&self.day_clock(at)))
+    }
+
+    /// An assistant's last 24 hours as its curve's levels, so set to be
+    /// shown and with enough read to draw.
+    fn usage_curve(&self, name: &str) -> Option<&Vec<f32>> {
+        let (_, levels) = self.usage_curves.iter().find(|(n, _)| *n == name).filter(|_| self.prefs.usage_history)?;
+        (levels.len() > 1).then_some(levels)
+    }
+
+    /// What was just read, added to the last day's history and its
+    /// curves (kept only while they're shown).
+    fn track_usage(&mut self) {
+        if !self.prefs.usage_history {
+            return;
+        }
+        if preview().is_some() {
+            // Its screenshots go public: made-up curves, nothing kept.
+            self.usage_curves = self.usage.iter().map(|p| (p.name, usage::sample_curve(p.headline().map_or(0.0, |l| l.percent)))).collect();
+            return;
+        }
+        let now = jiff::Timestamp::now();
+        let history = self.usage_history.get_or_insert_with(usage::load_history);
+        if usage::record(history, &self.usage, now) {
+            usage::save_history(history);
+        }
+        self.usage_curves = self.usage.iter().filter_map(|p| Some((p.name, usage::curve(history.get(p.name)?, now)))).collect();
     }
 
     /// The weather shown somewhere: on its card, or on the panel.
@@ -2679,6 +2720,8 @@ impl cosmic::Application for App {
             usage: Vec::new(),
             usage_at: None,
             usage_reading: false,
+            usage_history: None,
+            usage_curves: Vec::new(),
             ssh_hosts: Vec::new(),
             ssh_input: String::new(),
             ports: Vec::new(),
@@ -2852,6 +2895,7 @@ impl cosmic::Application for App {
                         app.prefs.calendar_week_column = true;
                     }
                     "left" => app.prefs.usage_left = true,
+                    "history" => app.prefs.usage_history = true,
                     "weekends" => app.prefs.calendar_weekends = true,
                     "dense" => app.prefs.dense = true,
                     "calm" => app.prefs.calm = true,
@@ -3100,6 +3144,10 @@ impl cosmic::Application for App {
                 if !usage_was && self.usage_wanted() {
                     tasks.push(self.read_usage());
                 }
+                // The history just turned on: it starts with what's read now.
+                if !old.usage_history && self.prefs.usage_history {
+                    self.track_usage();
+                }
                 // Open: again, in its new shape.
                 if self.popup.is_some() && (old.layout != self.prefs.layout || old.columns() != self.prefs.columns()) {
                     let close = self.close();
@@ -3213,6 +3261,7 @@ impl cosmic::Application for App {
                     })
                     .collect();
                 self.usage = providers;
+                self.track_usage();
                 return Task::batch(told);
             }
             Message::UsageRefresh => {
