@@ -34,7 +34,7 @@
       <li>Scenes: one tile setting do not disturb, dark style, volume, brightness, the power mode and more at once; on by themselves at a time, when the camera comes on, a meeting starts or the battery runs low</li>
       <li>Type in the popup to find a tile, a card or its settings, work out a sum or convert units</li>
       <li>Air quality and pollen, several weather places to swipe through, the moon's phase at night</li>
-      <li>The calendar as a month or the next seven days, with the calendars you choose</li>
+      <li>The calendar as a month or the next 7, 14 or 30 days, with the calendars you choose; week numbers, holidays in red, a countdown to an event and a week's events at a click</li>
       <li>Alarms, named timers, checklists in the note, Bluetooth headphones' battery and music or call mode</li>
       <li>The pomodoro's focus time this week, and a notification when the battery is charged to its limit</li>
       <li>Screen recording (with gpu-screen-recorder) and color picker tiles</li>
@@ -50,7 +50,11 @@
       <li>Docker's Compose stacks and services: start, stop, restart, their logs and a shell in them</li>
       <li>systemd services, searched: their state, journal, and starting, stopping, restarting</li>
       <li>SSH quick connect, open ports and the busiest processes to end, and libvirt virtual machines</li>
-      <li>AI coding assistants' usage limits (Claude Code, Codex, Antigravity), on a card and as a meter on the panel</li>
+      <li>AI coding assistants' usage limits (Claude Code, Codex, Antigravity), on a card and as a meter on the panel, with a forecast of when a limit runs out, a 24-hour curve and a notification near the limit</li>
+      <li>On the panel: network speed, battery time left, a second time zone, seconds and the week's number; icons that keep their place</li>
+      <li>Account and power menus in the header: lock, log out, suspend, restart and shut down</li>
+      <li>Settings searched by name, exported to a file and imported, a file's commands shown first</li>
+      <li>Degrees and wind in your units, the week's first day, reduced motion, tight spacing and a compact popup as settings; the clock follows COSMIC's 12 or 24 hours</li>
       <li>Quick to-dos and events, a note card, seeking in the playing track, keep awake for a while, and Do not disturb while a pomodoro focus runs</li>
       <li>Opens as a dropdown, side panel or fullscreen, in one to three columns; one surface or separate islands, each card shown or hidden and in any order</li>
       <li>In 76 languages, with dates in the region's format</li>
@@ -66,7 +70,7 @@
       <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.5.0/data/screenshots/columns.png</image>
     </screenshot>
     <screenshot>
-      <caption>As separate islands, folded, with medium-contrast tiles, the AI usage and world clocks</caption>
+      <caption>As separate islands, with medium-contrast tiles, the AI usage and world clocks</caption>
       <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.5.0/data/screenshots/islands.png</image>
     </screenshot>
     <screenshot>

@@ -15,9 +15,9 @@
   </p>
 </div>
 
-Orbit is a control panel applet for the COSMIC™ desktop. It puts quick
-toggles, sliders, your calendar, the weather, notifications and what's playing
-in one popup on your panel. It follows your COSMIC theme.
+Orbit is a quick settings and control center applet for the COSMIC™ desktop.
+It puts quick toggles, sliders, your calendar, the weather, notifications and
+what's playing in one popup on your panel. It follows your COSMIC theme.
 
 This is an unofficial community project. It isn't made or endorsed by System76.
 
@@ -27,11 +27,11 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 <table>
 <tr>
 <td align="center">
-<img src="data/screenshots/dropdown.png" height="360" alt="Orbit's popup: a greeting, tiles and sliders, the calendar in December's snow with the day of the year, and the weather with air quality and the time to sunset">
+<img src="data/screenshots/dropdown.png" height="360" alt="Orbit's popup: a greeting, tiles and sliders, the calendar in December's snow, and the weather with air quality and the time to sunset">
 <br><sub>The popup</sub>
 </td>
 <td align="center">
-<img src="data/screenshots/islands.png" height="360" alt="Orbit's cards as separate islands, folded: the calendar, the weather, the AI usage, world clocks, timers and alarms">
+<img src="data/screenshots/islands.png" height="360" alt="Orbit's cards as separate islands: quick settings, the calendar, the AI usage, world clocks, timers and alarms">
 <br><sub>Cards as separate islands</sub>
 </td>
 <td align="center">
@@ -109,8 +109,11 @@ Orbit needs COSMIC 1.11 or newer. A few parts need extra packages:
 
 **On the panel:** network, Bluetooth, volume, battery and notification icons,
 plus the clock. You can add the weather, the pomodoro timer, AI usage and
-your next meeting ("Standup · 5 min"). A red badge shows when the battery is
-low or Wi-Fi drops, and a red dot with a timer while the screen is recorded.
+your next meeting ("Standup · 5 min"), the network's speed and the battery's
+time left. The clock can show seconds, the week's number and a second time
+zone. A red badge shows when the battery is low or Wi-Fi drops, and a red dot
+with a timer while the screen is recorded. Icons that come and go sit before
+the ones always there, so those keep their place.
 
 **Tiles:** Wi-Fi, Bluetooth, VPN, power mode, Do not disturb, dark style,
 airplane mode, microphone, keep awake, tiling, hotspot, pomodoro, keyboard
@@ -137,24 +140,33 @@ COSMIC Settings that runs `cosmic-ext-applet-orbit --toggle` (Flatpak:
 **Cards:**
 
 - **Calendar** with your synced events and **Join** buttons for video calls,
-  as a month or the next seven days; choose which calendars show
+  as a month or the next 7, 14 or 30 days; choose which calendars show.
+  Week numbers (click one for that week's events), holidays in red, and a
+  countdown to an event you pick
 - **Weather** for now, the next hours and the next days, with alerts before
   rain, snow, hail or freezing rain; air quality and pollen; several places
-  to swipe through
-- **Notifications**, kept after their popups close, grouped by app, with their
-  apps' own buttons; mute an app or have one remind you again in an hour
+  to swipe through; in °C or °F, wind in km/h, mph or m/s
+- **Notifications**, kept after their popups close until you dismiss them,
+  grouped by app, with their apps' own buttons; mute an app or have one
+  remind you again in an hour
 - **Phone** through KDE Connect: battery, ringing it, notifications
-- **Dynamic island** for what's playing, calls about to start and apps using
-  your camera or microphone
+- **Dynamic island** for what's playing (with a switch for the sound
+  output), calls about to start and apps using your camera or microphone
 - **Sound**, **System** (with temperatures, GPU and disks), **Tasks**,
   **Note** (with checklists) and **Clocks** (with alarms and named timers)
 - **Script cards**: cards drawn from what your own commands print
 - **Docker**, **Services**, **SSH**, **Open ports**, **Virtual machines** and
   **AI usage** for developers
 
-The popup can open as a dropdown, a side panel or fullscreen. Click the pencil
-in the popup for Orbit's settings window: tiles, cards, columns and each
-card's own settings.
+The popup can open as a dropdown, a side panel or fullscreen, in one to three
+columns, with tight spacing or as a compact popup that keeps the rest under
+"More". In its header, your name opens Lock, Log out and Account settings,
+and the power button Suspend, Restart and Shut down.
+
+Click Orbit's icon with the pencil in the popup for its settings window:
+tiles, cards, columns and each card's own settings. You can search the
+settings by name, and export them to a file to import on another computer
+(a file's commands are shown before any of it is taken).
 
 VPN and Wi-Fi passwords work without COSMIC Settings open. Orbit finds them in
 your keyring or asks you.
@@ -185,7 +197,9 @@ The numbers update each time Claude Code answers.
 
 On the same page you can leave an assistant out, show what's left instead of
 what's used, and turn off the pace mark: the line on each bar showing how
-much of its time has passed.
+much of its time has passed. A limit used faster than its time passes says
+when it would run out. There's also a curve of the last 24 hours, and a
+notification when a limit is nearly used up.
 
 </details>
 
@@ -270,6 +284,12 @@ can help keep it going:
   <a href="https://github.com/sponsors/danielhanzs"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://ko-fi.com/danielhanzs"><img src="https://img.shields.io/badge/Buy_me_a_coffee_on_Ko--fi-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white" alt="Buy me a coffee on Ko-fi"></a>
 </p>
+
+## Contributors
+
+- [danielcwtts](https://github.com/danielcwtts) made the popup's pages look
+  like COSMIC's own, the header's menus, the frost behind the islands only,
+  the compact popup and much of the settings window's polish.
 
 ## Credits
 
