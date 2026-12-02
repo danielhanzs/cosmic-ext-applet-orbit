@@ -1808,6 +1808,8 @@ impl Settings {
             let Some(&(label, _, page, sub)) = INDEX.get(at) else { continue };
             let place = match sub {
                 Some(Sub::Card(section)) => section_name(section),
+                // The tiles' pages: under the controls card's.
+                Some(Sub::AddTiles | Sub::TileStyle | Sub::YourTiles | Sub::Scenes) => section_name(Section::Controls),
                 Some(Sub::AddCards) => T.add_cards,
                 None => page.title(),
             };
@@ -2263,7 +2265,6 @@ impl Application for Settings {
                 // what it reads then.
                 self.sub = None;
                 self.drag = None;
-                self.drag_over = None;
                 return match sub {
                     Some(sub) => self.update(Message::Sub(Some(sub))),
                     None => self.scroll_top(),
@@ -2618,11 +2619,12 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         // ---- Popup > Add cards
         (T.add_cards, None, Page::Popup, Some(Sub::AddCards)),
         (T.script_cards, Some(T.script_cards_hint), Page::Popup, Some(Sub::AddCards)),
-        // ---- Tiles
-        (T.tile_style, None, Page::Tiles, None),
-        (T.tiles, Some(T.edit_hint), Page::Tiles, None),
-        (T.your_tiles, Some(T.your_tiles_hint), Page::Tiles, None),
-        (T.scenes, Some(T.scenes_hint), Page::Tiles, None),
+        // ---- Popup > Tiles and sliders
+        (T.tile_style, None, Page::Popup, Some(Sub::TileStyle)),
+        (T.tiles, Some(T.edit_hint), Page::Popup, card(Section::Controls)),
+        (T.add_tiles, None, Page::Popup, Some(Sub::AddTiles)),
+        (T.your_tiles, Some(T.your_tiles_hint), Page::Popup, Some(Sub::YourTiles)),
+        (T.scenes, Some(T.scenes_hint), Page::Popup, Some(Sub::Scenes)),
         // ---- Panel
         (T.clock, None, Page::Panel, None),
         (T.weather, Some(T.weather_panel_hint), Page::Panel, None),
@@ -3325,7 +3327,7 @@ mod tests {
     fn settings_are_found_by_name_then_by_description() {
         let index: [Setting; 4] = [
             ("Sounds", Some("A soft click on a tile"), Page::Popup, None),
-            ("Tile style", None, Page::Tiles, None),
+            ("Tile style", None, Page::Popup, Some(Sub::TileStyle)),
             ("Hangok", Some("Halk KATTANÁS"), Page::Popup, None),
             ("Clock", None, Page::Panel, Some(Sub::Card(Section::Clocks))),
         ];
