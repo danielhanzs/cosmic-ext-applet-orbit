@@ -41,16 +41,20 @@ pub fn meter(session: f32, weekly: f32) -> icon::Handle {
     svg(&format!("{}{}", bar(3.0, session), bar(9.0, weekly)))
 }
 
-/// COSMIC's own battery, at the level its battery applet would show: the
-/// nearest it has a picture for. `limited`: charging stops short of full.
-pub fn battery(percent: f64, charging: bool, limited: bool) -> icon::Handle {
+fn battery_name(percent: f64, charging: bool, limited: bool) -> String {
     // Limited, the theme has nothing above 80.
     let levels: &[u8] = if limited { &[0, 5, 10, 20, 35, 50, 65, 80] } else { &[0, 5, 10, 20, 35, 50, 65, 80, 90, 100] };
     let percent = percent.clamp(0.0, 100.0);
     let level = levels.iter().min_by(|a, b| (f64::from(**a) - percent).abs().total_cmp(&(f64::from(**b) - percent).abs())).copied().unwrap_or(0);
     let limited = if limited { "limited-" } else { "" };
     let charging = if charging { "charging-" } else { "" };
-    icon::from_name(format!("cosmic-applet-battery-level-{level}-{limited}{charging}symbolic")).symbolic(true).handle()
+    format!("cosmic-applet-battery-level-{level}-{limited}{charging}symbolic")
+}
+
+/// COSMIC's own battery, at the level its battery applet would show: the
+/// nearest it has a picture for. `limited`: charging stops short of full.
+pub fn battery(percent: f64, charging: bool, limited: bool) -> icon::Handle {
+    icon::from_name(battery_name(percent, charging, limited)).symbolic(true).handle()
 }
 
 /// A lightning bolt: the battery just plugged in.
@@ -130,11 +134,11 @@ mod tests {
 
     #[test]
     fn battery_icon_naming_and_clamping() {
-        let icon_name = |p, chg, lim| format!("{:?}", battery(p, chg, lim));
-        assert!(icon_name(-10.0, false, false).contains("cosmic-applet-battery-level-0-symbolic"));
-        assert!(icon_name(150.0, false, false).contains("cosmic-applet-battery-level-100-symbolic"));
-        assert!(icon_name(100.0, true, true).contains("cosmic-applet-battery-level-80-limited-charging-symbolic"));
-        assert!(icon_name(49.0, false, true).contains("cosmic-applet-battery-level-50-limited-symbolic"));
+        assert_eq!(battery_name(-10.0, false, false), "cosmic-applet-battery-level-0-symbolic");
+        assert_eq!(battery_name(150.0, false, false), "cosmic-applet-battery-level-100-symbolic");
+        assert_eq!(battery_name(100.0, true, true), "cosmic-applet-battery-level-80-limited-charging-symbolic");
+        assert_eq!(battery_name(49.0, false, true), "cosmic-applet-battery-level-50-limited-symbolic");
+        let _ = battery(50.0, false, false);
     }
 
     #[test]
