@@ -436,6 +436,7 @@ strings!(
     remember_open_hint,
     dense,
     dense_hint,
+    whats_new,
     air_quality,
     aqi,
     aqi_good,

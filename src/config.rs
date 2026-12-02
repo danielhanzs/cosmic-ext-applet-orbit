@@ -428,6 +428,8 @@ pub struct Prefs {
     pub remember_open: bool,
     /// Less room between the cards and in them.
     pub dense: bool,
+    /// The version that last ran: a newer one says what's new, once.
+    pub seen_version: String,
     pub weather_hours: u8,
     pub weather_style: HourStyle,
     /// Under each hour, or each label of the bar.
@@ -539,6 +541,7 @@ impl Default for Prefs {
             calm: false,
             remember_open: true,
             dense: false,
+            seen_version: String::new(),
             weather_hours: 24,
             weather_style: HourStyle::Bar,
             weather_hour_measure: Measure::Chance,
@@ -568,6 +571,25 @@ impl Default for Prefs {
             meeting_ahead: 10,
             muted_apps: Vec::new(),
             scenes: Vec::new(),
+        }
+    }
+}
+
+/// What the version saved as seen last says of the one running now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    /// Nothing saved: a fresh install, with nothing new to tell.
+    Fresh,
+    Updated,
+    Same,
+}
+
+impl Seen {
+    pub fn of(saved: &str, running: &str) -> Seen {
+        match saved {
+            "" => Seen::Fresh,
+            saved if saved == running => Seen::Same,
+            _ => Seen::Updated,
         }
     }
 }
@@ -940,6 +962,15 @@ mod tests {
         now.power = None;
         assert!(!night.matches(&now));
         assert!(Scene::default().matches(&Scene::default()));
+    }
+
+    #[test]
+    fn a_new_version_is_told_once() {
+        assert_eq!(Seen::of("", "1.5.0"), Seen::Fresh);
+        assert_eq!(Seen::of("1.4.0", "1.5.0"), Seen::Updated);
+        assert_eq!(Seen::of("1.5.0", "1.5.0"), Seen::Same);
+        // Put back to an older one: told too, it's another than was seen.
+        assert_eq!(Seen::of("1.5.0", "1.4.0"), Seen::Updated);
     }
 
     /// Through cosmic-config, as saved: the cards of before read as before,

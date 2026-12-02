@@ -425,6 +425,9 @@ pub struct App {
     hotspot_password: Option<String>,
     /// Updates waiting.
     updates: usize,
+    /// Orbit itself is newer than when it last ran: the line that says so,
+    /// on top of the popup until it's dismissed.
+    updated: Option<String>,
     /// An app's volume slider being dragged: its index and level.
     stream_drag: Option<(u32, f32)>,
     /// Changes to the seek bar or an app's volume, counted.
@@ -717,6 +720,8 @@ pub enum Message {
     CheckUpdates,
     Input(String),
     OpenUrl(String),
+    /// The line about Orbit's update put away; true: its release notes opened.
+    WhatsNew(bool),
     PomodoroToggle,
     PomodoroSkip,
     PomodoroReset,
@@ -1837,6 +1842,10 @@ impl App {
                 column.push(if drop > 0.1 { shift(part, drop).into() } else { part });
             }
         }
+        // Orbit was updated: said once, above everything.
+        if let Some(line) = self.updated.as_deref().filter(|_| !searching) {
+            columns[0].insert(0, shape((self.whats_new(line), Look::Padded), islands, dense));
+        }
         // Searching: what's typed on top, settings to open under.
         if searching {
             columns[0].insert(0, shape(self.search_line(), islands, dense));
@@ -1851,6 +1860,18 @@ impl App {
             .fold(widget::Row::new().spacing(GAP), |row, parts| {
                 row.push(container(stack(parts, islands, dense)).width(Length::Fixed(WIDTH)))
             })
+            .into()
+    }
+
+    /// "Orbit was updated to 1.5.0", its release notes a click away, and
+    /// the cross that puts it away.
+    fn whats_new<'a>(&self, line: &'a str) -> Element<'a, Message> {
+        widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(text::body(line).width(Length::Fill))
+            .push(button::standard(T.whats_new).on_press(Message::WhatsNew(true)))
+            .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::WhatsNew(false)))
             .into()
     }
 
@@ -2405,6 +2426,11 @@ fn preview() -> Option<String> {
     std::env::var("ORBIT_PREVIEW").ok().filter(|v| !v.is_empty())
 }
 
+/// The Orbit running.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Where a version's release notes are, its number after it.
+const RELEASES: &str = "https://github.com/danielhanzs/cosmic-ext-applet-orbit/releases/tag/v";
+
 /// A section on its own surface (islands), or as part of the one.
 fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool, dense: bool) -> Element<'a, Message> {
     match (look, islands) {
@@ -2730,6 +2756,7 @@ impl cosmic::Application for App {
             screen: (1920, 1080),
             hotspot_password: None,
             updates: 0,
+            updated: None,
             stream_drag: None,
             drag_moved: 0,
             picking: None,
@@ -2824,6 +2851,15 @@ impl cosmic::Application for App {
         tasks.push(run(async {
             Message::NotificationsLoaded(tokio::task::spawn_blocking(notifications::load).await.unwrap_or_default())
         }));
+        // A newer Orbit than ran last says so once; a fresh install has
+        // nothing new to tell. Never in a preview.
+        if preview().is_none() {
+            match crate::config::Seen::of(&app.prefs.seen_version, VERSION) {
+                crate::config::Seen::Fresh => app.pref(|p| p.seen_version = VERSION.to_string()),
+                crate::config::Seen::Updated => app.updated = Some(i18n::updated_to(VERSION)),
+                crate::config::Seen::Same => {}
+            }
+        }
         // ORBIT_PREVIEW=fullscreen,islands,calendar,weather: opens by itself, set
         // so for this run only (nothing is saved), for screenshots.
         if let Some(preview) = preview() {
@@ -4204,6 +4240,13 @@ impl cosmic::Application for App {
             Message::OpenUrl(url) => {
                 crate::host::spawn("xdg-open", &[url.as_str()]);
                 return self.close();
+            }
+            Message::WhatsNew(open) => {
+                self.updated = None;
+                self.pref(|p| p.seen_version = VERSION.to_string());
+                if open {
+                    return self.update(Message::OpenUrl(format!("{RELEASES}{VERSION}")));
+                }
             }
             Message::PomodoroToggle => {
                 let now = Instant::now();
