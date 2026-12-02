@@ -428,3 +428,6 @@ import-settings = Import settings…
 settings-file-hint = Your tiles and script cards go with them.
 import-failed = This file isn't Orbit's settings.
 search = Search
+import-commands = This file has commands that will run on your computer:
+import-all = Import with commands
+import-prefs-only = Settings only

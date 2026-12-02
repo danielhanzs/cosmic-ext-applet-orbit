@@ -175,6 +175,10 @@ pub enum Message {
     Exported(Result<Option<String>, String>),
     Import,
     Imported(Result<Option<(String, String)>, String>),
+    /// A read file's commands seen: imported with them (true), or its
+    /// settings only; or not at all.
+    ImportConfirm(bool),
+    ImportCancel,
     /// What's typed in the header's search field; a setting found picked,
     /// by its place in `INDEX`.
     Search(String),
@@ -195,6 +199,16 @@ pub type ScriptField = fn(&mut ScriptCard) -> &mut String;
 pub enum Drop {
     Card(Section),
     End(usize),
+}
+
+/// A settings file read, waiting to be imported: what it's called, what
+/// it holds, and what of it would run here (see `config::commands`).
+struct Importing {
+    file: String,
+    prefs: Prefs,
+    tiles: Vec<Custom>,
+    scripts: Vec<ScriptCard>,
+    commands: Vec<(String, String)>,
 }
 
 pub struct Settings {
@@ -241,6 +255,9 @@ pub struct Settings {
     script_form: Option<ScriptCard>,
     /// The settings' file last written or read, or what went wrong with it.
     transfer: Option<Result<String, String>>,
+    /// A file read that has commands: nothing of it written until the
+    /// user, shown them, says so.
+    importing: Option<Importing>,
     /// What's searched for, and the settings found (their places in
     /// `INDEX`): listed in place of the page while there's something typed.
     search: String,
@@ -1733,6 +1750,26 @@ impl Settings {
                     .wrap(),
             )
             .push(text::caption(T.settings_file_hint));
+        // A file with commands: all of them, before anything is imported.
+        if let Some(importing) = &self.importing {
+            let mut commands = widget::Column::new().spacing(8);
+            for (name, command) in &importing.commands {
+                // Whole, however long: what's cut off could hide what it does.
+                let command = text::caption(command.as_str()).font(iced::Font::MONOSPACE).wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+                commands = commands.push(widget::Column::new().push(text::body(name.as_str())).push(command));
+            }
+            transfer = transfer
+                .push(text::body(T.import_commands))
+                .push(widget::container(widget::scrollable(commands.width(Length::Fill))).max_height(260))
+                .push(
+                    widget::Row::new()
+                        .spacing(8)
+                        .push(button::standard(T.import_prefs_only).on_press(Message::ImportConfirm(false)))
+                        .push(button::destructive(T.import_all).on_press(Message::ImportConfirm(true)))
+                        .push(button::text(T.cancel).on_press(Message::ImportCancel))
+                        .wrap(),
+                );
+        }
         match &self.transfer {
             Some(Ok(file)) => {
                 let done = widget::Row::new().spacing(6).align_y(Alignment::Center);
@@ -1831,6 +1868,7 @@ impl Application for Settings {
             scripts: crate::config::load_scripts(),
             script_form: None,
             transfer: None,
+            importing: None,
             search: String::new(),
             search_id: widget::Id::unique(),
             found: Vec::new(),
@@ -2072,12 +2110,28 @@ impl Application for Settings {
                 };
                 return Task::perform(read, |read| cosmic::Action::App(Message::Imported(read)));
             }
-            Message::Imported(Ok(Some((file, text)))) => {
-                let imported = crate::config::import(&text).map_err(|err| {
+            // Read, nothing written yet: a file with commands waits for
+            // the user to see them.
+            Message::Imported(Ok(Some((file, text)))) => match crate::config::import(&text) {
+                Ok((prefs, tiles, scripts)) => {
+                    let commands = crate::config::commands(&tiles, &scripts);
+                    let straight = commands.is_empty();
+                    self.transfer = None;
+                    self.importing = Some(Importing { file, prefs, tiles, scripts, commands });
+                    if straight {
+                        return self.update(Message::ImportConfirm(true));
+                    }
+                }
+                Err(err) => {
                     tracing::warn!("{file} doesn't import: {err}");
-                    T.import_failed.to_string()
-                });
-                match imported.and_then(|(prefs, tiles, scripts)| crate::config::replace(prefs, &tiles, &scripts)) {
+                    self.importing = None;
+                    self.transfer = Some(Err(T.import_failed.to_string()));
+                }
+            },
+            Message::ImportCancel => self.importing = None,
+            Message::ImportConfirm(all) => {
+                let Some(Importing { file, prefs, tiles, scripts, .. }) = self.importing.take() else { return Task::none() };
+                match crate::config::replace(prefs, all.then_some((tiles.as_slice(), scripts.as_slice()))) {
                     // The window's own state: as saved now.
                     Ok(()) => {
                         self.transfer = Some(Ok(file));

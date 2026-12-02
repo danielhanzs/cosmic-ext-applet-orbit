@@ -428,3 +428,6 @@ import-settings = Beállítások importálása…
 settings-file-hint = A csempéid és a script-kártyáid is benne vannak.
 import-failed = Ez a fájl nem az Orbit beállításait tartalmazza.
 search = Keresés
+import-commands = Ez a fájl parancsokat tartalmaz, amelyek a gépeden fognak futni:
+import-all = Importálás parancsokkal
+import-prefs-only = Csak a beállítások
