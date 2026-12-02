@@ -103,7 +103,40 @@ pub struct Provider {
     pub limits: Vec<Limit>,
 }
 
+/// What to tell of a window, read again.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Alert {
+    /// Nearly used up by now: so many percent.
+    Near(f32),
+    /// Nearly used up before, it has started over.
+    Renewed,
+}
+
+/// What changed from one read to the next that's worth a notification:
+/// each (assistant, window) that got near its limit, or got out of it.
+pub fn alerts(old: &[Provider], new: &[Provider]) -> Vec<(&'static str, Window, Alert)> {
+    let mut found = Vec::new();
+    for p in new {
+        // An assistant not read before (just started): nothing to compare.
+        let Some(before) = old.iter().find(|o| o.name == p.name) else { continue };
+        for limit in &p.limits {
+            let was = before.limits.iter().find(|l| l.window == limit.window).is_some_and(|l| l.severe);
+            match (was, limit.severe) {
+                (false, true) => found.push((p.name, limit.window.clone(), Alert::Near(limit.percent))),
+                (true, false) => found.push((p.name, limit.window.clone(), Alert::Renewed)),
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
 impl Provider {
+    /// How far its fullest window is used.
+    pub fn fullest(&self) -> f32 {
+        self.limits.iter().map(|l| l.percent).fold(0.0, f32::max)
+    }
+
     /// What the panel shows: the session window, or else the first.
     pub fn headline(&self) -> Option<&Limit> {
         self.limits.iter().find(|l| l.window == Window::Session).or(self.limits.first())
@@ -427,6 +460,25 @@ mod tests {
         assert_eq!(limits.iter().map(|l| l.percent).collect::<Vec<_>>(), [25.0, 50.0, 100.0]);
         assert!(limits[2].severe && limits[2].resets.is_some());
         assert!(antigravity_limits(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn alerts_when_near_and_when_over() {
+        let read = |name, session: f32, weekly: f32| Provider {
+            name,
+            limits: vec![
+                Limit { window: Window::Session, percent: session, resets: None, severe: session >= 90.0 },
+                Limit { window: Window::Weekly, percent: weekly, resets: None, severe: weekly >= 90.0 },
+            ],
+        };
+        let before = [read("Claude", 80.0, 95.0)];
+        // The session got near; the week, near before, isn't told again.
+        assert_eq!(alerts(&before, &[read("Claude", 92.0, 96.0)]), [("Claude", Window::Session, Alert::Near(92.0))]);
+        assert_eq!(alerts(&before, &[read("Claude", 85.0, 0.0)]), [("Claude", Window::Weekly, Alert::Renewed)]);
+        assert_eq!(read("Claude", 85.0, 40.0).fullest(), 85.0);
+        // First read, or an assistant new since: quiet.
+        assert!(alerts(&[], &[read("Claude", 99.0, 99.0)]).is_empty());
+        assert!(alerts(&before, &[read("Codex", 99.0, 99.0)]).is_empty());
     }
 
     #[test]

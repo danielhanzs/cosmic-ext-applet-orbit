@@ -994,7 +994,8 @@ impl App {
             return Task::none();
         }
         self.agenda_read = Some((from, Instant::now()));
-        run(async move { Message::Agenda(from, calendar::range(from, calendar::AGENDA_DAYS).await) })
+        let days = self.prefs.agenda_days();
+        run(async move { Message::Agenda(from, calendar::range(from, days).await) })
     }
 
     /// A seek or an app's volume set if it stays as it is for a moment.
@@ -1535,6 +1536,16 @@ impl App {
         self.net_history.clear();
         self.keyed = false;
         self.query.clear();
+        // Not kept as left: every card folded again for the next opening.
+        let p = &self.prefs;
+        if !p.remember_open && (p.calendar_open || p.weather_open || p.mixer_open || p.notifications_open) {
+            self.pref(|p| {
+                p.calendar_open = false;
+                p.weather_open = false;
+                p.mixer_open = false;
+                p.notifications_open = false;
+            });
+        }
         match self.popup.take() {
             Some(id) => cosmic::surface::surface_task(surface::action::destroy_popup(id)),
             None => Task::none(),
@@ -1737,9 +1748,9 @@ impl App {
         };
         let button = button::custom(content)
             .class(if glow > 0.0 { style::tile_glow(lit, glow) } else { style::tile(lit) })
-            .padding(if small { [10, 0] } else { [10, 12] })
+            .padding([if self.prefs.dense { 5 } else { 10 }, if small { 0 } else { 12 }])
             .width(Length::Fill)
-            .height(Length::Fixed(60.0))
+            .height(Length::Fixed(if self.prefs.dense { 50.0 } else { 60.0 }))
             .on_press(Message::TileClick(tile));
         let button = if first { button.id(widget::Id::new(FIRST_TILE)) } else { button };
         let tip: Element<'_, Message> = button.into();
@@ -1779,7 +1790,7 @@ impl App {
         Some(match section {
             Section::Status => (self.header(), Look::Padded),
             Section::Controls => (
-                widget::Column::new().spacing(14).push(self.sliders()).push(self.tiles()).into(),
+                widget::Column::new().spacing(if self.prefs.dense { 8 } else { 14 }).push(self.sliders()).push(self.tiles()).into(),
                 Look::Padded,
             ),
             Section::Calendar => (self.calendar_view(), Look::Flush),
@@ -1805,7 +1816,7 @@ impl App {
     /// The popup's parts, in the user's order and columns: on one surface,
     /// or each an island of its own.
     fn main_page(&self) -> Element<'_, Message> {
-        let islands = self.prefs.islands;
+        let (islands, dense) = (self.prefs.islands, self.prefs.dense);
         let fit = self.columns();
         let mut columns: Vec<Vec<Element<'_, Message>>> = (0..fit).map(|_| Vec::new()).collect();
         // The cards rise into place as the popup opens, one after another.
@@ -1817,7 +1828,7 @@ impl App {
                 found = true;
                 // A column past the screen's edge: into the last that fits.
                 let column = &mut columns[self.prefs.column(s).min(fit - 1)];
-                let part = shape(part, islands);
+                let part = shape(part, islands, dense);
                 let drop = since.map_or(0.0, |t| (1.0 - sky::ease(t - column.len() as f32 * 0.05, 0.45)) * 18.0);
                 // Moved where drawn only: the popup keeps its size meanwhile.
                 column.push(if drop > 0.1 { shift(part, drop).into() } else { part });
@@ -1825,17 +1836,17 @@ impl App {
         }
         // Searching: what's typed on top, settings to open under.
         if searching {
-            columns[0].insert(0, shape(self.search_line(), islands));
+            columns[0].insert(0, shape(self.search_line(), islands, dense));
             if let Some(sum) = self.sum_line() {
-                columns[0].insert(1, shape(sum, islands));
+                columns[0].insert(1, shape(sum, islands, dense));
                 found = true;
             }
-            columns[0].extend(self.search_end(found).map(|end| shape(end, islands)));
+            columns[0].extend(self.search_end(found).map(|end| shape(end, islands, dense)));
         }
         columns
             .into_iter()
             .fold(widget::Row::new().spacing(GAP), |row, parts| {
-                row.push(container(stack(parts, islands)).width(Length::Fixed(WIDTH)))
+                row.push(container(stack(parts, islands, dense)).width(Length::Fixed(WIDTH)))
             })
             .into()
     }
@@ -1976,6 +1987,12 @@ impl App {
             }
         }
         lines.join("\n")
+    }
+
+    /// The weather's units: Fahrenheit (with miles and inches), and the
+    /// wind in metres a second.
+    fn units(&self) -> (bool, bool) {
+        (self.prefs.fahrenheit(), self.prefs.wind_ms)
     }
 
     /// The assistants read, without those turned off in the settings.
@@ -2378,10 +2395,10 @@ fn preview() -> Option<String> {
 }
 
 /// A section on its own surface (islands), or as part of the one.
-fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool) -> Element<'a, Message> {
+fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool, dense: bool) -> Element<'a, Message> {
     match (look, islands) {
         (Look::Own, _) => element,
-        (Look::Padded, true) => panel(container(element).padding(14).into(), WIDTH).into(),
+        (Look::Padded, true) => panel(container(element).padding(if dense { 9 } else { 14 }).into(), WIDTH).into(),
         (Look::Padded, false) => element,
         (Look::Flush, true) => panel(element, WIDTH).padding(0).into(),
         (Look::Flush, false) => container(element).width(Length::Fill).class(theme::Container::Card).into(),
@@ -2389,9 +2406,15 @@ fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool) -> El
 }
 
 /// Sections one under the other: apart as islands, or padded on the one surface.
-fn stack<'a>(parts: Vec<Element<'a, Message>>, islands: bool) -> Element<'a, Message> {
-    let column = parts.into_iter().fold(widget::Column::new().spacing(if islands { 8 } else { 14 }), |c, p| c.push(p));
-    if islands { column.into() } else { container(column).padding(14).into() }
+fn stack<'a>(parts: Vec<Element<'a, Message>>, islands: bool, dense: bool) -> Element<'a, Message> {
+    let gap = match (islands, dense) {
+        (true, false) => 8,
+        (true, true) => 4,
+        (false, false) => 14,
+        (false, true) => 8,
+    };
+    let column = parts.into_iter().fold(widget::Column::new().spacing(gap), |c, p| c.push(p));
+    if islands { column.into() } else { container(column).padding(if dense { 9 } else { 14 }).into() }
 }
 
 fn volume_icon(muted: bool, level: f32) -> &'static str {
@@ -2595,7 +2618,11 @@ impl cosmic::Application for App {
         core.set_keyboard_nav(false);
         let mut app = Self {
             core,
-            prefs: Prefs::load(),
+            prefs: {
+                let prefs = Prefs::load();
+                i18n::set_week_start(prefs.week_start);
+                prefs
+            },
             popup: None,
             keyed: false,
             opened: Instant::now(),
@@ -2818,6 +2845,9 @@ impl cosmic::Application for App {
                         app.prefs.calendar_week_column = true;
                     }
                     "left" => app.prefs.usage_left = true,
+                    "weekends" => app.prefs.calendar_weekends = true,
+                    "dense" => app.prefs.dense = true,
+                    "calm" => app.prefs.calm = true,
                     "weather" => {
                         app.prefs.weather_open = true;
                         app.prefs.weather_hourly = true;
@@ -3028,6 +3058,7 @@ impl cosmic::Application for App {
                 let usage_was = self.usage_wanted();
                 let meeting_was = self.meeting_wanted();
                 let old = std::mem::replace(&mut self.prefs, fresh);
+                i18n::set_week_start(self.prefs.week_start);
                 // A tile deleted and a new one made get the same id: the old
                 // one's "on" isn't the new one's.
                 let kept = |c: &crate::config::Custom| old.custom.iter().any(|o| o.id == c.id && o.status == c.status);
@@ -3043,11 +3074,14 @@ impl cosmic::Application for App {
                     self.agenda_read = None;
                     tasks.push(self.load_events());
                     tasks.push(self.update(Message::ReadToday));
-                } else if !old.calendar_agenda {
-                    // Turned to the agenda in the settings.
+                } else if !old.calendar_agenda || old.agenda_days != self.prefs.agenda_days {
+                    // Turned to the agenda in the settings, or to more days of it.
+                    self.agenda_read = None;
                     tasks.push(self.load_agenda());
                 }
-                if old.weather_place != self.prefs.weather_place {
+                if old.weather_place != self.prefs.weather_place || (old.fahrenheit(), old.wind_ms) != self.units() {
+                    // The other places' too: read in the units as they were.
+                    self.weather_others.clear();
                     self.weather = None;
                     tasks.push(self.update(Message::CheckWeather));
                 } else if !wanted && self.weather_wanted() && self.weather.is_none() {
@@ -3158,7 +3192,20 @@ impl cosmic::Application for App {
             Message::Usage(providers) => {
                 self.usage_reading = false;
                 self.usage_at = Some(Instant::now());
+                // A limit nearly used up since the last read, or over.
+                let told: Vec<_> = usage::alerts(&self.usage, &providers)
+                    .into_iter()
+                    .filter(|(name, ..)| self.prefs.usage_alerts && !self.prefs.usage_hidden.iter().any(|hidden| hidden == name))
+                    .map(|(name, window, alert)| {
+                        let body = match alert {
+                            usage::Alert::Near(percent) => format!("{} · {percent:.0}%", T.usage_near),
+                            usage::Alert::Renewed => T.usage_renewed.to_string(),
+                        };
+                        fire(desktop::notify(format!("{name} · {}", window_name(&window)), body))
+                    })
+                    .collect();
                 self.usage = providers;
+                return Task::batch(told);
             }
             Message::UsageRefresh => {
                 self.spun = Some(("usage", Instant::now()));
@@ -3745,7 +3792,7 @@ impl cosmic::Application for App {
                 self.weather_read = Some(Instant::now());
                 self.weather_asked += 1;
                 let asked = self.weather_asked;
-                let (place, language, fahrenheit) = (self.prefs.weather_place.clone(), i18n::language(), i18n::fahrenheit());
+                let (place, language, fahrenheit) = (self.prefs.weather_place.clone(), i18n::language(), self.units());
                 let air = self.air_wanted();
                 return run(async move { Message::Weather(asked, weather::read(place, language, fahrenheit, air).await) });
             }
@@ -3789,7 +3836,7 @@ impl cosmic::Application for App {
                 if self.weather_others.get(&key).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30 * 60)) {
                     return Task::none();
                 }
-                let (language, fahrenheit, air) = (i18n::language(), i18n::fahrenheit(), self.air_wanted());
+                let (language, fahrenheit, air) = (i18n::language(), self.units(), self.air_wanted());
                 return run(async move { Message::OtherWeather(key, weather::read(Some(place), language, fahrenheit, air).await) });
             }
             Message::OtherWeather(key, weather) => {
@@ -4500,6 +4547,8 @@ impl cosmic::Application for App {
                 || (self.usage_reading && self.prefs.sections.contains(&Section::Usage))
             {
                 subs.push(iced::time::every(FAST).map(|_| Message::Frame));
+            } else if self.prefs.calm {
+                // Nothing drifts after what came in.
             } else if self.opened.elapsed() < MOTION {
                 subs.push(iced::time::every(SLOW).map(|_| Message::Frame));
             } else if self.prefs.sections.contains(&Section::Island) && self.media.as_ref().is_some_and(|m| m.playing) {
@@ -4625,13 +4674,18 @@ impl cosmic::Application for App {
         }
         // Each assistant's meter (its session and week) and the session's
         // share; every window and when it starts over, on hover.
-        let read: Vec<&usage::Provider> = self.usage_shown().collect();
+        let mut read: Vec<&usage::Provider> = self.usage_shown().collect();
+        let fullest = self.prefs.usage_panel_fullest;
+        if fullest {
+            // Only the assistant nearest a limit.
+            read = read.into_iter().max_by(|a, b| a.fullest().total_cmp(&b.fullest())).into_iter().collect();
+        }
         if self.usage_wanted() && self.prefs.usage_panel && !read.is_empty() {
             let meters = read.iter().fold(widget::Row::new().spacing(gap), |row, p| {
                 let severe = p.limits.iter().any(|l| l.severe);
                 let (first, second) = p.pair();
                 let meter = icons::meter(self.share(first), self.share(second));
-                let shown = self.share(p.headline().map_or(0.0, |l| l.percent));
+                let shown = self.share(if fullest { p.fullest() } else { p.headline().map_or(0.0, |l| l.percent) });
                 row.push(
                     widget::Row::new()
                         .spacing(4)
@@ -4677,10 +4731,15 @@ impl cosmic::Application for App {
         }
         if self.prefs.clock {
             let date = self.now.date();
+            let seconds = self.prefs.clock_seconds;
             let clock = if horizontal {
-                format!("{}  {}", i18n::short_date(date), i18n::clock(self.now.time()))
+                let time = if seconds { i18n::clock_seconds(self.now.time()) } else { i18n::clock(self.now.time()) };
+                // "Week 49  Dec 2  14:30": each as set.
+                let week = self.prefs.clock_week.then(|| i18n::week(date.iso_week_date().week()));
+                let day = self.prefs.clock_date.then(|| i18n::short_date(date));
+                week.into_iter().chain(day).chain([time]).collect::<Vec<_>>().join("  ")
             } else {
-                self.now.strftime("%H\n%M").to_string()
+                self.now.strftime(if seconds { "%H\n%M\n%S" } else { "%H\n%M" }).to_string()
             };
             icons.push(tip(applet.text(clock).into(), i18n::long_date(date)));
         }

@@ -416,6 +416,24 @@ strings!(
     usage_pace,
     usage_pace_hint,
     usage_antigravity_idle,
+    usage_panel_fullest,
+    usage_alerts,
+    usage_alerts_hint,
+    usage_near,
+    usage_renewed,
+    calendar_weekends,
+    week_start,
+    agenda_days,
+    clock_date,
+    clock_seconds,
+    units,
+    wind_ms,
+    animations_calm,
+    animations_full,
+    remember_open,
+    remember_open_hint,
+    dense,
+    dense_hint,
     air_quality,
     aqi,
     aqi_good,
@@ -507,7 +525,7 @@ fn prefs() -> DateTimeFormatterPreferences {
 fn datetime(date: jiff::civil::Date, time: jiff::civil::Time) -> Option<DateTime<Gregorian>> {
     Some(DateTime {
         date: IcuDate::try_new_gregorian(date.year() as i32, date.month() as u8, date.day() as u8).ok()?,
-        time: Time::try_new(time.hour() as u8, time.minute() as u8, 0, 0).ok()?,
+        time: Time::try_new(time.hour() as u8, time.minute() as u8, time.second() as u8, 0).ok()?,
     })
 }
 
@@ -537,6 +555,17 @@ formatted!(hour_minute, fieldsets::T, {
     fs.time_precision = Some(TimePrecision::Minute);
     fs
 });
+
+formatted!(hour_minute_second, fieldsets::T, {
+    let mut fs = fieldsets::T::medium();
+    fs.time_precision = Some(TimePrecision::Second);
+    fs
+});
+
+/// "14:30:05" or "2:30:05 PM"
+pub fn clock_seconds(time: jiff::civil::Time) -> String {
+    hour_minute_second(jiff::civil::date(2026, 1, 1), time)
+}
 
 /// "Thursday, October 29" or "október 29., csütörtök"
 pub fn long_date(date: jiff::civil::Date) -> String {
@@ -576,9 +605,21 @@ fn first_weekday_of(locale: &Locale) -> i64 {
     WeekInformation::try_new(locale.into()).map(|w| w.first_weekday as i64 - 1).unwrap_or(0)
 }
 
+/// The week's first day as set (0 Monday … 6 Sunday), or -1: the region's.
+static WEEK_START: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// Weeks start on `day` (0 Monday … 6 Sunday) from now on; none: where
+/// the region starts them.
+pub fn set_week_start(day: Option<u8>) {
+    WEEK_START.store(day.map_or(-1, |d| i64::from(d.min(6))), std::sync::atomic::Ordering::Relaxed);
+}
+
 fn first_weekday() -> i64 {
     static FIRST: LazyLock<i64> = LazyLock::new(|| first_weekday_of(&LOCALE));
-    *FIRST
+    match WEEK_START.load(std::sync::atomic::Ordering::Relaxed) {
+        day @ 0..=6 => day,
+        _ => *FIRST,
+    }
 }
 
 /// The interface language's code, as "hu" or "en".
@@ -639,6 +680,18 @@ mod tests {
         assert!(long_in("hu_HU.UTF-8").starts_with("október 29."), "{}", long_in("hu_HU.UTF-8"));
         assert!(long_in("de_DE.UTF-8").contains("29. Oktober"), "{}", long_in("de_DE.UTF-8"));
         assert!(long_in("ja_JP.UTF-8").contains("10月29日"), "{}", long_in("ja_JP.UTF-8"));
+    }
+
+    #[test]
+    fn weeks_start_where_set() {
+        // Thursday 2026-10-29: fourth from Monday, fifth from Sunday.
+        let day = jiff::civil::date(2026, 10, 29);
+        set_week_start(Some(0));
+        assert_eq!(week_offset(day), 3);
+        set_week_start(Some(6));
+        assert_eq!((week_offset(day), weekday_heads().len()), (4, 7));
+        set_week_start(None);
+        assert!(clock_seconds(jiff::civil::time(14, 30, 5, 0)).contains("05"));
     }
 
     #[test]

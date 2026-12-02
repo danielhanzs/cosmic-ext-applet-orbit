@@ -51,9 +51,20 @@ impl App {
                 let selected = day == self.selected;
                 let busy = self.events.as_ref().is_some_and(|e| e.contains_key(&day));
                 let birthday = self.events.as_ref().and_then(|e| e.get(&day)).is_some_and(|e| e.iter().any(|e| e.birthday));
+                let weekend = self.prefs.calendar_weekends && day.weekday().to_monday_zero_offset() >= 5;
                 let mut number = text::body(day.day().to_string());
                 if day == today && !selected {
                     number = number.class(theme::Text::Accent).font(cosmic::font::bold());
+                } else if weekend && !selected {
+                    // Saturdays and Sundays in red, as wall calendars print them.
+                    number = number.class(if other {
+                        theme::Text::Custom(|theme| iced::widget::text::Style {
+                            color: Some(Color::from(theme.cosmic().destructive_color()).scale_alpha(0.4)),
+                            ..Default::default()
+                        })
+                    } else {
+                        theme::Text::Custom(|theme| iced::widget::text::Style { color: Some(theme.cosmic().destructive_color().into()), ..Default::default() })
+                    });
                 } else if other && !selected {
                     number = number.class(theme::Text::Custom(|theme| iced::widget::text::Style {
                         color: Some(Color::from(theme.cosmic().background(false).on).scale_alpha(0.4)),
@@ -82,9 +93,9 @@ impl App {
                 row = row.push(
                     button::custom(cell)
                         .class(if selected { style::picked() } else { style::flat() })
-                        .padding([4, 0])
+                        .padding([if self.prefs.dense { 1 } else { 4 }, 0])
                         .width(Length::Fill)
-                        .height(Length::Fixed(38.0))
+                        .height(Length::Fixed(if self.prefs.dense { 32.0 } else { 38.0 }))
                         .on_press(Message::Day(day)),
                 );
             }
@@ -169,7 +180,7 @@ impl App {
             Some(_) if agenda => {
                 // Shown once read: no "no events" before.
                 if let Some(days) = &self.agenda {
-                    let shown = calendar::agenda(days, today, calendar::AGENDA_DAYS);
+                    let shown = calendar::agenda(days, today, self.prefs.agenda_days());
                     if shown.is_empty() {
                         column = column.push(text::caption(T.no_events_week));
                     }
@@ -470,14 +481,14 @@ impl App {
     /// Seconds the cards have moved for since the popup opened, up to when
     /// they stop (see `MOTION`); none when they don't move.
     pub(super) fn moving(&self) -> Option<f32> {
-        self.prefs.animate.then(|| self.opened.elapsed().min(MOTION).as_secs_f32())
+        (self.prefs.animate && !self.prefs.calm).then(|| self.opened.elapsed().min(MOTION).as_secs_f32())
     }
 
     /// The equalizer's time: unlike the rest's ambient motion it keeps
     /// going while the music does (slower frames after MOTION), so it
     /// never stops mid-beat.
     pub(super) fn beat(&self) -> Option<f32> {
-        self.prefs.animate.then(|| self.opened.elapsed().as_secs_f32())
+        (self.prefs.animate && !self.prefs.calm).then(|| self.opened.elapsed().as_secs_f32())
     }
 
     /// How far the forecast's bars have grown in since it came into view, 0 to 1.
@@ -605,7 +616,7 @@ impl App {
             .padding(12);
             return carousel(widget::Column::new().push(row).push_maybe(dots()).into());
         };
-        let wind = if w.fahrenheit { "mph" } else { "km/h" };
+        let wind = w.wind_unit();
         let mut line = vec![w.place.clone()];
         // Near sunrise or sunset, how long till it.
         if let Some((rising, minutes)) = weather::countdown(self.place_now(w, read), &w.days) {
@@ -775,7 +786,7 @@ impl App {
                 label,
                 self.weather_icon(condition, day, 22.0, None, i as f32 * 0.4),
                 self.degrees(temperature),
-                written(measure, figure(measure, std::slice::from_ref(h)), w.fahrenheit),
+                written(measure, figure(measure, std::slice::from_ref(h)), w),
                 i == 0,
             ));
             let end = h.at.saturating_add(jiff::Span::new().hours(1));
@@ -907,7 +918,7 @@ impl App {
                 cell = cell.push(text::body(self.degrees(first.temperature)).wrapping(iced::widget::text::Wrapping::None));
             }
             if measure != Measure::Off {
-                cell = cell.push(text::caption(written(measure, figure(measure, group), w.fahrenheit)).wrapping(iced::widget::text::Wrapping::None));
+                cell = cell.push(text::caption(written(measure, figure(measure, group), w)).wrapping(iced::widget::text::Wrapping::None));
             }
             labels = labels.push(cell);
         }
@@ -957,7 +968,7 @@ impl App {
                 let v = value(d);
                 row = row
                     .push(track(0, portion(v), |theme| Color::from(theme.cosmic().accent_color()).into(), None, grow))
-                    .push(text::body(written_always(measure, v, w.fahrenheit)).width(Length::Fixed(64.0)).align_x(Alignment::End));
+                    .push(text::body(written_always(measure, v, w)).width(Length::Fixed(64.0)).align_x(Alignment::End));
             }
             // Today set apart, faintly.
             let today_row = d.date == today;
@@ -1169,7 +1180,7 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fixed(32.0));
         let (used, total) = self.sample.map_or((0, 1), |s| s.memory);
-        let (s, fahrenheit) = (self.sensors, crate::i18n::fahrenheit());
+        let (s, fahrenheit) = (self.sensors, self.prefs.fahrenheit());
         // "12% · 66 °C": the load, and the heat where it's known.
         let busy = |load: f32, temp: Option<f32>| {
             let mut value = format!("{:.0}%", load * 100.0 * grow);
@@ -2062,19 +2073,19 @@ fn figure(measure: Measure, hours: &[weather::Hour]) -> f64 {
 }
 
 /// A figure written out, or nothing when there's no rain to speak of.
-fn written(measure: Measure, value: f64, fahrenheit: bool) -> String {
+fn written(measure: Measure, value: f64, w: &Weather) -> String {
     match measure {
         Measure::Chance if value.round() < 1.0 => String::new(),
         Measure::Amount if value < 0.05 => String::new(),
-        _ => written_always(measure, value, fahrenheit),
+        _ => written_always(measure, value, w),
     }
 }
 
-fn written_always(measure: Measure, value: f64, fahrenheit: bool) -> String {
+fn written_always(measure: Measure, value: f64, w: &Weather) -> String {
     match measure {
         Measure::Chance | Measure::Humidity => format!("{value:.0}%"),
-        Measure::Amount => format!("{value:.1} {}", if fahrenheit { "in" } else { "mm" }),
-        Measure::Wind => format!("{value:.0} {}", if fahrenheit { "mph" } else { "km/h" }),
+        Measure::Amount => format!("{value:.1} {}", if w.fahrenheit { "in" } else { "mm" }),
+        Measure::Wind => format!("{value:.0} {}", w.wind_unit()),
         Measure::Uv => format!("UV {value:.0}"),
         Measure::Off | Measure::Temperature => String::new(),
     }

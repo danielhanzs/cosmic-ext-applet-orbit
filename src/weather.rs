@@ -22,6 +22,8 @@ pub struct Weather {
     /// The next 48 hours, from this one.
     pub hours: Vec<Hour>,
     pub fahrenheit: bool,
+    /// The wind in metres a second, not kilometres (or miles) an hour.
+    pub ms: bool,
     /// The place's time now, to a quarter hour.
     pub at: civil::DateTime,
     /// The place's offset from UTC, for its time to the minute.
@@ -208,12 +210,27 @@ pub async fn search(query: String, language: String) -> Vec<Place> {
 
 /// The weather at `place`, or, without one, at the time zone's city;
 /// with `air`, its air quality and pollen too.
-pub async fn read(place: Option<Place>, language: String, fahrenheit: bool, air: bool) -> Option<Weather> {
+impl Weather {
+    /// What its wind is measured in.
+    pub fn wind_unit(&self) -> &'static str {
+        match (self.fahrenheit, self.ms) {
+            (true, _) => "mph",
+            (false, true) => "m/s",
+            (false, false) => "km/h",
+        }
+    }
+}
+
+pub async fn read(place: Option<Place>, language: String, (fahrenheit, ms): (bool, bool), air: bool) -> Option<Weather> {
     let place = match place {
         Some(place) => place,
         None => search(time_zone_city()?, language).await.into_iter().next()?,
     };
-    let units = if fahrenheit { "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch" } else { "" };
+    let units = match (fahrenheit, ms) {
+        (true, _) => "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch",
+        (false, true) => "&wind_speed_unit=ms",
+        (false, false) => "",
+    };
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}\
          &current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m,uv_index\
@@ -225,7 +242,7 @@ pub async fn read(place: Option<Place>, language: String, fahrenheit: bool, air:
     );
     let air = async { if air { crate::air::read(&place).await } else { None } };
     let (data, air) = futures::join!(fetch(&url), air);
-    Some(Weather { air, ..parse(&data?, &place.name, fahrenheit)? })
+    Some(Weather { air, ms: ms && !fahrenheit, ..parse(&data?, &place.name, fahrenheit)? })
 }
 
 /// Today's sunrise or sunset within two hours of `at`: whether it's the
@@ -328,6 +345,7 @@ fn parse(data: &Value, place: &str, fahrenheit: bool) -> Option<Weather> {
         days,
         hours,
         fahrenheit,
+        ms: false,
         at,
         offset: data["utc_offset_seconds"].as_i64().and_then(|s| jiff::tz::Offset::from_seconds(s as i32).ok()),
         quarters,

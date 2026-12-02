@@ -146,6 +146,7 @@ mod tests {
                 })
                 .collect(),
             fahrenheit: false,
+            ms: false,
             at: at(11, 30),
             offset: None,
             quarters: quarters

@@ -14,6 +14,16 @@ pub enum Layout {
     Fullscreen,
 }
 
+/// What degrees, speeds and amounts are written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Units {
+    /// As the region writes them.
+    #[default]
+    Auto,
+    Metric,
+    Imperial,
+}
+
 /// The gap between the icons on the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Spacing {
@@ -392,6 +402,30 @@ pub struct Prefs {
     pub usage_pace: bool,
     /// Assistants (their names) the usage card and panel leave out.
     pub usage_hidden: Vec<String>,
+    /// On the panel, only the assistant nearest a limit.
+    pub usage_panel_fullest: bool,
+    /// A notification as a limit is nearly used up, and as it starts over.
+    pub usage_alerts: bool,
+    /// Saturdays and Sundays in a color of their own in the month.
+    pub calendar_weekends: bool,
+    /// The week's first day (0 Monday … 6 Sunday); none: the region's.
+    pub week_start: Option<u8>,
+    /// Days the agenda looks ahead, today with them.
+    pub agenda_days: u8,
+    /// The panel's clock: with the date, the seconds, the week of the year.
+    pub clock_date: bool,
+    pub clock_seconds: bool,
+    pub clock_week: bool,
+    pub units: Units,
+    /// The wind in metres a second (with metric units).
+    pub wind_ms: bool,
+    /// With `animate`: only what answers a press or an opening moves, for
+    /// a moment; nothing drifts after (the sky, the month's picture).
+    pub calm: bool,
+    /// The cards stay open or folded as they were left; off: all start folded.
+    pub remember_open: bool,
+    /// Less room between the cards and in them.
+    pub dense: bool,
     pub weather_hours: u8,
     pub weather_style: HourStyle,
     /// Under each hour, or each label of the bar.
@@ -489,6 +523,19 @@ impl Default for Prefs {
             usage_left: false,
             usage_pace: true,
             usage_hidden: Vec::new(),
+            usage_panel_fullest: false,
+            usage_alerts: false,
+            calendar_weekends: false,
+            week_start: None,
+            agenda_days: 7,
+            clock_date: true,
+            clock_seconds: false,
+            clock_week: false,
+            units: Units::Auto,
+            wind_ms: false,
+            calm: false,
+            remember_open: true,
+            dense: false,
             weather_hours: 24,
             weather_style: HourStyle::Bar,
             weather_hour_measure: Measure::Chance,
@@ -604,6 +651,21 @@ impl Prefs {
             }
         }
         prefs
+    }
+
+    /// Whether temperatures are written in Fahrenheit (and with them
+    /// miles and inches): as set, or as the region does.
+    pub fn fahrenheit(&self) -> bool {
+        match self.units {
+            Units::Auto => crate::i18n::fahrenheit(),
+            Units::Metric => false,
+            Units::Imperial => true,
+        }
+    }
+
+    /// Days the agenda shows, today first.
+    pub fn agenda_days(&self) -> i8 {
+        self.agenda_days.clamp(1, 31) as i8
     }
 
     pub fn columns(&self) -> usize {

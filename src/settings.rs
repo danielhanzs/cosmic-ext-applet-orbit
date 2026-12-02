@@ -324,12 +324,25 @@ impl Settings {
         let p = &self.prefs;
         let opens = settings::section()
             .add(widget::Column::new().spacing(10).push(text::body(T.layout)).push(self.layout_cards()))
+            .add(settings::item::builder(T.animations).description(T.animations_hint).flex_control(segments(
+                vec![(0u8, T.off), (1, T.animations_calm), (2, T.animations_full)],
+                match (p.animate, p.calm) {
+                    (false, _) => 0,
+                    (true, true) => 1,
+                    (true, false) => 2,
+                },
+                |p, v| {
+                    p.animate = v > 0;
+                    p.calm = v == 1;
+                },
+            )))
+            .add(settings::item::builder(T.sounds).description(T.sounds_hint).control(switch(p.sounds, |p, on| p.sounds = on)))
             .add(
-                settings::item::builder(T.animations)
-                    .description(T.animations_hint)
-                    .control(switch(p.animate, |p, on| p.animate = on)),
+                settings::item::builder(T.remember_open)
+                    .description(T.remember_open_hint)
+                    .control(switch(p.remember_open, |p, on| p.remember_open = on)),
             )
-            .add(settings::item::builder(T.sounds).description(T.sounds_hint).control(switch(p.sounds, |p, on| p.sounds = on)));
+            .add(settings::item::builder(T.dense).description(T.dense_hint).control(switch(p.dense, |p, on| p.dense = on)));
         // What these do is in sight just below: the layout, as it would be.
         let layout = settings::section()
             .title(T.cards)
@@ -503,6 +516,11 @@ impl Settings {
                 ),
             ));
         }
+        let clock = settings::section()
+            .title(T.clock)
+            .add(settings::item(T.clock_date, switch(p.clock_date, |p, on| p.clock_date = on)))
+            .add(settings::item(T.clock_seconds, switch(p.clock_seconds, |p, on| p.clock_seconds = on)))
+            .add(settings::item(T.calendar_week, switch(p.clock_week, |p, on| p.clock_week = on)));
         settings::view_column(vec![
             self.panel_preview(),
             settings::section()
@@ -536,6 +554,7 @@ impl Settings {
                     )
                 }))
                 .into(),
+            clock.into(),
             settings::section()
                 .title(T.icons)
                 .add(settings::item::builder(T.panel_icons).description(T.panel_icons_hint).flex_control(segments(
@@ -945,6 +964,12 @@ impl Settings {
                         .add(settings::item(T.calendar_week, switch(self.prefs.calendar_week, |p, on| p.calendar_week = on)))
                         .add(settings::item(T.calendar_year_day, switch(self.prefs.calendar_year_day, |p, on| p.calendar_year_day = on)))
                         .add(settings::item(T.calendar_week_column, switch(self.prefs.calendar_week_column, |p, on| p.calendar_week_column = on)))
+                        .add(settings::item(T.calendar_weekends, switch(self.prefs.calendar_weekends, |p, on| p.calendar_weekends = on)))
+                        .add(settings::item::builder(T.week_start).flex_control(segments(week_starts(), self.prefs.week_start, |p, v| p.week_start = v)))
+                        .add(settings::item(
+                            T.agenda_days,
+                            segments(vec![(7u8, "7"), (14, "14"), (30, "30")], self.prefs.agenda_days, |p, v| p.agenda_days = v),
+                        ))
                         .into(),
                 );
                 column.push(self.calendar_list());
@@ -1329,6 +1354,7 @@ impl Settings {
 
     /// The weather card's: where, what its line says, the hours and the days.
     fn weather(&self) -> Vec<Element<'_, Message>> {
+        use crate::config::Units;
         let p = &self.prefs;
         let mut place = settings::section().title(T.city).add(
             widget::text_input(T.city_auto, self.city_input.as_str())
@@ -1457,7 +1483,13 @@ impl Settings {
                 }),
             ));
         }
-        vec![place.into(), more.into(), details.into(), hours.into(), days.into(), look.into(), air.into()]
+        let units = settings::section()
+            .add(settings::item(
+                T.units,
+                segments(vec![(Units::Auto, T.automatic), (Units::Metric, "°C"), (Units::Imperial, "°F")], p.units, |p, v| p.units = v),
+            ))
+            .add(settings::item(T.wind_ms, switch(p.wind_ms, |p, on| p.wind_ms = on)));
+        vec![place.into(), more.into(), units.into(), details.into(), hours.into(), days.into(), look.into(), air.into()]
     }
 
     /// The clocks card's: other places' time zones.
@@ -1521,6 +1553,12 @@ impl Settings {
                     }
                 }),
             ))
+            .add(settings::item(T.usage_panel_fullest, switch(p.usage_panel_fullest, |p, on| p.usage_panel_fullest = on)))
+            .add(
+                settings::item::builder(T.usage_alerts)
+                    .description(T.usage_alerts_hint)
+                    .control(switch(p.usage_alerts, |p, on| p.usage_alerts = on)),
+            )
             .add(settings::item(T.usage_left, switch(p.usage_left, |p, on| p.usage_left = on)))
             .add(
                 settings::item::builder(T.usage_pace)
@@ -2372,6 +2410,16 @@ impl Settings {
 
 fn read_calendars() -> app::Task<Message> {
     Task::perform(crate::calendar::calendars(), |found| cosmic::Action::App(Message::Calendars(found)))
+}
+
+/// Where a week can start: as the region does, or on a Monday, a Saturday
+/// or a Sunday, named as the calendar's heads name them.
+fn week_starts() -> Vec<(Option<u8>, &'static str)> {
+    // 2024-01-01 was a Monday. Named once, kept for the window's life.
+    static NAMES: std::sync::LazyLock<[&'static str; 3]> = std::sync::LazyLock::new(|| {
+        [1, 6, 7].map(|day| &*Box::leak(crate::i18n::weekday_short(jiff::civil::date(2024, 1, day)).into_boxed_str()))
+    });
+    vec![(None, T.automatic), (Some(0), NAMES[0]), (Some(5), NAMES[1]), (Some(6), NAMES[2])]
 }
 
 /// "#rrggbb" as a color.

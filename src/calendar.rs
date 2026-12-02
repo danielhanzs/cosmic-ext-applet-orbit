@@ -92,8 +92,9 @@ pub async fn month(first: civil::Date) -> Option<HashMap<civil::Date, Vec<Event>
     range(first, first.days_in_month()).await
 }
 
-/// Days the agenda shows, today first.
-pub const AGENDA_DAYS: i8 = 7;
+/// Days the agenda shows, today first, unless set otherwise.
+#[cfg(test)]
+const AGENDA_DAYS: i8 = 7;
 
 /// Each day's events of `days` days from `from`, across months; None: no
 /// calendar service on the system.
