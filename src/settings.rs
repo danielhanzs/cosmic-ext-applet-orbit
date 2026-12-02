@@ -1586,7 +1586,7 @@ impl Settings {
             provider
                 .limits
                 .iter()
-                .map(|l| format!("{} {:.0}%", crate::app::window_name(&l.window), l.percent))
+                .map(|l| format!("{} {:.0}%", crate::app::window_name(&l.window), if p.usage_left { 100.0 - l.percent } else { l.percent }))
                 .collect::<Vec<_>>()
                 .join(" · ")
         };

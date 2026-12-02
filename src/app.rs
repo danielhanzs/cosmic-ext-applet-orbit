@@ -335,6 +335,8 @@ pub struct App {
     /// and whether a read runs.
     usage: Vec<usage::Provider>,
     usage_at: Option<Instant>,
+    /// The windows told to be nearly used up, till they start over.
+    usage_told: Vec<(&'static str, usage::Window)>,
     usage_reading: bool,
     /// Their last day as read (None: not loaded yet), and as each one's
     /// curve is drawn.
@@ -2719,6 +2721,7 @@ impl cosmic::Application for App {
             docker_busy: Vec::new(),
             usage: Vec::new(),
             usage_at: None,
+            usage_told: Vec::new(),
             usage_reading: false,
             usage_history: None,
             usage_curves: Vec::new(),
@@ -3252,13 +3255,16 @@ impl cosmic::Application for App {
             Message::Usage(providers) => {
                 self.usage_reading = false;
                 self.usage_at = Some(Instant::now());
-                // A limit nearly used up since the last read, or over.
-                let told: Vec<_> = usage::alerts(&self.usage, &providers)
+                // A limit nearly used up since the last read, or over; the
+                // share as the card has it, used or left.
+                let left = self.prefs.usage_left;
+                let share = |used: f32| if left { 100.0 - used } else { used };
+                let told: Vec<_> = usage::alerts(&self.usage, &providers, &mut self.usage_told)
                     .into_iter()
                     .filter(|(name, ..)| self.prefs.usage_alerts && !self.prefs.usage_hidden.iter().any(|hidden| hidden == name))
                     .map(|(name, window, alert)| {
                         let body = match alert {
-                            usage::Alert::Near(percent) => format!("{} · {percent:.0}%", T.usage_near),
+                            usage::Alert::Near(percent) => format!("{} · {:.0}%", T.usage_near, share(percent)),
                             usage::Alert::Renewed => T.usage_renewed.to_string(),
                         };
                         fire(desktop::notify(format!("{name} · {}", window_name(&window)), body))

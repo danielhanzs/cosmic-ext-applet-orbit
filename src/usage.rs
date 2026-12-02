@@ -132,16 +132,30 @@ pub enum Alert {
 
 /// What changed from one read to the next that's worth a notification:
 /// each (assistant, window) that got near its limit, or got out of it.
-pub fn alerts(old: &[Provider], new: &[Provider]) -> Vec<(&'static str, Window, Alert)> {
+pub fn alerts(old: &[Provider], new: &[Provider], told: &mut Vec<(&'static str, Window)>) -> Vec<(&'static str, Window, Alert)> {
     let mut found = Vec::new();
     for p in new {
-        // An assistant not read before (just started): nothing to compare.
-        let Some(before) = old.iter().find(|o| o.name == p.name) else { continue };
+        // An assistant not read before (just started): nothing to tell,
+        // only what's near already to remember as told.
+        if !old.iter().any(|o| o.name == p.name) {
+            told.retain(|(name, _)| *name != p.name);
+            told.extend(p.limits.iter().filter(|l| l.severe).map(|l| (p.name, l.window.clone())));
+            continue;
+        }
         for limit in &p.limits {
-            let was = before.limits.iter().find(|l| l.window == limit.window).is_some_and(|l| l.severe);
-            match (was, limit.severe) {
-                (false, true) => found.push((p.name, limit.window.clone(), Alert::Near(limit.percent))),
-                (true, false) => found.push((p.name, limit.window.clone(), Alert::Renewed)),
+            let key = (p.name, limit.window.clone());
+            let at = told.iter().position(|k| *k == key);
+            match at {
+                None if limit.severe => {
+                    told.push(key);
+                    found.push((p.name, limit.window.clone(), Alert::Near(limit.percent)));
+                }
+                // Started over only well below: readings around the line
+                // (several sessions each telling its own) say nothing.
+                Some(at) if limit.percent < 50.0 => {
+                    told.remove(at);
+                    found.push((p.name, limit.window.clone(), Alert::Renewed));
+                }
                 _ => {}
             }
         }
@@ -595,13 +609,19 @@ mod tests {
             ],
         };
         let before = [read("Claude", 80.0, 95.0)];
-        // The session got near; the week, near before, isn't told again.
-        assert_eq!(alerts(&before, &[read("Claude", 92.0, 96.0)]), [("Claude", Window::Session, Alert::Near(92.0))]);
-        assert_eq!(alerts(&before, &[read("Claude", 85.0, 0.0)]), [("Claude", Window::Weekly, Alert::Renewed)]);
-        assert_eq!(read("Claude", 85.0, 40.0).fullest(), 85.0);
         // First read, or an assistant new since: quiet.
-        assert!(alerts(&[], &[read("Claude", 99.0, 99.0)]).is_empty());
-        assert!(alerts(&before, &[read("Codex", 99.0, 99.0)]).is_empty());
+        let mut told = Vec::new();
+        assert!(alerts(&[], &before, &mut told).is_empty());
+        assert!(alerts(&before, &[read("Codex", 99.0, 99.0)], &mut told).is_empty());
+        // The session got near; the week, near before, isn't told again.
+        assert_eq!(alerts(&before, &[read("Claude", 92.0, 96.0)], &mut told), [("Claude", Window::Session, Alert::Near(92.0))]);
+        // Readings around the line: neither started over nor near anew.
+        assert!(alerts(&before, &[read("Claude", 89.0, 96.0)], &mut told).is_empty());
+        assert!(alerts(&before, &[read("Claude", 91.0, 96.0)], &mut told).is_empty());
+        assert_eq!(alerts(&before, &[read("Claude", 85.0, 0.0)], &mut told), [("Claude", Window::Weekly, Alert::Renewed)]);
+        assert_eq!(alerts(&before, &[read("Claude", 0.0, 0.0)], &mut told), [("Claude", Window::Session, Alert::Renewed)]);
+        assert_eq!(alerts(&before, &[read("Claude", 95.0, 0.0)], &mut told), [("Claude", Window::Session, Alert::Near(95.0))]);
+        assert_eq!(read("Claude", 85.0, 40.0).fullest(), 85.0);
     }
 
     #[test]
