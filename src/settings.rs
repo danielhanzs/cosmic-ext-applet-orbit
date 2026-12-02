@@ -169,6 +169,20 @@ pub enum Message {
     SaveScript,
     DeleteScript,
     CancelScript,
+    /// All the settings written to a file the user picks, or read from
+    /// one; then the file's name (none: cancelled), with what it held.
+    Export,
+    Exported(Result<Option<String>, String>),
+    Import,
+    Imported(Result<Option<(String, String)>, String>),
+    /// A read file's commands seen: imported with them (true), or its
+    /// settings only; or not at all.
+    ImportConfirm(bool),
+    ImportCancel,
+    /// What's typed in the header's search field; a setting found picked,
+    /// by its place in `INDEX`.
+    Search(String),
+    Found(usize),
     /// Orbit's icon on the About page clicked.
     Moon,
     /// Drawn again: the moon moved, a check mark went back.
@@ -185,6 +199,16 @@ pub type ScriptField = fn(&mut ScriptCard) -> &mut String;
 pub enum Drop {
     Card(Section),
     End(usize),
+}
+
+/// A settings file read, waiting to be imported: what it's called, what
+/// it holds, and what of it would run here (see `config::commands`).
+struct Importing {
+    file: String,
+    prefs: Prefs,
+    tiles: Vec<Custom>,
+    scripts: Vec<ScriptCard>,
+    commands: Vec<(String, String)>,
 }
 
 pub struct Settings {
@@ -229,6 +253,16 @@ pub struct Settings {
     /// (id 0: a new one).
     scripts: Vec<ScriptCard>,
     script_form: Option<ScriptCard>,
+    /// The settings' file last written or read, or what went wrong with it.
+    transfer: Option<Result<String, String>>,
+    /// A file read that has commands: nothing of it written until the
+    /// user, shown them, says so.
+    importing: Option<Importing>,
+    /// What's searched for, and the settings found (their places in
+    /// `INDEX`): listed in place of the page while there's something typed.
+    search: String,
+    search_id: widget::Id,
+    found: Vec<usize>,
     /// What was copied last, and when: its button shows a check mark.
     copied: Option<(String, std::time::Instant)>,
     /// Clicks on the About page's icon; when its moon set off round it.
@@ -1690,6 +1724,31 @@ impl Settings {
         vec![show.into(), sources.into()]
     }
 
+    /// The settings found: each by its name, the page it's on under it; a
+    /// click goes there.
+    fn search_results(&self) -> Element<'_, Message> {
+        if self.found.is_empty() {
+            return text::caption(T.no_matches).into();
+        }
+        let mut section = settings::section();
+        for &at in &self.found {
+            let Some(&(label, _, page, sub)) = INDEX.get(at) else { continue };
+            let place = match sub {
+                Some(Sub::Card(section)) => section_name(section),
+                Some(Sub::AddCards) => T.add_cards,
+                None => page.title(),
+            };
+            let row = settings::item::builder(label).description(place).control(icon::from_name("go-next-symbolic").size(16));
+            section = section.add(widget::list::button(row).on_press(Message::Found(at)));
+        }
+        section.into()
+    }
+
+    fn end_search(&mut self) {
+        self.search.clear();
+        self.found.clear();
+    }
+
     fn about(&self) -> Element<'_, Message> {
         let link = |label: &'static str| {
             settings::item_row(vec![
@@ -1708,6 +1767,51 @@ impl Settings {
                 widget::list::button(link(label))
                     .on_press(Message::OpenUrl(url)),
             );
+        }
+        // The settings as a file, out and in; under the buttons the file
+        // it was, or why not.
+        let mut transfer = widget::Column::new()
+            .spacing(8)
+            .push(
+                widget::Row::new()
+                    .spacing(8)
+                    .push(button::standard(T.export_settings).on_press(Message::Export))
+                    .push(button::standard(T.import_settings).on_press(Message::Import))
+                    // A narrow window: one under the other.
+                    .wrap(),
+            )
+            .push(text::caption(T.settings_file_hint));
+        // A file with commands: all of them, before anything is imported.
+        if let Some(importing) = &self.importing {
+            let mut commands = widget::Column::new().spacing(8);
+            for (name, command) in &importing.commands {
+                // Whole, however long: what's cut off could hide what it does.
+                let command = text::caption(command.as_str()).font(iced::Font::MONOSPACE).wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+                commands = commands.push(widget::Column::new().push(text::body(name.as_str())).push(command));
+            }
+            transfer = transfer
+                .push(text::body(T.import_commands))
+                .push(widget::container(widget::scrollable(commands.width(Length::Fill))).max_height(260))
+                .push(
+                    widget::Row::new()
+                        .spacing(8)
+                        .push(button::standard(T.import_prefs_only).on_press(Message::ImportConfirm(false)))
+                        .push(button::destructive(T.import_all).on_press(Message::ImportConfirm(true)))
+                        .push(button::text(T.cancel).on_press(Message::ImportCancel))
+                        .wrap(),
+                );
+        }
+        match &self.transfer {
+            Some(Ok(file)) => {
+                let done = widget::Row::new().spacing(6).align_y(Alignment::Center);
+                transfer = transfer.push(done.push(icon::from_name("object-select-symbolic").size(14)).push(text::caption(file.as_str())));
+            }
+            Some(Err(err)) => {
+                transfer = transfer.push(widget::container(text::caption(err.as_str())).class(cosmic::theme::Container::custom(|theme| {
+                    iced::widget::container::Style { text_color: Some(theme.cosmic().destructive_color().into()), ..Default::default() }
+                })));
+            }
+            None => {}
         }
         let mut support = settings::section().title(T.support);
         for (name, url) in SUPPORT {
@@ -1732,6 +1836,7 @@ impl Settings {
                 .add(settings::item(T.license, text::body("GPL-3.0")))
                 .into(),
             section.into(),
+            settings::section().add(transfer).into(),
             support.into(),
             text::caption(T.trademark).into(),
         ])
@@ -1793,6 +1898,11 @@ impl Application for Settings {
             custom_form: None,
             scripts: crate::config::load_scripts(),
             script_form: None,
+            transfer: None,
+            importing: None,
+            search: String::new(),
+            search_id: widget::Id::unique(),
+            found: Vec::new(),
             copied: None,
             taps: flourish::Taps::default(),
             orbiting: None,
@@ -1820,6 +1930,23 @@ impl Application for Settings {
         (settings, Task::batch([title_task, probe_task, suggestions, kdeconnect, read_calendars()]))
     }
 
+    /// The search, in the header as COSMIC Settings has it.
+    fn header_start(&self) -> Vec<Element<'_, Message>> {
+        vec![
+            widget::search_input(T.search, self.search.as_str())
+                .width(Length::Fixed(200.0))
+                .id(self.search_id.clone())
+                .on_input(Message::Search)
+                .on_clear(Message::Search(String::new()))
+                .into(),
+        ]
+    }
+
+    /// Ctrl+F: into the search field.
+    fn on_search(&mut self) -> app::Task<Message> {
+        widget::text_input::focus(self.search_id.clone())
+    }
+
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         // A preview's screenshot is the page alone: the side may be under
         // another window, which mustn't end up in it.
@@ -1830,6 +1957,7 @@ impl Application for Settings {
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> app::Task<Message> {
+        self.end_search();
         self.nav.activate(id);
         self.sub = None;
         self.drag = None;
@@ -1841,6 +1969,7 @@ impl Application for Settings {
     fn dbus_activation(&mut self, msg: cosmic::dbus_activation::Message) -> app::Task<Message> {
         let mut tasks = Vec::new();
         if let cosmic::dbus_activation::Details::ActivateAction { action, .. } = &msg.msg {
+            self.end_search();
             self.open_card(action);
             self.drag = None;
             self.drag_over = None;
@@ -1993,6 +2122,84 @@ impl Application for Settings {
                 }
             }
             Message::CancelScript => self.script_form = None,
+            Message::Export => {
+                let text = crate::config::export(&Prefs::load_shared(), &crate::config::load_custom(), &crate::config::load_scripts());
+                let write = async move {
+                    let Some(path) = pick_file(true).await? else { return Ok(None) };
+                    tokio::fs::write(&path, text).await.map_err(|err| err.to_string())?;
+                    Ok(Some(file_shown(&path)))
+                };
+                return Task::perform(write, |written| cosmic::Action::App(Message::Exported(written)));
+            }
+            Message::Exported(written) => self.transfer = written.transpose(),
+            Message::Import => {
+                let read = async {
+                    let Some(path) = pick_file(false).await? else { return Ok(None) };
+                    // Not text at all: no settings of Orbit's either.
+                    let text = tokio::fs::read_to_string(&path).await.map_err(|_| T.import_failed.to_string())?;
+                    Ok(Some((file_shown(&path), text)))
+                };
+                return Task::perform(read, |read| cosmic::Action::App(Message::Imported(read)));
+            }
+            // Read, nothing written yet: a file with commands waits for
+            // the user to see them.
+            Message::Imported(Ok(Some((file, text)))) => match crate::config::import(&text) {
+                Ok((prefs, tiles, scripts)) => {
+                    let commands = crate::config::commands(&tiles, &scripts);
+                    let straight = commands.is_empty();
+                    self.transfer = None;
+                    self.importing = Some(Importing { file, prefs, tiles, scripts, commands });
+                    if straight {
+                        return self.update(Message::ImportConfirm(true));
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!("{file} doesn't import: {err}");
+                    self.importing = None;
+                    self.transfer = Some(Err(T.import_failed.to_string()));
+                }
+            },
+            Message::ImportCancel => self.importing = None,
+            Message::ImportConfirm(all) => {
+                let Some(Importing { file, prefs, tiles, scripts, .. }) = self.importing.take() else { return Task::none() };
+                match crate::config::replace(prefs, all.then_some((tiles.as_slice(), scripts.as_slice()))) {
+                    // The window's own state: as saved now.
+                    Ok(()) => {
+                        self.transfer = Some(Ok(file));
+                        self.custom_form = None;
+                        self.script_form = None;
+                        self.scene_form = None;
+                        self.prefs = Prefs::load_shared();
+                        self.custom = crate::config::load_custom();
+                        self.scripts = crate::config::load_scripts();
+                        self.city_input = self.prefs.weather_place.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                    }
+                    Err(err) => self.transfer = Some(Err(err)),
+                }
+            }
+            Message::Imported(read) => self.transfer = read.err().map(Err),
+            Message::Search(text) => {
+                self.found = find(&text, &INDEX);
+                self.search = text;
+                return self.scroll_top();
+            }
+            Message::Found(at) => {
+                let Some(&(_, _, page, sub)) = INDEX.get(at) else { return Task::none() };
+                self.end_search();
+                let side = self.nav.iter().find(|id| self.nav.data::<Page>(*id) == Some(&page));
+                if let Some(id) = side {
+                    self.nav.activate(id);
+                }
+                // The page under it as a click on its row opens it, with
+                // what it reads then.
+                self.sub = None;
+                self.drag = None;
+                self.drag_over = None;
+                return match sub {
+                    Some(sub) => self.update(Message::Sub(Some(sub))),
+                    None => self.scroll_top(),
+                };
+            }
             Message::Suggestions(found) => self.suggestions = found,
             Message::KdeConnect(found) => self.kdeconnect = found,
             Message::Calendars(found) => self.calendars = found,
@@ -2201,6 +2408,16 @@ impl Application for Settings {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut changes = crate::config::prefs_changes().map(|()| Message::Reload);
+        // Esc ends a search, the field in focus (it takes the key) or not.
+        if !self.search.is_empty() {
+            let escape = iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape), .. }) => {
+                    Some(Message::Search(String::new()))
+                }
+                _ => None,
+            });
+            changes = Subscription::batch([changes, escape]);
+        }
         if self.orbiting.is_some_and(|at| at.elapsed() < flourish::ORBIT) {
             changes = Subscription::batch([changes, iced::time::every(std::time::Duration::from_millis(16)).map(|_| Message::Frame)]);
         }
@@ -2234,6 +2451,8 @@ impl Application for Settings {
         // A page under this one (a card's, from Popup or from Panel for the
         // weather's place) has its own heading, with the way back.
         let column = match self.sub {
+            // Searching: what's found, in the page's place.
+            _ if !self.search.trim().is_empty() => column.push(self.search_results()),
             Some(sub) => column.push(self.sub_page(sub)),
             None => {
                 let page = self.page();
@@ -2293,6 +2512,168 @@ fn copyable(code: String, copied: Option<&(String, std::time::Instant)>) -> Elem
         .push(code_box)
         .push(tip(button::icon(icon::from_name(copy)).on_press(Message::Copy(code)), T.copy, widget::tooltip::Position::Top))
         .into()
+}
+
+// ---------------------------------------------------------------- search
+//
+// THE SEARCH'S INDEX. Every row of every page: its label, its description
+// where it has one, the page at the side and the page under that. A row
+// added to a page is added here too, under its page's heading.
+
+/// A setting, for the search: (label, description, page, page under it).
+type Setting = (&'static str, Option<&'static str>, Page, Option<Sub>);
+
+static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
+    let card = |section| Some(Sub::Card(section));
+    let (weather, calendar, usage) = (card(Section::Weather), card(Section::Calendar), card(Section::Usage));
+    let mut index = vec![
+        // ---- Popup
+        (T.layout, None, Page::Popup, None),
+        (T.animations, Some(T.animations_hint), Page::Popup, None),
+        (T.sounds, Some(T.sounds_hint), Page::Popup, None),
+        (T.remember_open, Some(T.remember_open_hint), Page::Popup, None),
+        (T.dense, Some(T.dense_hint), Page::Popup, None),
+        (T.columns, Some(T.columns_hint), Page::Popup, None),
+        (T.islands, None, Page::Popup, None),
+        (T.cards, Some(T.cards_drag_hint), Page::Popup, None),
+        // ---- Popup > Add cards
+        (T.add_cards, None, Page::Popup, Some(Sub::AddCards)),
+        (T.script_cards, Some(T.script_cards_hint), Page::Popup, Some(Sub::AddCards)),
+        // ---- Tiles
+        (T.tile_style, None, Page::Tiles, None),
+        (T.tiles, Some(T.edit_hint), Page::Tiles, None),
+        (T.your_tiles, Some(T.your_tiles_hint), Page::Tiles, None),
+        (T.scenes, Some(T.scenes_hint), Page::Tiles, None),
+        // ---- Panel
+        (T.clock, None, Page::Panel, None),
+        (T.weather, Some(T.weather_panel_hint), Page::Panel, None),
+        (T.pomodoro, Some(T.pomodoro_panel_hint), Page::Panel, None),
+        (T.headphones_battery, Some(T.headphones_battery_hint), Page::Panel, None),
+        (T.section_usage, Some(T.usage_panel_hint), Page::Panel, None),
+        (T.next_meeting, Some(T.next_meeting_hint), Page::Panel, None),
+        (T.meeting_ahead, None, Page::Panel, None),
+        (T.clock_date, None, Page::Panel, None),
+        (T.clock_seconds, None, Page::Panel, None),
+        (T.calendar_week, None, Page::Panel, None),
+        (T.panel_icons, Some(T.panel_icons_hint), Page::Panel, None),
+        (T.panel_spacing, None, Page::Panel, None),
+        (T.low_battery, Some(T.low_battery_hint), Page::Panel, None),
+        (T.wifi_dropped, Some(T.wifi_dropped_hint), Page::Panel, None),
+        (T.shown_for, None, Page::Panel, None),
+        (T.meeting_notify, Some(T.meeting_notify_hint), Page::Panel, None),
+        (T.keyboard_shortcut, Some(T.shortcut_command), Page::Panel, None),
+        // ---- Weather card
+        (T.city, None, Page::Popup, weather),
+        (T.more_places, None, Page::Popup, weather),
+        (T.units, None, Page::Popup, weather),
+        (T.wind_ms, None, Page::Popup, weather),
+        (T.weather_details, None, Page::Popup, weather),
+        (T.feels_like, None, Page::Popup, weather),
+        (T.wind, None, Page::Popup, weather),
+        (T.humidity, None, Page::Popup, weather),
+        (T.uv_index, None, Page::Popup, weather),
+        (T.hourly, None, Page::Popup, weather),
+        (T.hours_look, None, Page::Popup, weather),
+        (T.hours, None, Page::Popup, weather),
+        (T.hour_measure, None, Page::Popup, weather),
+        (T.sun_times, None, Page::Popup, weather),
+        (T.bar_label, None, Page::Popup, weather),
+        (T.label_every, None, Page::Popup, weather),
+        (T.bar_temperatures, None, Page::Popup, weather),
+        (T.days, None, Page::Popup, weather),
+        (T.day_measure, None, Page::Popup, weather),
+        (T.now_dot, None, Page::Popup, weather),
+        (T.palette, None, Page::Popup, weather),
+        (T.decimals, None, Page::Popup, weather),
+        (T.show_on_panel, None, Page::Popup, weather),
+        (T.weather_alerts, None, Page::Popup, weather),
+        (T.air_quality, None, Page::Popup, weather),
+        (T.pollen, None, Page::Popup, weather),
+        (T.pollen_alerts, None, Page::Popup, weather),
+        (T.pollen_alert_from, None, Page::Popup, weather),
+        (T.animations, Some(T.scenery_hint), Page::Popup, weather),
+        // ---- Calendar card
+        (T.calendar_layout, None, Page::Popup, calendar),
+        (T.calendar_week, None, Page::Popup, calendar),
+        (T.calendar_year_day, None, Page::Popup, calendar),
+        (T.calendar_week_column, None, Page::Popup, calendar),
+        (T.calendar_weekends, None, Page::Popup, calendar),
+        (T.week_start, None, Page::Popup, calendar),
+        (T.agenda_days, None, Page::Popup, calendar),
+        (T.calendars, None, Page::Popup, calendar),
+        (T.animations, Some(T.scenery_hint), Page::Popup, calendar),
+        // ---- Clocks card
+        (T.add_clock, None, Page::Popup, card(Section::Clocks)),
+        // ---- Controls card (its tiles: see Tiles)
+        // ---- Notifications card
+        (T.muted_apps, Some(T.muted_apps_hint), Page::Popup, card(Section::Notifications)),
+        // ---- Usage card
+        (T.usage_show_card, None, Page::Popup, usage),
+        (T.show_on_panel, None, Page::Popup, usage),
+        (T.usage_panel_fullest, None, Page::Popup, usage),
+        (T.usage_alerts, Some(T.usage_alerts_hint), Page::Popup, usage),
+        (T.usage_pairs, None, Page::Popup, usage),
+        (T.usage_left, None, Page::Popup, usage),
+        (T.usage_pace, Some(T.usage_pace_hint), Page::Popup, usage),
+        ("Claude Code", Some(T.usage_claude_hint), Page::Popup, usage),
+        ("Codex", None, Page::Popup, usage),
+        ("Antigravity", None, Page::Popup, usage),
+        // ---- About
+        (T.version, None, Page::About, None),
+        (T.website, None, Page::About, None),
+        (T.report_problem, None, Page::About, None),
+        (T.help_translate, None, Page::About, None),
+        (T.export_settings, Some(T.settings_file_hint), Page::About, None),
+        (T.import_settings, Some(T.settings_file_hint), Page::About, None),
+        (T.support, None, Page::About, None),
+    ];
+    // Each card with a page of its own, by its name.
+    index.extend(Section::ALL.into_iter().filter(|s| has_settings(*s)).map(|s| (section_name(s), Some(section_hint(s)), Page::Popup, card(s))));
+    index
+});
+// ------------------------------------------------------------ search ends
+
+/// The settings that answer what's typed, by their places in `index`:
+/// those with it anywhere in their name first, then those with it in
+/// their description; whatever the case.
+fn find(query: &str, index: &[Setting]) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let has = |text: &str| text.to_lowercase().contains(&query);
+    let named = |at: &usize| has(index[*at].0);
+    let (mut found, described): (Vec<usize>, Vec<usize>) = (0..index.len()).filter(|at| named(at) || index[*at].1.is_some_and(has)).partition(named);
+    found.extend(described);
+    found
+}
+
+/// A file picked in the desktop portal's chooser, to save the settings
+/// into or to open: none if cancelled. From a Flatpak it's a path of the
+/// document portal's, that one file the sandbox may read and write.
+async fn pick_file(save: bool) -> Result<Option<std::path::PathBuf>, String> {
+    use zbus::zvariant::Value;
+    let (method, title) = if save { ("SaveFile", T.export_settings) } else { ("OpenFile", T.import_settings) };
+    let title = title.trim_end_matches(['…', '.']);
+    let options = |token: String| {
+        let mut options = std::collections::HashMap::from([("handle_token", Value::from(token))]);
+        if save {
+            options.insert("current_name", Value::from("Orbit-settings.json"));
+        }
+        options
+    };
+    let picked = crate::bus::portal("org.freedesktop.portal.FileChooser", method, |token| ("", title, options(token))).await?;
+    let uris = picked.and_then(|r| Vec::<String>::try_from(r.get("uris")?.try_clone().ok()?).ok()).unwrap_or_default();
+    Ok(uris.first().and_then(|uri| url::Url::parse(uri).ok()?.to_file_path().ok()))
+}
+
+/// A picked file, as shown under the buttons: where it is; from a Flatpak
+/// only its name (the document portal's path says nothing).
+fn file_shown(path: &std::path::Path) -> String {
+    match path.file_name() {
+        Some(name) if crate::host::in_flatpak() => name.to_string_lossy().into_owned(),
+        _ => path.display().to_string(),
+    }
 }
 
 fn window_title() -> String {
@@ -2729,6 +3110,30 @@ mod tests {
 
     fn prefs(sections: &[Section], columns: u8) -> Prefs {
         Prefs { sections: sections.to_vec(), columns: Some(columns), placement: Vec::new(), ..Prefs::default() }
+    }
+
+    #[test]
+    fn settings_are_found_by_name_then_by_description() {
+        let index: [Setting; 4] = [
+            ("Sounds", Some("A soft click on a tile"), Page::Popup, None),
+            ("Tile style", None, Page::Tiles, None),
+            ("Hangok", Some("Halk KATTANÁS"), Page::Popup, None),
+            ("Clock", None, Page::Panel, Some(Sub::Card(Section::Clocks))),
+        ];
+        // In the name first, then in the description; whatever the case.
+        assert_eq!(find("tile", &index), [1, 0]);
+        assert_eq!(find("  CLICK ", &index), [0]);
+        assert_eq!(find("kattanás", &index), [2]);
+        assert_eq!(find("lock", &index), [3]);
+        assert!(find("moon", &index).is_empty());
+        // Nothing typed finds nothing: the page stays.
+        assert!(find("  ", &index).is_empty());
+    }
+
+    /// The index sends to pages there are.
+    #[test]
+    fn found_settings_have_a_page() {
+        assert!(INDEX.iter().all(|(label, _, _, sub)| !label.is_empty() && !matches!(sub, Some(Sub::Card(s)) if !has_settings(*s))));
     }
 
     #[test]
