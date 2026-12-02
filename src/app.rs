@@ -4546,6 +4546,13 @@ impl cosmic::Application for App {
             desktop::screen_reader().map(Message::Reader),
             workspaces::subscription().map(Message::Workspaces),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            // Seconds on the panel: drawn oftener than they turn, or a tick
+            // landing by a second's edge shows one twice and skips the next.
+            if self.prefs.clock && self.prefs.clock_seconds {
+                iced::time::every(Duration::from_millis(250)).map(|_| Message::Frame)
+            } else {
+                Subscription::none()
+            },
             iced::event::listen_with(|event, status, window| {
                 use iced::event::wayland::{Event as Wayland, OutputEvent};
                 match event {
@@ -4876,8 +4883,10 @@ impl cosmic::Application for App {
         if self.prefs.clock {
             let date = self.now.date();
             let seconds = self.prefs.clock_seconds;
+            // With seconds, the time as it is at this draw (a preview's stands still).
+            let now = if seconds && preview().is_none() { jiff::Zoned::now() } else { self.now.clone() };
             let clock = if horizontal {
-                let time = if seconds { i18n::clock_seconds(self.now.time()) } else { i18n::clock(self.now.time()) };
+                let time = if seconds { i18n::clock_seconds(now.time()) } else { i18n::clock(now.time()) };
                 // "14:30 · 08:30 EST": the second time zone's after ours (no
                 // seconds again: they're the same).
                 let time = match &self.zone {
@@ -4893,7 +4902,7 @@ impl cosmic::Application for App {
                 week.into_iter().chain(day).chain([time]).collect::<Vec<_>>().join("  ")
             } else {
                 let hour = if i18n::twelve_hours() { "%I" } else { "%H" };
-                self.now.strftime(&format!("{hour}\n%M{}", if seconds { "\n%S" } else { "" })).to_string()
+                now.strftime(&format!("{hour}\n%M{}", if seconds { "\n%S" } else { "" })).to_string()
             };
             steady.push(tip(applet.text(clock).into(), i18n::long_date(date)));
         }
