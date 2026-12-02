@@ -279,7 +279,7 @@ mod tests {
         assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         assert!(super::read_cover(fifo).await.is_none(), "a FIFO is not a cover");
         std::fs::remove_dir_all(dir0).unwrap();
-        let dir = std::env::temp_dir().join(format!("orbit-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("orbit-cover-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let small = dir.join("cover.jpg");
         std::fs::write(&small, b"jpeg").unwrap();
