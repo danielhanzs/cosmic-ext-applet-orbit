@@ -59,19 +59,19 @@
   <screenshots>
     <screenshot type="default">
       <caption>Quick tiles, sliders, the calendar and the weather with air quality, in one popup</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.4.0/data/screenshots/dropdown.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.5.0/data/screenshots/dropdown.png</image>
     </screenshot>
     <screenshot>
       <caption>Three columns: calendar, weather, clocks, tasks, a note, system and AI usage</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.4.0/data/screenshots/columns.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.5.0/data/screenshots/columns.png</image>
     </screenshot>
     <screenshot>
       <caption>As separate islands, folded, with medium-contrast tiles, the AI usage and world clocks</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.4.0/data/screenshots/islands.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.5.0/data/screenshots/islands.png</image>
     </screenshot>
     <screenshot>
       <caption>The settings window: how the popup opens, its columns and cards</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.4.0/data/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.5.0/data/screenshots/settings.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.danielhanzs.CosmicExtAppletOrbit.desktop</launchable>
@@ -116,6 +116,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.5.0" date="2026-12-02">
+      <description>
+        <p>AI limits with a forecast, a 24-hour curve and Antigravity, in livelier bars; holidays in red, a countdown and a week&#x27;s events in the calendar; network speed, battery time left and a second time zone on the panel; settings search, export and import; a clock that follows COSMIC&#x27;s 12 or 24 hours; and many fixes.</p>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-01">
       <description>
         <p>Scenes, a phone card, script cards and alarms; weather alerts, air quality, pollen and several places; the calendar&#x27;s agenda; type to search and work out sums; a keyboard shortcut; and many small animations and fixes.</p>
