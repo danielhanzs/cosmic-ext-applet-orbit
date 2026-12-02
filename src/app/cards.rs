@@ -245,6 +245,15 @@ impl App {
             let control = |name: &'static str, method: &'static str| {
                 button::icon(icon::from_name(name)).padding(6).on_press(Message::MediaControl(method))
             };
+            // Where it plays, with more than one output: a click lists them
+            // under the row, to switch.
+            let outputs = &self.audio.outputs;
+            let switching = (outputs.len() > 1).then(|| self.openness("island-outputs", self.island_outputs));
+            let output = switching.map(|_| {
+                let kind = outputs.iter().find(|o| o.default).map_or("audio-speakers-symbolic", |o| o.icon());
+                let button = button::icon(icon::from_name(kind)).padding(6).on_press(Message::IslandOutputs);
+                widget::tooltip(button, text::caption(T.sound_output), widget::tooltip::Position::Top)
+            });
             let mut player = widget::Column::new().spacing(8).push(
                 widget::Row::new()
                     .spacing(10)
@@ -267,8 +276,15 @@ impl App {
                     )
                     .push(control("media-skip-backward-symbolic", "Previous"))
                     .push(control(play, "PlayPause"))
-                    .push(control("media-skip-forward-symbolic", "Next")),
+                    .push(control("media-skip-forward-symbolic", "Next"))
+                    .push_maybe(output),
             );
+            if let Some(shown) = switching.filter(|shown| *shown > 0.0) {
+                let list = outputs.iter().fold(widget::Column::new(), |list, o| {
+                    list.push(self.item(named(o.icon()), o.description.clone(), None, o.default, Some(Message::Output(o.name.clone()))))
+                });
+                player = player.push(fold(list.into(), shown, outputs.len() as f32 * 44.0));
+            }
             // Where in the track: dragged, it's sought on release.
             if let Some(length) = media.length {
                 let at = self.seek_drag.unwrap_or(media.at().as_secs_f32());

@@ -434,6 +434,8 @@ pub struct App {
     drag_moved: u64,
     /// The sound card's device list open: inputs (true) or outputs.
     picking: Option<bool>,
+    /// The outputs listed under what plays, to switch between.
+    island_outputs: bool,
     /// The last read of the machine's load, what it showed, and the
     /// processor's recent past (0..1, oldest first).
     sample: Option<system::Sample>,
@@ -705,6 +707,8 @@ pub enum Message {
     MicVolume(f32),
     /// The sound card's outputs (false) or inputs list, opened or closed.
     Picking(bool),
+    /// The outputs under what plays, opened or closed.
+    IslandOutputs,
     SetBrightness(f32),
     Written(Slider),
     Released,
@@ -1541,6 +1545,7 @@ impl App {
         self.net_history.clear();
         self.keyed = false;
         self.query.clear();
+        self.island_outputs = false;
         // Not kept as left: every card folded again for the next opening.
         let p = &self.prefs;
         if !p.remember_open && (p.calendar_open || p.weather_open || p.mixer_open || p.notifications_open) {
@@ -2760,6 +2765,7 @@ impl cosmic::Application for App {
             stream_drag: None,
             drag_moved: 0,
             picking: None,
+            island_outputs: false,
             sample: None,
             load: system::Load::default(),
             cpu_history: std::collections::VecDeque::new(),
@@ -3806,7 +3812,17 @@ impl cosmic::Application for App {
             Message::Written(slider) => return self.write(slider, None),
             Message::Released => self.adjusting = None,
             Message::Mute => return fire(audio::toggle_mute(false)),
-            Message::Output(name) => return fire(audio::set_output(name)),
+            Message::IslandOutputs => {
+                self.toggled = Some(("island-outputs", Instant::now()));
+                self.island_outputs = !self.island_outputs;
+            }
+            Message::Output(name) => {
+                // Picked under what plays: that list folds again.
+                if std::mem::take(&mut self.island_outputs) {
+                    self.toggled = Some(("island-outputs", Instant::now()));
+                }
+                return fire(audio::set_output(name));
+            }
             Message::Join(ap) => {
                 if let Some(device) = self.net.wifi_device.clone() {
                     return fire(async move { log("wifi", sys::join_wifi(device, ap).await) });

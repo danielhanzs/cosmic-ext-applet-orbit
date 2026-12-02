@@ -36,6 +36,22 @@ pub struct Output {
     pub name: String,
     pub description: String,
     pub default: bool,
+    /// Worn, not a room's speakers (see `headphones`). Inputs: never.
+    pub headphones: bool,
+}
+
+impl Output {
+    pub fn icon(&self) -> &'static str {
+        if self.headphones { "audio-headphones-symbolic" } else { "audio-speakers-symbolic" }
+    }
+}
+
+/// Whether a sink plays into headphones: as the device says of itself
+/// (Bluetooth and USB ones do), or by the jack in use on a sound card.
+fn headphones(sink: &serde_json::Value) -> bool {
+    let form = sink["properties"]["device.form_factor"].as_str().unwrap_or_default();
+    let port = sink["active_port"].as_str().unwrap_or_default();
+    matches!(form, "headphone" | "headset" | "hands-free") || port.contains("headphone") || port.contains("headset")
 }
 
 async fn run(program: &str, args: &[&str]) -> Option<String> {
@@ -86,6 +102,7 @@ pub async fn read() -> Audio {
             Some(Output {
                 default: name == default.trim(),
                 description: label(sink, &name),
+                headphones: headphones(sink),
                 name,
             })
         })
@@ -106,6 +123,7 @@ pub async fn read() -> Audio {
             Some(Output {
                 default: name == default_source.trim(),
                 description: label(s, &name),
+                headphones: false,
                 name,
             })
         })
@@ -292,7 +310,15 @@ pub fn changes() -> Subscription<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::label;
+    use super::{headphones, label};
+
+    #[test]
+    fn headphones_by_form_or_jack() {
+        assert!(headphones(&serde_json::json!({"properties": {"device.form_factor": "headset"}})));
+        assert!(headphones(&serde_json::json!({"active_port": "analog-output-headphones", "properties": {"device.form_factor": "internal"}})));
+        assert!(!headphones(&serde_json::json!({"active_port": "analog-output-speaker", "properties": {"device.form_factor": "internal"}})));
+        assert!(!headphones(&serde_json::json!({"name": "hdmi"})));
+    }
 
     #[test]
     fn null_descriptions() {
