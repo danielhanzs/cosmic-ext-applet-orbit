@@ -422,3 +422,7 @@ usage-pairs = Két sáv egy sorban
 usage-runs-out = Elfogy: { $apps }
 in-days = { $apps } nap múlva
 updated-to = Az Orbit frissült: { $apps }
+net-panel = Hálózati sebesség
+battery-time-panel = Akkumulátor hátralévő ideje
+clock-zone = Második időzóna
+clock-zone-hint = Előbb adj hozzá világórákat az Órák kártyán.

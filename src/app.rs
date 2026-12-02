@@ -291,6 +291,8 @@ pub struct App {
     dnd: bool,
     dark: bool,
     now: Zoned,
+    /// The panel clock's second time zone, looked up as the settings change.
+    zone: Option<jiff::tz::TimeZone>,
     /// The day picked in the calendar, and the month shown.
     selected: civil::Date,
     visible: civil::Date,
@@ -438,6 +440,10 @@ pub struct App {
     cpu_history: std::collections::VecDeque<f32>,
     /// Bytes a second, down and up together, the same way.
     net_history: std::collections::VecDeque<f64>,
+    /// For the panel's network speed: the counters' last read, and the
+    /// bytes a second, down and up, since the one before.
+    traffic: Option<system::Traffic>,
+    speed: (f64, f64),
     /// Temperatures and the graphics card's load; the disks' space.
     sensors: system::Sensors,
     disks: Vec<system::Disk>,
@@ -771,6 +777,7 @@ pub enum Message {
     NotificationsLoaded(Vec<Notification>),
     ToggleNotifications,
     System(Option<system::Sample>),
+    Traffic(Option<system::Traffic>),
     Sensors(system::Sensors),
     Disks(Vec<system::Disk>),
     BatteryHealth(Option<sys::BatteryHealth>),
@@ -2006,6 +2013,13 @@ impl App {
         i18n::set_week_start(self.prefs.week_start.or(first));
     }
 
+    /// The panel clock's second time zone: one of the world clocks still
+    /// there, and known here. Looked up now, not as the panel is drawn.
+    fn find_zone(&mut self) {
+        let p = &self.prefs;
+        self.zone = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| jiff::tz::TimeZone::get(zone).ok());
+    }
+
     /// The assistants read, without those turned off in the settings.
     fn usage_shown(&self) -> impl Iterator<Item = &usage::Provider> {
         self.usage.iter().filter(|p| !self.prefs.usage_hidden.iter().any(|hidden| hidden == p.name))
@@ -2649,6 +2663,7 @@ impl cosmic::Application for App {
             dnd: DND.get(),
             dark: DARK.get(),
             now: Zoned::now(),
+            zone: None,
             selected: Zoned::now().date(),
             visible: Zoned::now().date().first_of_month(),
             events: None,
@@ -2737,6 +2752,8 @@ impl cosmic::Application for App {
             load: system::Load::default(),
             cpu_history: std::collections::VecDeque::new(),
             net_history: std::collections::VecDeque::new(),
+            traffic: None,
+            speed: (0.0, 0.0),
             sensors: system::Sensors::default(),
             disks: Vec::new(),
             battery_health: None,
@@ -2907,6 +2924,7 @@ impl cosmic::Application for App {
             Message::CheckUpdates
         }));
         app.apply_clock();
+        app.find_zone();
         (app, Task::batch(tasks))
     }
 
@@ -3067,6 +3085,7 @@ impl cosmic::Application for App {
                 let meeting_was = self.meeting_wanted();
                 let old = std::mem::replace(&mut self.prefs, fresh);
                 self.apply_clock();
+                self.find_zone();
                 // A tile deleted and a new one made get the same id: the old
                 // one's "on" isn't the new one's.
                 let kept = |c: &crate::config::Custom| old.custom.iter().any(|o| o.id == c.id && o.status == c.status);
@@ -3583,6 +3602,13 @@ impl cosmic::Application for App {
                         tasks.push(run(async { Message::Sensors(system::sensors().await) }));
                     }
                 }
+                // The panel's network speed every two seconds, the popup open
+                // or not; while it's off, nothing is read.
+                if !self.prefs.net_panel {
+                    (self.traffic, self.speed) = (None, (0.0, 0.0));
+                } else if self.traffic.is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(1900)) {
+                    tasks.push(run(async { Message::Traffic(system::traffic().await) }));
+                }
                 tasks.push(self.scenes_by_time());
                 tasks.push(self.tick());
                 return Task::batch(tasks);
@@ -3981,6 +4007,13 @@ impl cosmic::Application for App {
                     }
                     self.sample = Some(sample);
                 }
+            }
+            Message::Traffic(read) => {
+                if let (Some(now), Some(before)) = (read, self.traffic) {
+                    self.speed = system::speed(before, now);
+                }
+                // One that failed: the next is counted from the last good one.
+                self.traffic = read.or(self.traffic);
             }
             Message::Sensors(sensors) => self.sensors = sensors,
             Message::Disks(disks) => self.disks = disks,
@@ -4588,7 +4621,11 @@ impl cosmic::Application for App {
             applet.applet_tooltip(element, text, self.popup.is_some(), Message::Surface, None).into()
         };
         let icon = |name: &str, shade: Shade| status_icon(named(name), size, shade);
+        // What comes and goes first (the most fleeting at the very start), then
+        // what's always there, in a fixed order with the clock last: the steady
+        // ones keep their place, and the button its end, as something appears.
         let mut icons: Vec<Element<'_, Message>> = Vec::new();
+        let mut steady: Vec<Element<'_, Message>> = Vec::new();
         // Do not disturb: no bell either; they still wait in the center.
         if !self.notifications.is_empty() && !self.dnd {
             let text = format!("{}: {}", T.notifications, self.notifications.len());
@@ -4609,27 +4646,41 @@ impl cosmic::Application for App {
                 .into();
             icons.push(tip(bell, text));
         }
+        if let Some((event, minutes)) = self.prefs.meeting_panel.then(|| self.next_meeting()).flatten() {
+            let glyph = status_icon(named("x-office-calendar-symbolic"), size, Shade::Plain);
+            // Upright panels: the icon only, as there's no room for words.
+            let shown: Element<'static, Message> = if horizontal {
+                let label = calendar::meeting_label(&event, minutes, T.now);
+                widget::Row::new().spacing(4).align_y(Alignment::Center).push(glyph).push(applet.text(label)).into()
+            } else {
+                glyph
+            };
+            icons.push(tip(shown, format!("{} · {}", event.summary, meeting_details(&event))));
+        }
         if !self.camera.is_empty() {
             icons.push(tip(icon("camera-web-symbolic", Shade::Plain), i18n::using("filming", &self.camera)));
         }
         if !self.audio.recording.is_empty() {
             icons.push(tip(icon("audio-input-microphone-symbolic", Shade::Plain), i18n::using("recording", &self.audio.recording)));
         }
+        // Always shown while recording: what's being filmed is no secret.
+        if let Some((since, _)) = &self.recording {
+            let time = pomodoro::clock(since.elapsed());
+            let shown = widget::Row::new()
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .push(icon("media-record-symbolic", Shade::Alert))
+                .push(applet.text(time.clone()));
+            icons.push(tip(shown.into(), format!("{} · {time}", T.screen_recording)));
+        }
+        if self.prefs.pomodoro_panel && self.pomodoro.started() {
+            let left = pomodoro::clock(self.pomodoro.remaining(Instant::now()));
+            icons.push(tip(applet.text(left.clone()).into(), format!("{} · {left}", self.phase_name())));
+        }
         if self.vpn_on() {
             let names: Vec<&str> = self.net.vpns.iter().filter(|v| v.active.is_some()).map(|v| v.name.as_str()).collect();
             icons.push(tip(icon("network-vpn-symbolic", Shade::Plain), format!("VPN: {}", names.join(", "))));
         }
-        let ap = self.net.access_points.iter().find(|a| a.active);
-        icons.push(match &self.net.primary {
-            Some(p) if p.wired => tip(icon("network-wired-symbolic", Shade::Plain), format!("{}: {}", T.wired, p.name)),
-            Some(p) => {
-                let strength = ap.map_or(0, |a| a.strength);
-                tip(icon(wifi_icon(strength), Shade::Plain), format!("{} · {strength}%", ap.map_or(p.name.as_str(), |a| a.ssid.as_str())))
-            }
-            None if self.wifi_lost.is_some() => tip(icon("network-wireless-offline-symbolic", Shade::Alert), T.wifi_dropped.to_string()),
-            None if self.net.wifi_enabled => tip(icon("network-wireless-offline-symbolic", Shade::Plain), T.not_connected.to_string()),
-            None => tip(icon("network-offline-symbolic", Shade::Plain), T.not_connected.to_string()),
-        });
         let connected: Vec<String> = self
             .bt
             .devices
@@ -4651,14 +4702,44 @@ impl cosmic::Application for App {
             None if !connected.is_empty() => icons.push(tip(icon("bluetooth-active-symbolic", Shade::Plain), connected.join(", "))),
             None => {}
         }
+        let ap = self.net.access_points.iter().find(|a| a.active);
+        steady.push(match &self.net.primary {
+            Some(p) if p.wired => tip(icon("network-wired-symbolic", Shade::Plain), format!("{}: {}", T.wired, p.name)),
+            Some(p) => {
+                let strength = ap.map_or(0, |a| a.strength);
+                tip(icon(wifi_icon(strength), Shade::Plain), format!("{} · {strength}%", ap.map_or(p.name.as_str(), |a| a.ssid.as_str())))
+            }
+            None if self.wifi_lost.is_some() => tip(icon("network-wireless-offline-symbolic", Shade::Alert), T.wifi_dropped.to_string()),
+            None if self.net.wifi_enabled => tip(icon("network-wireless-offline-symbolic", Shade::Plain), T.not_connected.to_string()),
+            None => tip(icon("network-offline-symbolic", Shade::Plain), T.not_connected.to_string()),
+        });
+        // The network's speed: each figure in a box as wide as the widest
+        // it may be, so nothing beside it moves as it changes.
+        if self.prefs.net_panel {
+            let figure = |arrow: &str, speed: f64| -> Element<'static, Message> {
+                let widest = applet.text(format!("{arrow}000M")).class(theme::Text::Color(Color::TRANSPARENT));
+                let shown = applet.text(format!("{arrow}{}", system::short_rate(speed))).wrapping(iced::widget::text::Wrapping::None);
+                iced::widget::stack![widest, shown].into()
+            };
+            let (down, up) = self.speed;
+            let shown: Element<'static, Message> = if horizontal {
+                widget::Row::new().spacing(4).push(figure("↓", down)).push(figure("↑", up)).into()
+            } else {
+                widget::Column::new().push(figure("↓", down)).push(figure("↑", up)).into()
+            };
+            steady.push(tip(shown, format!("↓ {} · ↑ {}", system::rate(down), system::rate(up))));
+        }
         let output = self.audio.outputs.iter().find(|o| o.default).map_or("", |o| o.description.as_str());
         let speaker = if self.audio.muted {
             tip(icon("audio-volume-muted-symbolic", Shade::Plain), format!("{output} · {}", T.muted))
         } else {
             tip(icon("audio-volume-high-symbolic", Shade::Plain), format!("{output} · {:.0}%", self.audio.volume * 100.0))
         };
-        icons.push(speaker);
+        steady.push(speaker);
         // The tiles' own icons: the ones on, or all with the off ones faint.
+        // All of them stay where they are; only the ones on come and go, so
+        // they end the first group.
+        let held = if self.prefs.panel_icons == PanelIcons::All { &mut steady } else { &mut icons };
         for tile in self.prefs.tiles.iter().filter(|t| !t.has_status_icon() && self.available(**t)) {
             // A recording has its own dot.
             if *tile == Tile::Record {
@@ -4672,7 +4753,7 @@ impl cosmic::Application for App {
                 _ => continue,
             };
             let text = if view.subtitle.is_empty() { view.title.clone() } else { format!("{} · {}", view.title, view.subtitle) };
-            icons.push(tip(status_icon(view.icon, size, shade), text));
+            held.push(tip(status_icon(view.icon, size, shade), text));
         }
         if let Some(b) = &self.battery {
             // Just plugged in: the fill sweeps up to where it is, a bolt flashing over it.
@@ -4688,7 +4769,16 @@ impl cosmic::Application for App {
                 })));
                 shown = iced::widget::stack![shown, bolt].into();
             }
-            icons.push(tip(shown, format!("{:.0}%{left}", b.percent)));
+            // The time left (or until full) beside it, while UPower knows it.
+            if let Some(d) = b.left.filter(|_| self.prefs.battery_time_panel) {
+                let time = applet.text(hours_minutes(d));
+                shown = if horizontal {
+                    widget::Row::new().spacing(4).align_y(Alignment::Center).push(shown).push(time).into()
+                } else {
+                    widget::Column::new().align_x(Alignment::Center).push(shown).push(time).into()
+                };
+            }
+            steady.push(tip(shown, format!("{:.0}%{left}", b.percent)));
         }
         // Each assistant's meter (its session and week) and the session's
         // share; every window and when it starts over, on hover.
@@ -4712,7 +4802,7 @@ impl cosmic::Application for App {
                         .push(applet.text(format!("{shown:.0}%"))),
                 )
             });
-            icons.push(tip(meters.into(), self.usage_summary()));
+            steady.push(tip(meters.into(), self.usage_summary()));
         }
         if let Some(w) = self.weather.as_ref().filter(|_| self.prefs.weather_panel) {
             let shown = widget::Row::new()
@@ -4720,38 +4810,22 @@ impl cosmic::Application for App {
                 .align_y(Alignment::Center)
                 .push(status_icon(named(w.condition.icon(w.day)), size, Shade::Plain))
                 .push(applet.text(format!("{:.0}°", w.temperature)));
-            icons.push(tip(shown.into(), format!("{} · {} · {}", w.place, condition_name(w.condition), format!("{:.0}°", w.temperature))));
-        }
-        // Always shown while recording: what's being filmed is no secret.
-        if let Some((since, _)) = &self.recording {
-            let time = pomodoro::clock(since.elapsed());
-            let shown = widget::Row::new()
-                .spacing(4)
-                .align_y(Alignment::Center)
-                .push(icon("media-record-symbolic", Shade::Alert))
-                .push(applet.text(time.clone()));
-            icons.push(tip(shown.into(), format!("{} · {time}", T.screen_recording)));
-        }
-        if self.prefs.pomodoro_panel && self.pomodoro.started() {
-            let left = pomodoro::clock(self.pomodoro.remaining(Instant::now()));
-            icons.push(tip(applet.text(left.clone()).into(), format!("{} · {left}", self.phase_name())));
-        }
-        if let Some((event, minutes)) = self.prefs.meeting_panel.then(|| self.next_meeting()).flatten() {
-            let glyph = status_icon(named("x-office-calendar-symbolic"), size, Shade::Plain);
-            // Upright panels: the icon only, as there's no room for words.
-            let shown: Element<'static, Message> = if horizontal {
-                let label = calendar::meeting_label(&event, minutes, T.now);
-                widget::Row::new().spacing(4).align_y(Alignment::Center).push(glyph).push(applet.text(label)).into()
-            } else {
-                glyph
-            };
-            icons.push(tip(shown, format!("{} · {}", event.summary, meeting_details(&event))));
+            steady.push(tip(shown.into(), format!("{} · {} · {}", w.place, condition_name(w.condition), format!("{:.0}°", w.temperature))));
         }
         if self.prefs.clock {
             let date = self.now.date();
             let seconds = self.prefs.clock_seconds;
             let clock = if horizontal {
                 let time = if seconds { i18n::clock_seconds(self.now.time()) } else { i18n::clock(self.now.time()) };
+                // "14:30 · 08:30 EST": the second time zone's after ours (no
+                // seconds again: they're the same).
+                let time = match &self.zone {
+                    Some(zone) => {
+                        let there = self.now.with_time_zone(zone.clone());
+                        format!("{time} · {} {}", i18n::clock(there.time()), there.strftime("%Z"))
+                    }
+                    None => time,
+                };
                 // "Week 49  Dec 2  14:30": each as set.
                 let week = self.prefs.clock_week.then(|| i18n::week(date));
                 let day = self.prefs.clock_date.then(|| i18n::short_date(date));
@@ -4760,8 +4834,9 @@ impl cosmic::Application for App {
                 let hour = if i18n::twelve_hours() { "%I" } else { "%H" };
                 self.now.strftime(&format!("{hour}\n%M{}", if seconds { "\n%S" } else { "" })).to_string()
             };
-            icons.push(tip(applet.text(clock).into(), i18n::long_date(date)));
+            steady.push(tip(applet.text(clock).into(), i18n::long_date(date)));
         }
+        icons.extend(steady);
         let content: Element<'_, Message> = if horizontal {
             widget::row::with_children(icons).spacing(gap).align_y(Alignment::Center).into()
         } else {

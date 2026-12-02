@@ -422,3 +422,7 @@ usage-pairs = Two bars to a line
 usage-runs-out = Runs out { $apps }
 in-days = in { $apps } days
 updated-to = Orbit was updated to { $apps }
+net-panel = Network speed
+battery-time-panel = Battery time left
+clock-zone = Second time zone
+clock-zone-hint = Add world clocks on the Clocks card first.
