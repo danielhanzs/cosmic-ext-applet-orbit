@@ -1734,6 +1734,8 @@ impl Application for Settings {
         }
         nav.activate_position(0);
         let prefs = Prefs::load_shared();
+        // Times here (the alarms') as COSMIC's clock writes them.
+        crate::i18n::set_hours(crate::config::cosmic_clock().0);
         let mut settings = Self {
             core,
             nav,

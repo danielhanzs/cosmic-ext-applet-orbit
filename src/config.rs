@@ -859,10 +859,21 @@ impl Flag {
     }
 }
 
+/// Where COSMIC keeps its clock's settings (its time applet's).
+const CLOCK: &str = "com.system76.CosmicAppletTime";
+
+/// COSMIC's own clock, as Settings > Time & Language > Date & Time sets
+/// it: 24-hour time, and the week's first day (0 Monday … 6 Sunday). None
+/// for what was never set there.
+pub fn cosmic_clock() -> (Option<bool>, Option<u8>) {
+    let Ok(c) = Config::new(CLOCK, 1) else { return (None, None) };
+    (c.get("military_time").ok(), c.get::<u8>("first_day_of_week").ok().filter(|day| *day <= 6))
+}
+
 /// Fires when the COSMIC settings the tiles show change elsewhere
-/// (cosmic-comp's: the keyboard layouts).
+/// (cosmic-comp's: the keyboard layouts), or its clock's.
 pub fn changes() -> cosmic::iced::Subscription<()> {
-    cosmic::iced::Subscription::run(|| watch(&[DND.0, DARK.0, "com.system76.CosmicComp"]))
+    cosmic::iced::Subscription::run(|| watch(&[DND.0, DARK.0, "com.system76.CosmicComp", CLOCK]))
 }
 
 /// Fires when Orbit's settings are saved: by the settings window, or the applet.

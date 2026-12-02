@@ -1998,6 +1998,14 @@ impl App {
         (self.prefs.fahrenheit(), self.prefs.wind_ms)
     }
 
+    /// The clock as COSMIC's Date & Time settings have it: 12 or 24 hours,
+    /// and the week's first day, unless Orbit's own settings name one.
+    fn apply_clock(&self) {
+        let (military, first) = crate::config::cosmic_clock();
+        i18n::set_hours(military);
+        i18n::set_week_start(self.prefs.week_start.or(first));
+    }
+
     /// The assistants read, without those turned off in the settings.
     fn usage_shown(&self) -> impl Iterator<Item = &usage::Provider> {
         self.usage.iter().filter(|p| !self.prefs.usage_hidden.iter().any(|hidden| hidden == p.name))
@@ -2621,11 +2629,7 @@ impl cosmic::Application for App {
         core.set_keyboard_nav(false);
         let mut app = Self {
             core,
-            prefs: {
-                let prefs = Prefs::load();
-                i18n::set_week_start(prefs.week_start);
-                prefs
-            },
+            prefs: Prefs::load(),
             popup: None,
             keyed: false,
             opened: Instant::now(),
@@ -2902,6 +2906,7 @@ impl cosmic::Application for App {
             tokio::time::sleep(Duration::from_secs(60)).await;
             Message::CheckUpdates
         }));
+        app.apply_clock();
         (app, Task::batch(tasks))
     }
 
@@ -3061,7 +3066,7 @@ impl cosmic::Application for App {
                 let usage_was = self.usage_wanted();
                 let meeting_was = self.meeting_wanted();
                 let old = std::mem::replace(&mut self.prefs, fresh);
-                i18n::set_week_start(self.prefs.week_start);
+                self.apply_clock();
                 // A tile deleted and a new one made get the same id: the old
                 // one's "on" isn't the new one's.
                 let kept = |c: &crate::config::Custom| old.custom.iter().any(|o| o.id == c.id && o.status == c.status);
@@ -3597,6 +3602,7 @@ impl cosmic::Application for App {
                 }
             }
             Message::FlagsChanged => {
+                self.apply_clock();
                 self.dnd = DND.get();
                 self.dark = DARK.get();
                 // cosmic-comp's: the keyboard layouts, the touchpad.
@@ -4747,11 +4753,12 @@ impl cosmic::Application for App {
             let clock = if horizontal {
                 let time = if seconds { i18n::clock_seconds(self.now.time()) } else { i18n::clock(self.now.time()) };
                 // "Week 49  Dec 2  14:30": each as set.
-                let week = self.prefs.clock_week.then(|| i18n::week(date.iso_week_date().week()));
+                let week = self.prefs.clock_week.then(|| i18n::week(date));
                 let day = self.prefs.clock_date.then(|| i18n::short_date(date));
                 week.into_iter().chain(day).chain([time]).collect::<Vec<_>>().join("  ")
             } else {
-                self.now.strftime(if seconds { "%H\n%M\n%S" } else { "%H\n%M" }).to_string()
+                let hour = if i18n::twelve_hours() { "%I" } else { "%H" };
+                self.now.strftime(&format!("{hour}\n%M{}", if seconds { "\n%S" } else { "" })).to_string()
             };
             icons.push(tip(applet.text(clock).into(), i18n::long_date(date)));
         }

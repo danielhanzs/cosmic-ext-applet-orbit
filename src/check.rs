@@ -21,6 +21,19 @@ pub fn run() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
     runtime.block_on(async {
         println!("Orbit {}{}", env!("CARGO_PKG_VERSION"), if crate::host::in_flatpak() { " (Flatpak)" } else { "" });
+        // The clock as COSMIC's Date & Time settings have it, which Orbit follows.
+        let (military, first) = crate::config::cosmic_clock();
+        crate::i18n::set_hours(military);
+        let hours = match military {
+            Some(true) => "24-hour",
+            Some(false) => "12-hour",
+            None => "the region's hours",
+        };
+        let week = match first {
+            Some(day) => format!("weeks from {}", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][usize::from(day)]),
+            None => "the region's weeks".into(),
+        };
+        line("Clock", Ok(format!("{hours}, {week}: {}", crate::i18n::clock(jiff::civil::time(14, 30, 0, 0)))));
         line(
             "NetworkManager",
             shown(sys::network().await, |n| match n.primary {

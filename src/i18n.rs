@@ -485,9 +485,19 @@ pub fn using(what: &str, apps: &[String]) -> String {
     LOADER.get_args(what, std::collections::HashMap::from([("apps", apps.join(", "))]))
 }
 
-/// "Week 49": the week of the year, where the language puts its number.
-pub fn week(number: i8) -> String {
-    using("week-n", &[number.to_string()])
+/// "Week 49": the week of the year `date` is in, where the language puts
+/// its number.
+pub fn week(date: jiff::civil::Date) -> String {
+    using("week-n", &[week_number(date).to_string()])
+}
+
+/// The number of the week `date` is in, as the calendar's rows count them:
+/// the ISO week of the row's middle day. Where weeks start on a Monday
+/// that's the day's own ISO week; where they start on a Sunday (or a
+/// Saturday), that day already counts to the week it opens.
+pub fn week_number(date: jiff::civil::Date) -> i8 {
+    let middle = date.saturating_add(jiff::Span::new().days(3 - week_offset(date)));
+    middle.iso_week_date().week()
 }
 
 /// "Good morning" from 5, afternoon from noon, evening from 6 PM, night from 10.
@@ -520,8 +530,35 @@ fn parse(value: &str) -> Option<Locale> {
     Locale::try_from_str(&tag).ok()
 }
 
+/// The clock's hours as set in COSMIC (see `set_hours`): 0 the region's,
+/// 1 twelve, 2 twenty-four.
+static HOURS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Times are written with 24 hours, or 12, from now on, as COSMIC's Date &
+/// Time settings have it; none: as the region writes them.
+pub fn set_hours(military: Option<bool>) {
+    let hours = match military {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    HOURS.store(hours, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the clock is set to 12 hours (not: left to the region).
+pub fn twelve_hours() -> bool {
+    HOURS.load(std::sync::atomic::Ordering::Relaxed) == 1
+}
+
 fn prefs() -> DateTimeFormatterPreferences {
-    (&*LOCALE).into()
+    use icu::locale::preferences::extensions::unicode::keywords::HourCycle;
+    let mut prefs: DateTimeFormatterPreferences = (&*LOCALE).into();
+    match HOURS.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => prefs.hour_cycle = Some(HourCycle::H12),
+        2 => prefs.hour_cycle = Some(HourCycle::H23),
+        _ => {}
+    }
+    prefs
 }
 
 fn datetime(date: jiff::civil::Date, time: jiff::civil::Time) -> Option<DateTime<Gregorian>> {
@@ -535,14 +572,22 @@ fn datetime(date: jiff::civil::Date, time: jiff::civil::Time) -> Option<DateTime
 macro_rules! formatted {
     ($name:ident, $fieldset:ty, $make:expr) => {
         fn $name(date: jiff::civil::Date, time: jiff::civil::Time) -> String {
-            // ICU's formatters aren't shared between threads: one each.
+            // ICU's formatters aren't shared between threads: one each,
+            // made anew when the clock's hours are set otherwise.
             thread_local! {
-                static FORMATTER: Option<DateTimeFormatter<$fieldset>> =
-                    DateTimeFormatter::try_new(prefs(), $make).ok();
+                static FORMATTER: std::cell::RefCell<(u8, Option<DateTimeFormatter<$fieldset>>)> =
+                    const { std::cell::RefCell::new((u8::MAX, None)) };
             }
-            FORMATTER.with(|formatter| match (formatter, datetime(date, time)) {
-                (Some(formatter), Some(dt)) => formatter.format(&dt).to_string(),
-                _ => date.to_string(),
+            let hours = HOURS.load(std::sync::atomic::Ordering::Relaxed);
+            FORMATTER.with_borrow_mut(|(made, formatter)| {
+                if *made != hours {
+                    *formatter = DateTimeFormatter::try_new(prefs(), $make).ok();
+                    *made = hours;
+                }
+                match (formatter.as_ref(), datetime(date, time)) {
+                    (Some(formatter), Some(dt)) => formatter.format(&dt).to_string(),
+                    _ => date.to_string(),
+                }
             })
         }
     };
@@ -690,10 +735,24 @@ mod tests {
         let day = jiff::civil::date(2026, 10, 29);
         set_week_start(Some(0));
         assert_eq!(week_offset(day), 3);
+        // Sunday 2026-12-06 ends ISO week 49, and opens week 50 where
+        // weeks start on Sundays; midweek both agree.
+        let sunday = jiff::civil::date(2026, 12, 6);
+        assert_eq!((week_number(sunday), week_number(day)), (49, 44));
         set_week_start(Some(6));
         assert_eq!((week_offset(day), weekday_heads().len()), (4, 7));
+        assert_eq!((week_number(sunday), week_number(day)), (50, 44));
+        // The year's last days in week 53, the new year's first in it too.
+        set_week_start(Some(0));
+        assert_eq!((week_number(jiff::civil::date(2026, 12, 31)), week_number(jiff::civil::date(2027, 1, 3)), week_number(jiff::civil::date(2027, 1, 4))), (53, 53, 1));
         set_week_start(None);
-        assert!(clock_seconds(jiff::civil::time(14, 30, 5, 0)).contains("05"));
+        // The hours as COSMIC's settings have them, whatever the region's.
+        let afternoon = jiff::civil::time(14, 30, 5, 0);
+        set_hours(Some(true));
+        assert!(clock(afternoon).starts_with("14") && clock_seconds(afternoon).contains("05") && !twelve_hours());
+        set_hours(Some(false));
+        assert!(clock(afternoon).contains('2') && !clock(afternoon).contains("14") && twelve_hours(), "{}", clock(afternoon));
+        set_hours(None);
     }
 
     #[test]

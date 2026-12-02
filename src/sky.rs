@@ -1016,7 +1016,8 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Meter {
             }
         }
         if let Some(pace) = self.pace {
-            let x = (pace.clamp(0.0, 1.0) * w).clamp(1.0, w - 1.0);
+            // (Not `clamp`: it panics on a bar narrower than its own mark.)
+            let x = (pace.clamp(0.0, 1.0) * w).min(w - 1.0).max(1.0);
             frame.fill(&Path::rounded_rectangle(Point::new(x - 1.0, 0.0), Size::new(2.0, bounds.height), 1.0.into()), faded(on, 0.75));
         }
         vec![frame.into_geometry()]

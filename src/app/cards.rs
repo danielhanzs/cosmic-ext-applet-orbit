@@ -41,8 +41,7 @@ impl App {
             if week > 0 && monday.month() != first.month() {
                 break;
             }
-            // The week its middle day is in: the same wherever weeks start.
-            let week = monday.saturating_add(jiff::Span::new().days(3)).iso_week_date().week();
+            let week = i18n::week_number(monday);
             let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week_of(week.to_string()));
             for i in 0..7 {
                 let day = monday.saturating_add(jiff::Span::new().days(i));
@@ -136,7 +135,7 @@ impl App {
                                 .push(container(text::caption(summary).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                                 // "Week 49", so set, under the day of the year.
                                 .push_maybe(self.prefs.calendar_week.then(|| {
-                                    text::caption(i18n::week(today.iso_week_date().week())).class(theme::Text::Custom(|theme| iced::widget::text::Style {
+                                    text::caption(i18n::week(today)).class(theme::Text::Custom(|theme| iced::widget::text::Style {
                                         color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
                                         ..Default::default()
                                     }))
