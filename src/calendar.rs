@@ -22,6 +22,8 @@ pub struct Event {
     pub link: Option<String>,
     /// Someone's birthday: from contacts, marked so by its calendar.
     pub birthday: bool,
+    /// A public holiday: an all-day event of a calendar of holidays.
+    pub holiday: bool,
     /// For an all-day event: its own dates, which EDS reads as UTC times and
     /// so lets spill into a neighbouring day.
     days: Option<AllDay>,
@@ -39,7 +41,7 @@ struct AllDay {
 impl Event {
     /// A timed event of today, made up: the preview's, the tests'.
     pub fn timed(summary: &str, start: civil::Time, end: civil::Time) -> Self {
-        Self { summary: summary.into(), start: Some(start), end: Some(end), location: String::new(), link: None, birthday: false, days: None }
+        Self { summary: summary.into(), start: Some(start), end: Some(end), location: String::new(), link: None, birthday: false, holiday: false, days: None }
     }
 
     /// Minutes to its start when it starts within `ahead` minutes; 0 once
@@ -156,6 +158,15 @@ pub(crate) async fn open_all(
     kind: &str,
     method: &str,
 ) -> zbus::Result<Vec<(String, OwnedObjectPath)>> {
+    Ok(open_marked(conn, kind, method).await?.into_iter().map(|(source, _)| source).collect())
+}
+
+/// As `open_all`, each with whether it's a calendar of holidays.
+async fn open_marked(
+    conn: &zbus::Connection,
+    kind: &str,
+    method: &str,
+) -> zbus::Result<Vec<((String, OwnedObjectPath), bool)>> {
     let objects = zbus::fdo::ObjectManagerProxy::builder(conn)
         .destination(SOURCES)?
         .path("/org/gnome/evolution/dataserver/SourceManager")?
@@ -181,14 +192,14 @@ pub(crate) async fn open_all(
         }
         match open(conn, &uid, method).await {
             // The user's accounts before the computer's own lists.
-            Ok(source) => opened.push((uid.starts_with("system-"), uid, source)),
+            Ok(source) => opened.push((uid.starts_with("system-"), uid, source, is_holidays(&data))),
             Err(err) => tracing::warn!("{kind} {uid}: {err}"),
         }
     }
     // A fixed order (where new events go shouldn't change from run to run):
     // the user's accounts before the computer's own lists.
     opened.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    Ok(opened.into_iter().map(|(_, _, source)| source).collect())
+    Ok(opened.into_iter().map(|(_, _, source, holidays)| (source, holidays)).collect())
 }
 
 /// Adds an iCalendar object to the first shown source of `kind` that takes
@@ -255,7 +266,7 @@ pub async fn add_event(day: civil::Date, input: String) -> zbus::Result<()> {
 
 async fn read(first: civil::Date, days: i8) -> zbus::Result<HashMap<civil::Date, Vec<Event>>> {
     let conn = crate::bus::session().await?;
-    let calendars = open_all(&conn, "Calendar", "OpenCalendar").await?;
+    let calendars = open_marked(&conn, "Calendar", "OpenCalendar").await?;
 
     let tz = TimeZone::system();
     let utc = |time: civil::DateTime| -> String {
@@ -278,7 +289,7 @@ async fn read(first: civil::Date, days: i8) -> zbus::Result<HashMap<civil::Date,
                 utc(start.saturating_add(jiff::Span::new().days(1)).saturating_sub(jiff::Span::new().seconds(1))),
             );
             let mut events = Vec::new();
-            for (bus, path) in calendars {
+            for ((bus, path), holidays) in calendars {
                 let reply = conn
                     .call_method(
                         Some(bus.as_str()),
@@ -289,7 +300,10 @@ async fn read(first: civil::Date, days: i8) -> zbus::Result<HashMap<civil::Date,
                     )
                     .await;
                 match reply.and_then(|r| r.body().deserialize::<Vec<String>>().map_err(Into::into)) {
-                    Ok(objects) => events.extend(objects.iter().flat_map(|ics| parse(ics, tz)).filter(|e| e.on(day))),
+                    Ok(objects) => events.extend(objects.iter().flat_map(|ics| parse(ics, tz)).filter(|e| e.on(day)).map(|mut e| {
+                        e.holiday = *holidays && e.start.is_none();
+                        e
+                    })),
                     Err(err) => tracing::warn!("calendar query: {err}"),
                 }
             }
@@ -323,6 +337,48 @@ fn is_shown(keyfile: &str, kind: &str) -> bool {
         }
     }
     of_kind && enabled && selected
+}
+
+/// Whether a source is a calendar of public holidays, by its address, not
+/// its name (which is in any language, and anyone's to give): Google's
+/// holiday calendars' id ("en.hungarian#holiday@group.v.calendar.google.com")
+/// written out, as a subscription has it, or as its CalDAV has it, in
+/// base32hex before "@virtual"; Apple's and Thunderbird's holiday feeds.
+/// An address not known is no holiday calendar.
+fn is_holidays(keyfile: &str) -> bool {
+    const GOOGLE: &str = "#holiday@group.v.calendar.google.com";
+    // The end of the host, and the folder that holds only holidays there.
+    const FEEDS: [(&str, &str); 2] = [("calendars.icloud.com", "/holidays/"), ("thunderbird.net", "/media/caldata/")];
+    let (mut section, mut host, mut path) = ("", "", String::new());
+    for line in keyfile.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+        } else if let Some((key, value)) = line.split_once('=') {
+            match (section, key.trim()) {
+                ("Authentication", "Host") => host = value.trim(),
+                ("WebDAV Backend", "ResourcePath") => path = value.trim().replace("%23", "#").replace("%40", "@"),
+                _ => {}
+            }
+        }
+    }
+    path.contains(GOOGLE)
+        || path.split('/').filter_map(|part| base32hex(part.strip_suffix("@virtual")?)).any(|id| id.ends_with(GOOGLE))
+        || FEEDS.iter().any(|(end, folder)| host.ends_with(end) && path.starts_with(folder))
+}
+
+/// Text written in base32hex ("cln2sq…"), as Google's CalDAV writes a
+/// calendar's id.
+fn base32hex(text: &str) -> Option<String> {
+    let (mut bits, mut count, mut bytes) = (0u32, 0, Vec::new());
+    for c in text.chars() {
+        bits = bits << 5 | c.to_digit(32)?;
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+        }
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// A calendar for the settings' list: its id, name, account and color.
@@ -434,6 +490,7 @@ fn parse(ics: &str, tz: &TimeZone) -> Vec<Event> {
                     location: String::new(),
                     link: None,
                     birthday: false,
+                    holiday: false,
                     days: None,
                 });
                 all_day = (None, None, None);
@@ -704,5 +761,37 @@ mod tests {
         assert!(!is_shown("[Data Source]\nEnabled=false\n[Calendar]\n", "Calendar"));
         assert!(is_shown("[Data Source]\nEnabled=true\n[Task List]\nSelected=true\n", "Task List"));
         assert!(!is_shown("[Data Source]\nEnabled=true\n[Task List]\nSelected=false\n", "Task List"));
+    }
+
+    #[test]
+    fn holiday_calendars() {
+        let source = |name: &str, host: &str, path: &str| {
+            format!("[Data Source]\nDisplayName={name}\nEnabled=true\n\n[Authentication]\nHost={host}\n\n[WebDAV Backend]\nDisplayName={name}\nResourcePath={path}\n\n[Calendar]\nBackendName=caldav\nSelected=true\n")
+        };
+        let google = "apidata.googleusercontent.com";
+        // Google's, as GNOME Online Accounts adds it: the id in base32hex.
+        assert_eq!(
+            base32hex("cln2sq3ldpjm2sj9c5n26q3fdhkm8obp81jn4rrle0n7cbj3c5m6arj4c5p2sprfdtjmop9ecdnmq").as_deref(),
+            Some("en.hungarian#holiday@group.v.calendar.google.com")
+        );
+        assert!(is_holidays(&source(
+            "Holidays in Hungary",
+            google,
+            "/caldav/v2/cln2sq3ldpjm2sj9c5n26q3fdhkm8obp81jn4rrle0n7cbj3c5m6arj4c5p2sprfdtjmop9ecdnmq%40virtual/events/"
+        )));
+        // Subscribed to by its address, under any name.
+        assert!(is_holidays(&source("Ünnepek", "calendar.google.com", "/calendar/ical/hu.hungarian%23holiday%40group.v.calendar.google.com/public/basic.ics")));
+        assert!(is_holidays(&source("US", "p10-calendars.icloud.com", "/holidays/us_en.ics")));
+        // The name alone isn't enough, nor a folder of one's own days off.
+        assert!(!is_holidays(&source("Holidays in Hungary", google, "/caldav/v2/someone%40gmail.com/events/")));
+        assert!(!is_holidays(&source("Holidays", "cloud.example.com", "/remote.php/dav/calendars/me/holidays/")));
+        // Google's other made calendars: the contacts' birthdays.
+        assert!(!is_holidays(&source(
+            "Birthdays",
+            google,
+            "/caldav/v2/c5i68sj5edpm4rrfdchm6rreehgm6t3j81jn4rrle0n7cbj3c5m6arj4c5p2sprfdtjmop9ecdnmq%40virtual/events/"
+        )));
+        assert!(!is_holidays("[Data Source]\nDisplayName=Personal\n\n[Calendar]\nBackendName=local\n"));
+        assert_eq!(base32hex("not base32hex!"), None);
     }
 }

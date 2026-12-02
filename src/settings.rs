@@ -967,6 +967,7 @@ impl Settings {
                         .add(settings::item(T.calendar_year_day, switch(self.prefs.calendar_year_day, |p, on| p.calendar_year_day = on)))
                         .add(settings::item(T.calendar_week_column, switch(self.prefs.calendar_week_column, |p, on| p.calendar_week_column = on)))
                         .add(settings::item(T.calendar_weekends, switch(self.prefs.calendar_weekends, |p, on| p.calendar_weekends = on)))
+                        .add(settings::item(T.calendar_holidays, switch(self.prefs.calendar_holidays, |p, on| p.calendar_holidays = on)))
                         .add(settings::item::builder(T.week_start).flex_control(segments(week_starts(), self.prefs.week_start, |p, v| p.week_start = v)))
                         .add(settings::item(
                             T.agenda_days,

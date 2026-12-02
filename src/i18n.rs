@@ -424,6 +424,7 @@ strings!(
     usage_near,
     usage_renewed,
     calendar_weekends,
+    calendar_holidays,
     week_start,
     agenda_days,
     clock_date,

@@ -422,3 +422,4 @@ usage-pairs = Két sáv egy sorban
 usage-runs-out = Elfogy: { $apps }
 in-days = { $apps } nap múlva
 updated-to = Az Orbit frissült: { $apps }
+calendar-holidays = Ünnepnapok pirossal

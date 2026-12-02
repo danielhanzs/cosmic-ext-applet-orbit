@@ -51,11 +51,14 @@ impl App {
                 let busy = self.events.as_ref().is_some_and(|e| e.contains_key(&day));
                 let birthday = self.events.as_ref().and_then(|e| e.get(&day)).is_some_and(|e| e.iter().any(|e| e.birthday));
                 let weekend = self.prefs.calendar_weekends && day.weekday().to_monday_zero_offset() >= 5;
+                let holiday = self.prefs.calendar_holidays
+                    && self.events.as_ref().and_then(|e| e.get(&day)).is_some_and(|e| e.iter().any(|e| e.holiday));
                 let mut number = text::body(day.day().to_string());
                 if day == today && !selected {
                     number = number.class(theme::Text::Accent).font(cosmic::font::bold());
-                } else if weekend && !selected {
-                    // Saturdays and Sundays in red, as wall calendars print them.
+                } else if (weekend || holiday) && !selected {
+                    // Saturdays, Sundays and holidays in red, as wall
+                    // calendars print them.
                     number = number.class(if other {
                         theme::Text::Custom(|theme| iced::widget::text::Style {
                             color: Some(Color::from(theme.cosmic().destructive_color()).scale_alpha(0.4)),

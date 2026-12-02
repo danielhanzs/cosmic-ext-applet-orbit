@@ -422,3 +422,4 @@ usage-pairs = Two bars to a line
 usage-runs-out = Runs out { $apps }
 in-days = in { $apps } days
 updated-to = Orbit was updated to { $apps }
+calendar-holidays = Holidays in red

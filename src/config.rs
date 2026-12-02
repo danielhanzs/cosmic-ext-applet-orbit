@@ -410,6 +410,8 @@ pub struct Prefs {
     pub usage_alerts: bool,
     /// Saturdays and Sundays in a color of their own in the month.
     pub calendar_weekends: bool,
+    /// The days of the holiday calendars' events in that color too.
+    pub calendar_holidays: bool,
     /// The week's first day (0 Monday … 6 Sunday); none: the region's.
     pub week_start: Option<u8>,
     /// Days the agenda looks ahead, today with them.
@@ -529,6 +531,7 @@ impl Default for Prefs {
             usage_panel_fullest: false,
             usage_alerts: false,
             calendar_weekends: false,
+            calendar_holidays: true,
             week_start: None,
             agenda_days: 7,
             clock_date: true,
