@@ -419,3 +419,6 @@ dense = Tight spacing
 dense-hint = Less room between the cards and inside them.
 support = Support Orbit
 usage-pairs = Two bars to a line
+usage-runs-out = Runs out { $apps }
+in-days = in { $apps } days
+updated-to = Orbit was updated to { $apps }

@@ -419,3 +419,6 @@ dense = Szűk térközök
 dense-hint = Kevesebb hely a kártyák között és a kártyákon belül.
 support = Orbit támogatása
 usage-pairs = Két sáv egy sorban
+usage-runs-out = Elfogy: { $apps }
+in-days = { $apps } nap múlva
+updated-to = Az Orbit frissült: { $apps }

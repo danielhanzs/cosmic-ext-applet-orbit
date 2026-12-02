@@ -477,7 +477,7 @@ strings!(
 pub static T: LazyLock<Strings> = LazyLock::new(|| load(&LOADER));
 
 /// Messages that take the names of apps, placed where the language puts them.
-const WITH_APPS: [&str; 4] = ["recording", "filming", "mute-app", "week-n"];
+const WITH_APPS: [&str; 7] = ["recording", "filming", "mute-app", "week-n", "usage-runs-out", "in-days", "updated-to"];
 
 /// "Discord, Zoom using the microphone": `what` is one of `WITH_APPS`.
 pub fn using(what: &str, apps: &[String]) -> String {
@@ -489,6 +489,24 @@ pub fn using(what: &str, apps: &[String]) -> String {
 /// its number.
 pub fn week(date: jiff::civil::Date) -> String {
     using("week-n", &[week_number(date).to_string()])
+}
+
+/// "Runs out 14:20": when a limit would be used up at this pace.
+#[allow(dead_code)]
+pub fn runs_out(at: &str) -> String {
+    using("usage-runs-out", &[at.to_string()])
+}
+
+/// "in 23 days", where the language puts the number.
+#[allow(dead_code)]
+pub fn in_days(days: i64) -> String {
+    using("in-days", &[days.to_string()])
+}
+
+/// "Orbit was updated to 1.5.0".
+#[allow(dead_code)]
+pub fn updated_to(version: &str) -> String {
+    using("updated-to", &[version.to_string()])
 }
 
 /// The number of the week `date` is in, as the calendar's rows count them:
