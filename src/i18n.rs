@@ -426,6 +426,8 @@ strings!(
     usage_near,
     usage_renewed,
     calendar_weekends,
+    calendar_holidays,
+    countdown,
     week_start,
     agenda_days,
     clock_date,
@@ -507,19 +509,16 @@ pub fn week(date: jiff::civil::Date) -> String {
 }
 
 /// "Runs out 14:20": when a limit would be used up at this pace.
-#[allow(dead_code)]
 pub fn runs_out(at: &str) -> String {
     using("usage-runs-out", &[at.to_string()])
 }
 
 /// "in 23 days", where the language puts the number.
-#[allow(dead_code)]
 pub fn in_days(days: i64) -> String {
     using("in-days", &[days.to_string()])
 }
 
 /// "Orbit was updated to 1.5.0".
-#[allow(dead_code)]
 pub fn updated_to(version: &str) -> String {
     using("updated-to", &[version.to_string()])
 }

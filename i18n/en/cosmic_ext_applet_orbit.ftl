@@ -437,3 +437,5 @@ search = Search
 import-commands = This file has commands that will run on your computer:
 import-all = Import with commands
 import-prefs-only = Settings only
+calendar-holidays = Holidays in red
+countdown = Count down to this

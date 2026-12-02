@@ -437,3 +437,5 @@ search = Keresés
 import-commands = Ez a fájl parancsokat tartalmaz, amelyek a gépeden fognak futni:
 import-all = Importálás parancsokkal
 import-prefs-only = Csak a beállítások
+calendar-holidays = Ünnepnapok pirossal
+countdown = Visszaszámlálás eddig

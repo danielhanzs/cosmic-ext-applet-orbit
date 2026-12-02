@@ -1030,6 +1030,7 @@ impl Settings {
                         .add(settings::item(T.calendar_year_day, switch(self.prefs.calendar_year_day, |p, on| p.calendar_year_day = on)))
                         .add(settings::item(T.calendar_week_column, switch(self.prefs.calendar_week_column, |p, on| p.calendar_week_column = on)))
                         .add(settings::item(T.calendar_weekends, switch(self.prefs.calendar_weekends, |p, on| p.calendar_weekends = on)))
+                        .add(settings::item(T.calendar_holidays, switch(self.prefs.calendar_holidays, |p, on| p.calendar_holidays = on)))
                         .add(settings::item::builder(T.week_start).flex_control(segments(week_starts(), self.prefs.week_start, |p, v| p.week_start = v)))
                         .add(settings::item(
                             T.agenda_days,
@@ -2554,6 +2555,9 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.meeting_ahead, None, Page::Panel, None),
         (T.clock_date, None, Page::Panel, None),
         (T.clock_seconds, None, Page::Panel, None),
+        (T.clock_zone, None, Page::Panel, None),
+        (T.net_panel, None, Page::Panel, None),
+        (T.battery_time_panel, None, Page::Panel, None),
         (T.calendar_week, None, Page::Panel, None),
         (T.panel_icons, Some(T.panel_icons_hint), Page::Panel, None),
         (T.panel_spacing, None, Page::Panel, None),
@@ -2598,6 +2602,7 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.calendar_year_day, None, Page::Popup, calendar),
         (T.calendar_week_column, None, Page::Popup, calendar),
         (T.calendar_weekends, None, Page::Popup, calendar),
+        (T.calendar_holidays, None, Page::Popup, calendar),
         (T.week_start, None, Page::Popup, calendar),
         (T.agenda_days, None, Page::Popup, calendar),
         (T.calendars, None, Page::Popup, calendar),
@@ -2615,6 +2620,8 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.usage_pairs, None, Page::Popup, usage),
         (T.usage_left, None, Page::Popup, usage),
         (T.usage_pace, Some(T.usage_pace_hint), Page::Popup, usage),
+        (T.usage_forecast, None, Page::Popup, usage),
+        (T.usage_history, None, Page::Popup, usage),
         ("Claude Code", Some(T.usage_claude_hint), Page::Popup, usage),
         ("Codex", None, Page::Popup, usage),
         ("Antigravity", None, Page::Popup, usage),

@@ -22,16 +22,21 @@ impl App {
         );
         // Before each row, so set, its week of the year.
         let numbered = self.prefs.calendar_week_column;
-        let week_of = |text: String| {
+        let week_of = |text: String, lit: bool| {
             numbered.then(|| {
-                widget::container(text::caption(text).class(theme::Text::Custom(|theme| iced::widget::text::Style {
-                    color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.45)),
-                    ..Default::default()
-                })))
+                widget::container(text::caption(text).class(if lit {
+                    theme::Text::Accent
+                } else {
+                    theme::Text::Custom(|theme| iced::widget::text::Style {
+                        color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.45)),
+                        ..Default::default()
+                    })
+                }))
                 .center_x(Length::Fixed(20.0))
             })
         };
-        let mut names = widget::Row::new().spacing(2).push_maybe(week_of(String::new()));
+        let height = Length::Fixed(if self.prefs.dense { 32.0 } else { 38.0 });
+        let mut names = widget::Row::new().spacing(2).push_maybe(week_of(String::new(), false));
         for head in i18n::weekday_heads() {
             names = names.push(widget::container(text::caption(head)).center_x(Length::Fill));
         }
@@ -42,7 +47,12 @@ impl App {
                 break;
             }
             let week = i18n::week_number(monday);
-            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week_of(week.to_string()));
+            // A button: the whole week's events under the month, its number
+            // lit while they show.
+            let week = week_of(week.to_string(), self.week_shown == Some(monday)).map(|number| {
+                button::custom(number.center_y(Length::Fill)).class(style::flat()).padding(0).height(height).on_press(Message::Week(monday))
+            });
+            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week);
             for i in 0..7 {
                 let day = monday.saturating_add(jiff::Span::new().days(i));
                 // The months before and after fill the rows, faint.
@@ -51,11 +61,14 @@ impl App {
                 let busy = self.events.as_ref().is_some_and(|e| e.contains_key(&day));
                 let birthday = self.events.as_ref().and_then(|e| e.get(&day)).is_some_and(|e| e.iter().any(|e| e.birthday));
                 let weekend = self.prefs.calendar_weekends && day.weekday().to_monday_zero_offset() >= 5;
+                let holiday = self.prefs.calendar_holidays
+                    && self.events.as_ref().and_then(|e| e.get(&day)).is_some_and(|e| e.iter().any(|e| e.holiday));
                 let mut number = text::body(day.day().to_string());
                 if day == today && !selected {
                     number = number.class(theme::Text::Accent).font(cosmic::font::bold());
-                } else if weekend && !selected {
-                    // Saturdays and Sundays in red, as wall calendars print them.
+                } else if (weekend || holiday) && !selected {
+                    // Saturdays, Sundays and holidays in red, as wall
+                    // calendars print them.
                     number = number.class(if other {
                         theme::Text::Custom(|theme| iced::widget::text::Style {
                             color: Some(Color::from(theme.cosmic().destructive_color()).scale_alpha(0.4)),
@@ -94,7 +107,7 @@ impl App {
                         .class(if selected { style::picked() } else { style::flat() })
                         .padding([if self.prefs.dense { 1 } else { 4 }, 0])
                         .width(Length::Fill)
-                        .height(Length::Fixed(if self.prefs.dense { 32.0 } else { 38.0 }))
+                        .height(height)
                         .on_press(Message::Day(day)),
                 );
             }
@@ -110,15 +123,18 @@ impl App {
             let now = self.now.time();
             events.iter().find(|e| e.end.or(e.start).is_none_or(|t| t >= now))
         });
-        let summary = match (next, &self.events) {
-            (Some(e), _) => match e.start {
+        let counting = self.countdown();
+        // Closed, the countdown stands here; open, on a line of its own.
+        let summary = match (next, &self.events, counting.as_ref().filter(|_| !self.prefs.calendar_open)) {
+            (Some(e), ..) => match e.start {
                 Some(start) => format!("{} {}", i18n::clock(start), e.summary),
                 None => e.summary.clone(),
             },
+            (None, Some(_), Some(counting)) => counting.clone(),
             // Today had events, all over by now.
-            (None, Some(_)) if self.today.as_ref().is_some_and(|e| !e.is_empty()) => T.no_more_events.to_string(),
-            (None, Some(_)) => T.no_events.to_string(),
-            (None, None) => T.no_calendar.to_string(),
+            (None, Some(_), None) if self.today.as_ref().is_some_and(|e| !e.is_empty()) => T.no_more_events.to_string(),
+            (None, Some(_), None) => T.no_events.to_string(),
+            (None, None, _) => T.no_calendar.to_string(),
         };
         let shown = self.openness("calendar", self.prefs.calendar_open);
         let head = button::custom(
@@ -161,7 +177,19 @@ impl App {
             _ => (true, 0.0),
         };
         let agenda = self.prefs.calendar_agenda;
-        let mut column = widget::Column::new().spacing(8).push(widget::container(self.calendar_switch(agenda)).center_x(Length::Fill));
+        // "Trip to Rome · in 23 days", and a button to let it go.
+        let counting = counting.map(|label| {
+            widget::Row::new()
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(icon::from_name("starred-symbolic").size(12))
+                .push(container(text::caption(label).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                .push(small_button("window-close-symbolic", T.unpin.to_string(), Message::Countdown(None)))
+        });
+        let mut column = widget::Column::new()
+            .spacing(8)
+            .push_maybe(counting)
+            .push(widget::container(self.calendar_switch(agenda)).center_x(Length::Fill));
         if !agenda {
             let grid = container(self.month_grid()).padding(if forward { [0.0, 0.0, 0.0, slide] } else { [0.0, slide, 0.0, 0.0] });
             // The wheel over it turns the months.
@@ -184,12 +212,7 @@ impl App {
                         column = column.push(text::caption(T.no_events_week));
                     }
                     for (day, events) in shown {
-                        let name = match (day - today).get_days() {
-                            0 => T.today.to_string(),
-                            1 => T.tomorrow.to_string(),
-                            _ => format!("{} {}", i18n::weekday_short(day), i18n::short_date(day)),
-                        };
-                        column = column.push(text::heading(name));
+                        column = column.push(text::heading(Self::day_name(day, today)));
                         for event in events {
                             column = column.push(self.event_row(event, day));
                         }
@@ -197,21 +220,34 @@ impl App {
                 }
             }
             Some(days) => {
-                // The picked day, and back to today from another.
+                // A week picked by its number, while the numbers show.
+                let week = self.week_shown.filter(|_| self.prefs.calendar_week_column);
+                // The picked day or week, and back to today from another.
                 column = column.push(
                     widget::Row::new()
                         .align_y(Alignment::Center)
-                        .push(text::heading(i18n::long_date(self.selected)).width(Length::Fill))
+                        .push(text::heading(week.map_or_else(|| i18n::long_date(self.selected), i18n::week)).width(Length::Fill))
                         .push(button::text(T.today).on_press_maybe(
-                            (self.selected != today || self.visible != today.first_of_month()).then_some(Message::Today),
+                            (self.selected != today || self.visible != today.first_of_month() || week.is_some()).then_some(Message::Today),
                         )),
                 );
-                let events = days.get(&self.selected).map(Vec::as_slice).unwrap_or_default();
-                if events.is_empty() {
+                // The week's days that have events, each under its name, as
+                // far as the month's events go: a neighbouring month's days
+                // in its first and last rows aren't read.
+                let shown = match week {
+                    Some(start) => calendar::agenda(days, start, 7),
+                    None => calendar::agenda(days, self.selected, 1),
+                };
+                if shown.is_empty() {
                     column = column.push(text::caption(T.no_events));
                 }
-                for event in events {
-                    column = column.push(self.event_row(event, self.selected));
+                for (day, events) in shown {
+                    if week.is_some() {
+                        column = column.push(text::heading(Self::day_name(day, today)));
+                    }
+                    for event in events {
+                        column = column.push(self.event_row(event, day));
+                    }
                 }
             }
         }
@@ -407,7 +443,38 @@ impl App {
             .push(container(info).width(Length::Fill))
             .push_maybe(event.birthday.then(|| self.cake(day, false, 16.0, 16.0)))
             .push_maybe(self.join_button(event))
+            // On a day to come: count the days down to it, or no more.
+            .push_maybe((day > self.now.date()).then(|| {
+                let to = calendar::Countdown::to(event, day);
+                let pinned = self.prefs.countdown.as_ref() == Some(&to);
+                small_button(
+                    if pinned { "starred-symbolic" } else { "non-starred-symbolic" },
+                    if pinned { T.unpin } else { T.countdown }.to_string(),
+                    Message::Countdown((!pinned).then_some(to)),
+                )
+            }))
             .into()
+    }
+
+    /// A day's name over its events: "Today", "Tomorrow", "Fri 4 Dec".
+    fn day_name(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
+        match (day - today).get_days() {
+            0 => T.today.to_string(),
+            1 => T.tomorrow.to_string(),
+            _ => format!("{} {}", i18n::weekday_short(day), i18n::short_date(day)),
+        }
+    }
+
+    /// "Trip to Rome · in 23 days": the event counted down to. None in a
+    /// preview: its name is the user's own.
+    fn countdown(&self) -> Option<String> {
+        let to = self.prefs.countdown.as_ref().filter(|_| !private())?;
+        let when = match to.days_left(self.now.date())? {
+            0 => T.today.to_string(),
+            1 => T.tomorrow.to_string(),
+            days => i18n::in_days(days),
+        };
+        Some(format!("{} · {when}", to.name))
     }
 
     /// Month or agenda, side by side.

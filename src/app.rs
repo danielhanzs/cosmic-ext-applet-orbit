@@ -304,6 +304,9 @@ pub struct App {
     /// when it was read.
     agenda: Option<HashMap<civil::Date, Vec<Event>>>,
     agenda_read: Option<(civil::Date, Instant)>,
+    /// The week whose events show under the month in place of the picked
+    /// day's, by the day its row starts on.
+    week_shown: Option<civil::Date>,
     /// Apps using a camera.
     camera: Vec<String>,
     camera_checking: bool,
@@ -705,6 +708,8 @@ pub enum Message {
     Agenda(civil::Date, Option<HashMap<civil::Date, Vec<Event>>>),
     /// The calendar open on the agenda (true) or the month.
     CalendarAgenda(bool),
+    /// The event to count the days down to; none: no more.
+    Countdown(Option<calendar::Countdown>),
     CheckCamera,
     A11y(desktop::A11y),
     Reader(desktop::ReaderResponse),
@@ -757,6 +762,8 @@ pub enum Message {
     Profile(String),
     MediaControl(&'static str),
     Day(jiff::civil::Date),
+    /// A week's number clicked, by the day its row starts on.
+    Week(jiff::civil::Date),
     PrevMonth,
     Today,
     NextMonth,
@@ -1018,6 +1025,13 @@ impl App {
         self.agenda_read = Some((from, Instant::now()));
         let days = self.prefs.agenda_days();
         run(async move { Message::Agenda(from, calendar::range(from, days).await) })
+    }
+
+    /// The countdown let go once its day has passed.
+    fn expire_countdown(&mut self) {
+        if self.prefs.countdown.as_ref().is_some_and(|to| to.days_left(self.now.date()).is_none()) {
+            self.pref(|p| p.countdown = None);
+        }
     }
 
     /// A seek or an app's volume set if it stays as it is for a moment.
@@ -1371,6 +1385,22 @@ impl App {
     }
 
     fn open(&mut self) -> app::Task<Message> {
+        // Not kept as left: every card starts folded (here, not at the
+        // closing: the setting may have changed since, or Orbit started anew).
+        let p = &self.prefs;
+        if preview().is_none() && !p.remember_open && (p.calendar_open || p.weather_open || p.mixer_open || p.notifications_open) {
+            self.pref(|p| {
+                p.calendar_open = false;
+                p.weather_open = false;
+                p.mixer_open = false;
+                p.notifications_open = false;
+            });
+        }
+        self.show()
+    }
+
+    /// The popup put up, its cards as they are.
+    fn show(&mut self) -> app::Task<Message> {
         let Some(parent) = self.core.main_window_id() else {
             return Task::none();
         };
@@ -1390,6 +1420,7 @@ impl App {
         if self.visible != today.first_of_month() {
             self.selected = today;
             self.visible = today.first_of_month();
+            self.week_shown = None;
             tasks.push(self.load_events());
         }
         if self.read_on_open.is_none_or(|at| at.elapsed() > REREAD) {
@@ -1559,16 +1590,6 @@ impl App {
         self.keyed = false;
         self.query.clear();
         self.island_outputs = false;
-        // Not kept as left: every card folded again for the next opening.
-        let p = &self.prefs;
-        if !p.remember_open && (p.calendar_open || p.weather_open || p.mixer_open || p.notifications_open) {
-            self.pref(|p| {
-                p.calendar_open = false;
-                p.weather_open = false;
-                p.mixer_open = false;
-                p.notifications_open = false;
-            });
-        }
         match self.popup.take() {
             Some(id) => cosmic::surface::surface_task(surface::action::destroy_popup(id)),
             None => Task::none(),
@@ -2225,10 +2246,12 @@ impl App {
         if now.date() != self.now.date() {
             self.selected = now.date();
             self.visible = now.date().first_of_month();
+            self.week_shown = None;
             self.now = now;
             self.events_read = None;
             self.weather_read = None;
             self.meetings_told.clear();
+            self.expire_countdown();
             let weather = if self.weather_wanted() { self.update(Message::CheckWeather) } else { Task::none() };
             return Task::batch([self.load_events(), weather]);
         }
@@ -2814,6 +2837,7 @@ impl cosmic::Application for App {
             events_read: None,
             agenda: None,
             agenda_read: None,
+            week_shown: None,
             meetings_told: HashSet::new(),
             noted: HashMap::new(),
             scene_watch: Default::default(),
@@ -2929,6 +2953,8 @@ impl cosmic::Application for App {
                 crate::config::Seen::Same => {}
             }
         }
+        // A countdown whose day passed while Orbit wasn't running.
+        app.expire_countdown();
         // ORBIT_PREVIEW=fullscreen,islands,calendar,weather: opens by itself, set
         // so for this run only (nothing is saved), for screenshots.
         if let Some(preview) = preview() {
@@ -3219,7 +3245,7 @@ impl cosmic::Application for App {
                 // Open: again, in its new shape.
                 if self.popup.is_some() && (old.layout != self.prefs.layout || old.columns() != self.prefs.columns()) {
                     let close = self.close();
-                    tasks.push(Task::batch([close, self.open()]));
+                    tasks.push(Task::batch([close, self.show()]));
                 }
                 return Task::batch(tasks);
             }
@@ -3851,6 +3877,7 @@ impl cosmic::Application for App {
                 self.pref(|p| p.calendar_agenda = on);
                 return self.load_agenda();
             }
+            Message::Countdown(to) => self.pref(|p| p.countdown = to),
             Message::ToggleCalendar => {
                 self.toggled = Some(("calendar", Instant::now()));
                 self.pref(|p| p.calendar_open = !p.calendar_open);
@@ -4472,8 +4499,11 @@ impl cosmic::Application for App {
                     return fire(media::control(media.bus.clone(), method));
                 }
             }
+            // Its events under the month; clicked again, the picked day's.
+            Message::Week(start) => self.week_shown = (self.week_shown != Some(start)).then_some(start),
             Message::Day(date) => {
                 self.selected = date;
+                self.week_shown = None;
                 // A day of the month before or after: that month.
                 if date.first_of_month() != self.visible {
                     self.visible = date.first_of_month();
@@ -4485,6 +4515,7 @@ impl cosmic::Application for App {
                 self.month_turned = Some((matches!(message, Message::NextMonth), Instant::now()));
                 let step = jiff::Span::new().months(if matches!(message, Message::PrevMonth) { -1 } else { 1 });
                 self.visible = self.visible.saturating_add(step);
+                self.week_shown = None;
                 return self.load_events();
             }
             Message::Secret(agent::Event::Cancel(path)) => {
