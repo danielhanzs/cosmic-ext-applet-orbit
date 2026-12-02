@@ -169,6 +169,12 @@ pub enum Message {
     SaveScript,
     DeleteScript,
     CancelScript,
+    /// All the settings written to a file the user picks, or read from
+    /// one; then the file's name (none: cancelled), with what it held.
+    Export,
+    Exported(Result<Option<String>, String>),
+    Import,
+    Imported(Result<Option<(String, String)>, String>),
     /// Orbit's icon on the About page clicked.
     Moon,
     /// Drawn again: the moon moved, a check mark went back.
@@ -229,6 +235,8 @@ pub struct Settings {
     /// (id 0: a new one).
     scripts: Vec<ScriptCard>,
     script_form: Option<ScriptCard>,
+    /// The settings' file last written or read, or what went wrong with it.
+    transfer: Option<Result<String, String>>,
     /// What was copied last, and when: its button shows a check mark.
     copied: Option<(String, std::time::Instant)>,
     /// Clicks on the About page's icon; when its moon set off round it.
@@ -1678,6 +1686,31 @@ impl Settings {
                     .on_press(Message::OpenUrl(url)),
             );
         }
+        // The settings as a file, out and in; under the buttons the file
+        // it was, or why not.
+        let mut transfer = widget::Column::new()
+            .spacing(8)
+            .push(
+                widget::Row::new()
+                    .spacing(8)
+                    .push(button::standard(T.export_settings).on_press(Message::Export))
+                    .push(button::standard(T.import_settings).on_press(Message::Import))
+                    // A narrow window: one under the other.
+                    .wrap(),
+            )
+            .push(text::caption(T.settings_file_hint));
+        match &self.transfer {
+            Some(Ok(file)) => {
+                let done = widget::Row::new().spacing(6).align_y(Alignment::Center);
+                transfer = transfer.push(done.push(icon::from_name("object-select-symbolic").size(14)).push(text::caption(file.as_str())));
+            }
+            Some(Err(err)) => {
+                transfer = transfer.push(widget::container(text::caption(err.as_str())).class(cosmic::theme::Container::custom(|theme| {
+                    iced::widget::container::Style { text_color: Some(theme.cosmic().destructive_color().into()), ..Default::default() }
+                })));
+            }
+            None => {}
+        }
         let mut support = settings::section().title(T.support);
         for (name, url) in SUPPORT {
             support = support.add(widget::list::button(link(name)).on_press(Message::OpenUrl(url.to_string())));
@@ -1701,6 +1734,7 @@ impl Settings {
                 .add(settings::item(T.license, text::body("GPL-3.0")))
                 .into(),
             section.into(),
+            settings::section().add(transfer).into(),
             support.into(),
             text::caption(T.trademark).into(),
         ])
@@ -1762,6 +1796,7 @@ impl Application for Settings {
             custom_form: None,
             scripts: crate::config::load_scripts(),
             script_form: None,
+            transfer: None,
             copied: None,
             taps: flourish::Taps::default(),
             orbiting: None,
@@ -1962,6 +1997,46 @@ impl Application for Settings {
                 }
             }
             Message::CancelScript => self.script_form = None,
+            Message::Export => {
+                let text = crate::config::export(&Prefs::load_shared(), &crate::config::load_custom(), &crate::config::load_scripts());
+                let write = async move {
+                    let Some(path) = pick_file(true).await? else { return Ok(None) };
+                    tokio::fs::write(&path, text).await.map_err(|err| err.to_string())?;
+                    Ok(Some(file_shown(&path)))
+                };
+                return Task::perform(write, |written| cosmic::Action::App(Message::Exported(written)));
+            }
+            Message::Exported(written) => self.transfer = written.transpose(),
+            Message::Import => {
+                let read = async {
+                    let Some(path) = pick_file(false).await? else { return Ok(None) };
+                    // Not text at all: no settings of Orbit's either.
+                    let text = tokio::fs::read_to_string(&path).await.map_err(|_| T.import_failed.to_string())?;
+                    Ok(Some((file_shown(&path), text)))
+                };
+                return Task::perform(read, |read| cosmic::Action::App(Message::Imported(read)));
+            }
+            Message::Imported(Ok(Some((file, text)))) => {
+                let imported = crate::config::import(&text).map_err(|err| {
+                    tracing::warn!("{file} doesn't import: {err}");
+                    T.import_failed.to_string()
+                });
+                match imported.and_then(|(prefs, tiles, scripts)| crate::config::replace(prefs, &tiles, &scripts)) {
+                    // The window's own state: as saved now.
+                    Ok(()) => {
+                        self.transfer = Some(Ok(file));
+                        self.custom_form = None;
+                        self.script_form = None;
+                        self.scene_form = None;
+                        self.prefs = Prefs::load_shared();
+                        self.custom = crate::config::load_custom();
+                        self.scripts = crate::config::load_scripts();
+                        self.city_input = self.prefs.weather_place.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                    }
+                    Err(err) => self.transfer = Some(Err(err)),
+                }
+            }
+            Message::Imported(read) => self.transfer = read.err().map(Err),
             Message::Suggestions(found) => self.suggestions = found,
             Message::KdeConnect(found) => self.kdeconnect = found,
             Message::Calendars(found) => self.calendars = found,
@@ -2262,6 +2337,34 @@ fn copyable(code: String, copied: Option<&(String, std::time::Instant)>) -> Elem
         .push(code_box)
         .push(tip(button::icon(icon::from_name(copy)).on_press(Message::Copy(code)), T.copy, widget::tooltip::Position::Top))
         .into()
+}
+
+/// A file picked in the desktop portal's chooser, to save the settings
+/// into or to open: none if cancelled. From a Flatpak it's a path of the
+/// document portal's, that one file the sandbox may read and write.
+async fn pick_file(save: bool) -> Result<Option<std::path::PathBuf>, String> {
+    use zbus::zvariant::Value;
+    let (method, title) = if save { ("SaveFile", T.export_settings) } else { ("OpenFile", T.import_settings) };
+    let title = title.trim_end_matches(['…', '.']);
+    let options = |token: String| {
+        let mut options = std::collections::HashMap::from([("handle_token", Value::from(token))]);
+        if save {
+            options.insert("current_name", Value::from("Orbit-settings.json"));
+        }
+        options
+    };
+    let picked = crate::bus::portal("org.freedesktop.portal.FileChooser", method, |token| ("", title, options(token))).await?;
+    let uris = picked.and_then(|r| Vec::<String>::try_from(r.get("uris")?.try_clone().ok()?).ok()).unwrap_or_default();
+    Ok(uris.first().and_then(|uri| url::Url::parse(uri).ok()?.to_file_path().ok()))
+}
+
+/// A picked file, as shown under the buttons: where it is; from a Flatpak
+/// only its name (the document portal's path says nothing).
+fn file_shown(path: &std::path::Path) -> String {
+    match path.file_name() {
+        Some(name) if crate::host::in_flatpak() => name.to_string_lossy().into_owned(),
+        _ => path.display().to_string(),
+    }
 }
 
 fn window_title() -> String {

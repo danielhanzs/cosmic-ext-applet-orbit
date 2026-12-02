@@ -423,3 +423,7 @@ usage-runs-out = Runs out { $apps }
 in-days = in { $apps } days
 updated-to = Orbit was updated to { $apps }
 whats-new = What's new
+export-settings = Export settings…
+import-settings = Import settings…
+settings-file-hint = Your tiles and script cards go with them.
+import-failed = This file isn't Orbit's settings.

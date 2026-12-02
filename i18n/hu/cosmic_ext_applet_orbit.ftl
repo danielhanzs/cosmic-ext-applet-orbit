@@ -423,3 +423,7 @@ usage-runs-out = Elfogy: { $apps }
 in-days = { $apps } nap múlva
 updated-to = Az Orbit frissült: { $apps }
 whats-new = Újdonságok
+export-settings = Beállítások exportálása…
+import-settings = Beállítások importálása…
+settings-file-hint = A csempéid és a script-kártyáid is benne vannak.
+import-failed = Ez a fájl nem az Orbit beállításait tartalmazza.

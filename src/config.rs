@@ -863,6 +863,46 @@ fn save_list<T: serde::Serialize>(path: Option<std::path::PathBuf>, list: &[T], 
     }
 }
 
+/// All the settings as one file (JSON), to keep or take to another
+/// computer: the shared ones, and the user's own tiles and script cards
+/// with their commands. Not the SSH places used lately, nor anything kept
+/// elsewhere (passwords are the keyring's).
+pub fn export(prefs: &Prefs, tiles: &[Custom], scripts: &[ScriptCard]) -> String {
+    let file = serde_json::json!({ "orbit": env!("CARGO_PKG_VERSION"), "prefs": prefs, "tiles": tiles, "scripts": scripts });
+    serde_json::to_string_pretty(&file).unwrap_or_default()
+}
+
+/// What `export` wrote, read back: all of it, or what's wrong with it.
+/// Every part has to be there: any other JSON isn't Orbit's settings.
+pub fn import(text: &str) -> Result<(Prefs, Vec<Custom>, Vec<ScriptCard>), String> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        #[serde(rename = "orbit")]
+        _orbit: String,
+        prefs: Prefs,
+        tiles: Vec<Custom>,
+        scripts: Vec<ScriptCard>,
+    }
+    let file: File = serde_json::from_str(text).map_err(|err| err.to_string())?;
+    Ok((file.prefs, file.tiles, file.scripts))
+}
+
+/// Imported settings put in place of the ones now, saved as the app saves
+/// them. Those are kept first, in Orbit's own folder, as a file to import
+/// back; if that can't be written, nothing changes.
+pub fn replace(mut prefs: Prefs, tiles: &[Custom], scripts: &[ScriptCard]) -> Result<(), String> {
+    let now = Prefs::load_shared();
+    let aside = private("before-import.json").ok_or("no config folder")?;
+    write_private(&aside, export(&now, &load_custom(), &load_scripts()).as_bytes()).map_err(|err| format!("{}: {err}", aside.display()))?;
+    // Which Orbit ran here last is this computer's to know.
+    prefs.seen_version = now.seen_version;
+    // The user's own first: the applet looks for them when the shared ones change.
+    save_custom(tiles);
+    save_scripts(scripts);
+    prefs.save();
+    Ok(())
+}
+
 /// A COSMIC on/off setting, read and written as COSMIC Settings does.
 pub struct Flag(pub &'static str, pub &'static str);
 
@@ -971,6 +1011,47 @@ mod tests {
         assert_eq!(Seen::of("1.5.0", "1.5.0"), Seen::Same);
         // Put back to an older one: told too, it's another than was seen.
         assert_eq!(Seen::of("1.5.0", "1.4.0"), Seen::Updated);
+    }
+
+    #[test]
+    fn exported_settings_import_the_same() {
+        let prefs = Prefs {
+            dense: true,
+            columns: Some(3),
+            sections: vec![Section::Weather, Section::Script(2)],
+            placement: vec![(Section::Script(2), 1)],
+            tiles: vec![Tile::Custom(7), Tile::Scene(1)],
+            scenes: vec![Scene { id: 1, name: "Night".into(), volume: Some(0.3), triggers: vec![Trigger::At { hour: 22, minute: 30 }], ..Default::default() }],
+            clocks: vec!["Asia/Tokyo".into()],
+            ..Default::default()
+        };
+        let tiles = vec![Custom { id: 7, name: "Backup".into(), command: "rsync -a ~/a \"b c\"".into(), confirm: true, ..Default::default() }];
+        let scripts = vec![ScriptCard { id: 2, name: "Löad".into(), command: "uptime".into(), interval_secs: 30 }];
+        let file = export(&prefs, &tiles, &scripts);
+        let (read, read_tiles, read_scripts) = import(&file).unwrap();
+        assert!(read.dense && read.columns == Some(3) && read.scenes == prefs.scenes && read.placement == prefs.placement);
+        assert_eq!((&read_tiles, &read_scripts), (&tiles, &scripts));
+        // Every setting, not only those looked at: written again it's the same file.
+        assert_eq!(export(&read, &read_tiles, &read_scripts), file);
+    }
+
+    #[test]
+    fn other_files_are_not_imported() {
+        for garbage in [
+            "",
+            "hello",
+            "{}",
+            "[1, 2]",
+            // A part missing; a setting of another type.
+            r#"{"orbit": "1.5.0", "prefs": {}}"#,
+            r#"{"orbit": "1.5.0", "prefs": {"dense": "yes"}, "tiles": [], "scripts": []}"#,
+            r#"{"orbit": "1.5.0", "prefs": {}, "tiles": [{"id": "one"}], "scripts": []}"#,
+        ] {
+            assert!(import(garbage).is_err(), "{garbage}");
+        }
+        // Settings a newer Orbit added are left out, the rest read.
+        let newer = r#"{"orbit": "9.0.0", "prefs": {"dense": true, "not_yet": 1}, "tiles": [], "scripts": []}"#;
+        assert!(import(newer).unwrap().0.dense);
     }
 
     /// Through cosmic-config, as saved: the cards of before read as before,
