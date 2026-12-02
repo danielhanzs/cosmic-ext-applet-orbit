@@ -2707,6 +2707,7 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.dense, Some(T.dense_hint), Page::Popup, None),
         (T.columns, Some(T.columns_hint), Page::Popup, None),
         (T.islands, None, Page::Popup, None),
+        (T.compact_popup, Some(T.compact_popup_hint), Page::Popup, None),
         (T.cards, Some(T.cards_drag_hint), Page::Popup, None),
         // ---- Popup > Add cards
         (T.add_cards, None, Page::Popup, Some(Sub::AddCards)),
