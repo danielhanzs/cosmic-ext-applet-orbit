@@ -422,6 +422,12 @@ pub struct Prefs {
     pub clock_date: bool,
     pub clock_seconds: bool,
     pub clock_week: bool,
+    /// On the panel: the network's speed down and up.
+    pub net_panel: bool,
+    /// On the panel: the time the battery has left, beside its icon.
+    pub battery_time_panel: bool,
+    /// A second time zone after the panel's clock (one of `clocks`).
+    pub clock_zone: Option<String>,
     pub units: Units,
     /// The wind in metres a second (with metric units).
     pub wind_ms: bool,
@@ -540,6 +546,9 @@ impl Default for Prefs {
             clock_date: true,
             clock_seconds: false,
             clock_week: false,
+            net_panel: false,
+            battery_time_panel: false,
+            clock_zone: None,
             units: Units::Auto,
             wind_ms: false,
             calm: false,

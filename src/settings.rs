@@ -522,12 +522,27 @@ impl Settings {
             .title(T.clock)
             .add(settings::item(T.clock_date, switch(p.clock_date, |p, on| p.clock_date = on)))
             .add(settings::item(T.clock_seconds, switch(p.clock_seconds, |p, on| p.clock_seconds = on)))
-            .add(settings::item(T.calendar_week, switch(p.clock_week, |p, on| p.clock_week = on)));
+            .add(settings::item(T.calendar_week, switch(p.clock_week, |p, on| p.clock_week = on)))
+            .add(if p.clocks.is_empty() {
+                settings::item::builder(T.clock_zone).description(T.clock_zone_hint).control(widget::space())
+            } else {
+                // Named by their city, as on the Clocks card.
+                let cities = p.clocks.iter().map(|zone| zone.rsplit('/').next().unwrap_or(zone).replace('_', " "));
+                let names: Vec<String> = std::iter::once(T.off.to_string()).chain(cities).collect();
+                let zones = p.clocks.clone();
+                let chosen = p.clock_zone.as_ref().and_then(|zone| zones.iter().position(|z| z == zone)).map_or(0, |i| i + 1);
+                settings::item::builder(T.clock_zone).control(widget::dropdown(names, Some(chosen), move |i| {
+                    let zone = i.checked_sub(1).and_then(|i| zones.get(i).cloned());
+                    set(move |p| p.clock_zone = zone.clone())
+                }))
+            });
         settings::view_column(vec![
             self.panel_preview(),
             settings::section()
                 .title(T.show_on_panel)
                 .add(settings::item(T.clock, switch(p.clock, |p, on| p.clock = on)))
+                .add(settings::item(T.net_panel, switch(p.net_panel, |p, on| p.net_panel = on)))
+                .add(settings::item(T.battery_time_panel, switch(p.battery_time_panel, |p, on| p.battery_time_panel = on)))
                 .add(settings::item::builder(T.weather).description(T.weather_panel_hint).control(weather_controls))
                 .add(
                     settings::item::builder(T.pomodoro)
@@ -610,34 +625,48 @@ impl Settings {
         let with_text = |handle: icon::Handle, label: String| -> Element<'static, Message> {
             widget::Row::new().spacing(4).align_y(Alignment::Center).push(glyph(handle, false)).push(text::body(label)).into()
         };
-        let mut items = vec![
-            glyph(named("network-wireless-signal-excellent-symbolic"), false),
-            glyph(named("audio-volume-high-symbolic"), false),
-        ];
-        // A tile that's on (Do not disturb), and two that are off.
-        if p.panel_icons != PanelIcons::None {
+        // As on the panel: what comes and goes first, what's always there after.
+        let mut items = Vec::new();
+        if p.meeting_panel {
+            items.push(with_text(named("x-office-calendar-symbolic"), format!("{} · 5 min", T.meeting_sample)));
+        }
+        if p.pomodoro_panel {
+            items.push(text::body("24:13").into());
+        }
+        // A tile that's on (Do not disturb): with only those shown, it comes and goes.
+        if p.panel_icons == PanelIcons::Active {
             items.push(glyph(named("notification-disabled-symbolic"), false));
         }
+        items.push(glyph(named("network-wireless-signal-excellent-symbolic"), false));
+        if p.net_panel {
+            items.push(text::body("↓1.2M ↑85K").into());
+        }
+        items.push(glyph(named("audio-volume-high-symbolic"), false));
+        // All of them: the one that's on, and two that are off.
         if p.panel_icons == PanelIcons::All {
+            items.push(glyph(named("notification-disabled-symbolic"), false));
             items.push(glyph(named("airplane-mode-symbolic"), true));
             items.push(glyph(crate::icons::dark_style(), true));
         }
-        items.push(glyph(crate::icons::battery(64.0, false, false), false));
+        if p.battery_time_panel {
+            items.push(with_text(crate::icons::battery(64.0, false, false), "2:10".into()));
+        } else {
+            items.push(glyph(crate::icons::battery(64.0, false, false), false));
+        }
         if p.sections.contains(&Section::Usage) && p.usage_panel {
             items.push(with_text(crate::icons::meter(42.0, 18.0), "42%".into()));
         }
         if p.weather_panel {
             items.push(with_text(named("weather-few-clouds-symbolic"), "12°".into()));
         }
-        if p.pomodoro_panel {
-            items.push(text::body("24:13").into());
-        }
-        if p.meeting_panel {
-            items.push(with_text(named("x-office-calendar-symbolic"), format!("{} · 5 min", T.meeting_sample)));
-        }
         if p.clock {
             let now = jiff::Zoned::now();
-            items.push(text::body(format!("{}  {}", i18n::short_date(now.date()), i18n::clock(now.time()))).into());
+            let mut clock = format!("{}  {}", i18n::short_date(now.date()), i18n::clock(now.time()));
+            // The second time zone after it, as on the panel.
+            if let Some(there) = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| now.in_tz(zone).ok()) {
+                clock = format!("{clock} · {} {}", i18n::clock(there.time()), there.strftime("%Z"));
+            }
+            items.push(text::body(clock).into());
         }
         let gap = p.spacing.gap(cosmic::theme::spacing().space_xs);
         let bar = widget::container(widget::row::with_children(items).spacing(gap).align_y(Alignment::Center))

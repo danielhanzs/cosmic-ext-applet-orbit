@@ -424,3 +424,7 @@ in-days = { $apps } nap múlva
 updated-to = Az Orbit frissült: { $apps }
 usage-forecast = Előrejelzés, mikor fogy el a keret
 usage-history = Az utolsó 24 óra görbeként
+net-panel = Hálózati sebesség
+battery-time-panel = Akkumulátor hátralévő ideje
+clock-zone = Második időzóna
+clock-zone-hint = Előbb adj hozzá világórákat az Órák kártyán.

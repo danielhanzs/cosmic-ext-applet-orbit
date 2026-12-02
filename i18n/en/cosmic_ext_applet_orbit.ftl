@@ -424,3 +424,7 @@ in-days = in { $apps } days
 updated-to = Orbit was updated to { $apps }
 usage-forecast = Forecast when a limit runs out
 usage-history = Last 24 hours as a curve
+net-panel = Network speed
+battery-time-panel = Battery time left
+clock-zone = Second time zone
+clock-zone-hint = Add world clocks on the Clocks card first.

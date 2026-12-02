@@ -91,6 +91,27 @@ fn network(dev: &str) -> (u64, u64) {
         .fold((0, 0), |(rx, tx), (r, t)| (rx + r, tx + t))
 }
 
+/// The network's counters alone (bytes received and sent since boot), and
+/// when they were read: for the panel's speed, read all the while, so
+/// without starting a program for it outside a sandbox.
+pub type Traffic = (Instant, (u64, u64));
+
+pub async fn traffic() -> Option<Traffic> {
+    let dev = if crate::host::in_flatpak() {
+        let out = crate::host::command("cat").arg("/proc/net/dev").output().await.ok()?;
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    } else {
+        tokio::fs::read_to_string("/proc/net/dev").await.ok()?
+    };
+    Some((Instant::now(), network(&dev)))
+}
+
+/// Bytes a second, down and up, between two such reads.
+pub fn speed((before, (was_down, was_up)): Traffic, (at, (down, up)): Traffic) -> (f64, f64) {
+    let secs = at.duration_since(before).as_secs_f64().max(0.1);
+    (down.saturating_sub(was_down) as f64 / secs, up.saturating_sub(was_up) as f64 / secs)
+}
+
 /// Temperatures in °C and how busy the graphics card is, where the
 /// machine tells.
 #[derive(Debug, Clone, Copy, Default)]
@@ -240,6 +261,20 @@ pub fn rate(bytes: f64) -> String {
     }
 }
 
+/// "1.2M", "85K", "0B": bytes a second in four characters at most, for the
+/// panel. A decimal only under ten; never "1000K" or "10.0K".
+pub fn short_rate(bytes: f64) -> String {
+    // NaN and what's below nothing: nothing.
+    let mut value = bytes.max(0.0);
+    let mut unit = 0;
+    while value >= 999.5 && unit < 4 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let letter = ["B", "K", "M", "G", "T"][unit];
+    if unit > 0 && value < 9.95 { format!("{value:.1}{letter}") } else { format!("{value:.0}{letter}") }
+}
+
 /// "5.2 / 15.6 GiB" (from kB)
 pub fn gigabytes((used, total): (u64, u64)) -> String {
     format!("{:.1} / {:.1} GiB", used as f64 / 1048576.0, total as f64 / 1048576.0)
@@ -258,6 +293,20 @@ mod tests {
         assert_eq!(network(dev), (1000, 200));
         assert_eq!(rate(1_234_567.0), "1.2 MB/s");
         assert_eq!(rate(340_000.0), "340 kB/s");
+    }
+
+    #[test]
+    fn short_rates_stay_four_characters() {
+        let shown: Vec<String> = [0.0, 999.0, 1000.0, 12_345.0, 1_234_567.0, 123_456_789.0].into_iter().map(short_rate).collect();
+        assert_eq!(shown, ["0B", "999B", "1.0K", "12K", "1.2M", "123M"]);
+        // Where rounding would add a character: the next step instead.
+        assert_eq!((short_rate(999.7), short_rate(9_960.0), short_rate(999_600.0)), ("1.0K".into(), "10K".into(), "1.0M".into()));
+        assert_eq!((short_rate(f64::NAN), short_rate(-5.0)), ("0B".into(), "0B".into()));
+        let start = Instant::now();
+        let later = start + std::time::Duration::from_secs(2);
+        assert_eq!(speed((start, (1000, 500)), (later, (5000, 500))), (2000.0, 0.0));
+        // An interface gone, its bytes with it: nothing, not a negative speed.
+        assert_eq!(speed((start, (1000, 500)), (later, (10, 0))), (0.0, 0.0));
     }
 
     #[test]
