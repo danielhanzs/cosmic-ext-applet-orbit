@@ -417,3 +417,4 @@ remember-open = Eling kertu sing kabukak
 remember-open-hint = Mati: saben kertu diwiwiti katekuk.
 dense = Jarak rapet
 dense-hint = Luwih sithik papan ing antarane kertu lan ing njerone.
+support = Dhukung Orbit

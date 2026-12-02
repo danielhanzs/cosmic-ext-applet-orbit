@@ -417,3 +417,4 @@ remember-open = Ghi nhớ các thẻ đang mở
 remember-open-hint = Tắt: mọi thẻ đều bắt đầu ở trạng thái thu gọn.
 dense = Giãn cách hẹp
 dense-hint = Ít khoảng trống hơn giữa các thẻ và bên trong thẻ.
+support = Ủng hộ Orbit

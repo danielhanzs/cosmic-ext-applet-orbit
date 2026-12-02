@@ -417,3 +417,4 @@ remember-open = Muna opin spjöld
 remember-open-hint = Slökkt: hvert spjald byrjar samanbrotið.
 dense = Þétt bil
 dense-hint = Minna pláss milli spjaldanna og inni í þeim.
+support = Styrkja Orbit

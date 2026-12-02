@@ -6,7 +6,8 @@
     <a href="#install">Install</a> ·
     <a href="#whats-in-it">What's in it</a> ·
     <a href="#troubleshooting">Troubleshooting</a> ·
-    <a href="#translating">Translating</a>
+    <a href="#translating">Translating</a> ·
+    <a href="#support">Support</a>
   </p>
 </div>
 
@@ -255,6 +256,12 @@ flatpak run io.github.danielhanzs.CosmicExtAppletOrbit --check   # Flatpak
 Orbit is in the 76 languages COSMIC is translated into. Most started as
 machine translations, so fixes from native speakers are very welcome. Each
 language is one file in `i18n/`. Edit it, keep the ids and open a pull request.
+
+## Support
+
+Orbit is free and open source, made in spare time. If it's useful to you, you
+can help keep it going on [GitHub Sponsors](https://github.com/sponsors/danielhanzs)
+or [Ko-fi](https://ko-fi.com/danielhanzs).
 
 ## Credits
 

@@ -417,3 +417,4 @@ remember-open = Įsiminti atvertas korteles
 remember-open-hint = Išjungta: kiekviena kortelė pradžioje suskleista.
 dense = Glaustas išdėstymas
 dense-hint = Mažiau vietos tarp kortelių ir jų viduje.
+support = Paremkite Orbit

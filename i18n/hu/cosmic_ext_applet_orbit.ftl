@@ -417,3 +417,4 @@ remember-open = Nyitott kártyák megjegyzése
 remember-open-hint = Kikapcsolva minden kártya összecsukva indul.
 dense = Szűk térközök
 dense-hint = Kevesebb hely a kártyák között és a kártyákon belül.
+support = Orbit támogatása

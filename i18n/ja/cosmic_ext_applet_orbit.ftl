@@ -417,3 +417,4 @@ remember-open = 開いたカードを記憶
 remember-open-hint = オフ: すべてのカードが折りたたまれた状態で始まります。
 dense = 間隔を詰める
 dense-hint = カード間とカード内の余白を減らします。
+support = Orbit を支援

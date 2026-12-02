@@ -417,3 +417,4 @@ remember-open = Jäta avatud kaardid meelde
 remember-open-hint = Väljas: iga kaart algab kokkuvoldituna.
 dense = Tihe paigutus
 dense-hint = Vähem ruumi kaartide vahel ja nende sees.
+support = Toeta Orbitit

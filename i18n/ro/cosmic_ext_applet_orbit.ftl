@@ -417,3 +417,4 @@ remember-open = Ține minte cardurile deschise
 remember-open-hint = Oprit: fiecare card pornește pliat.
 dense = Spațiere strânsă
 dense-hint = Mai puțin loc între carduri și în interiorul lor.
+support = Susține Orbit

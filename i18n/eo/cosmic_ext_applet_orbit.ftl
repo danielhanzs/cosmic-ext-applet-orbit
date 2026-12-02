@@ -417,3 +417,4 @@ remember-open = Memori malfermitajn kartojn
 remember-open-hint = Malŝaltite: ĉiu karto komenciĝas faldita.
 dense = Densa aranĝo
 dense-hint = Malpli da spaco inter la kartoj kaj en ili.
+support = Subteni Orbit

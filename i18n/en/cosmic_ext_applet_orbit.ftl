@@ -417,3 +417,4 @@ remember-open = Remember open cards
 remember-open-hint = Off: every card starts folded.
 dense = Tight spacing
 dense-hint = Less room between the cards and inside them.
+support = Support Orbit

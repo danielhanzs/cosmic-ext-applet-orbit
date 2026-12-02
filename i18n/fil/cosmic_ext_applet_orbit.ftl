@@ -417,3 +417,4 @@ remember-open = Tandaan ang mga bukas na card
 remember-open-hint = Naka-off: nakatiklop ang bawat card sa simula.
 dense = Masikip na pagitan
 dense-hint = Mas kaunting espasyo sa pagitan at sa loob ng mga card.
+support = Suportahan ang Orbit

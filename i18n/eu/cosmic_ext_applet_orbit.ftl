@@ -417,3 +417,4 @@ remember-open = Gogoratu irekitako txartelak
 remember-open-hint = Desaktibatuta: txartel guztiak tolestuta hasten dira.
 dense = Tarte estuak
 dense-hint = Leku gutxiago txartelen artean eta barruan.
+support = Lagundu Orbit

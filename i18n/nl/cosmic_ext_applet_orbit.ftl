@@ -417,3 +417,4 @@ remember-open = Open kaarten onthouden
 remember-open-hint = Uit: elke kaart begint ingeklapt.
 dense = Krappe ruimte
 dense-hint = Minder ruimte tussen de kaarten en erbinnen.
+support = Steun Orbit

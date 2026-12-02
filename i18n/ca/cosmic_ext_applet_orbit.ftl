@@ -417,3 +417,4 @@ remember-open = Recorda les targetes obertes
 remember-open-hint = Desactivat: totes les targetes comencen plegades.
 dense = Espaiat ajustat
 dense-hint = Menys espai entre les targetes i dins d'elles.
+support = Dona suport a l'Orbit

@@ -417,3 +417,4 @@ remember-open = ክፉታት ካርድታት ዘክር
 remember-open-hint = ጥፉእ፦ ነፍሲ ወከፍ ካርድ ተዓጺፉ ይጅምር።
 dense = ጸቢብ ርሕቀት
 dense-hint = ኣብ መንጎ ካርድታትን ኣብ ውሽጦምን ዝወሓደ ቦታ።
+support = Orbit ደግፍ

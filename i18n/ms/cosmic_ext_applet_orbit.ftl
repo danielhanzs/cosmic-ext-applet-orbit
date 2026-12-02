@@ -417,3 +417,4 @@ remember-open = Ingat kad yang terbuka
 remember-open-hint = Mati: setiap kad bermula terlipat.
 dense = Jarak rapat
 dense-hint = Kurang ruang antara kad dan di dalamnya.
+support = Sokong Orbit

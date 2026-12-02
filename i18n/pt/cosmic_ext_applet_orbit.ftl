@@ -417,3 +417,4 @@ remember-open = Lembrar os cartões abertos
 remember-open-hint = Desligado: todos os cartões começam recolhidos.
 dense = Espaçamento apertado
 dense-hint = Menos espaço entre os cartões e dentro deles.
+support = Apoiar o Orbit

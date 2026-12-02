@@ -26,6 +26,8 @@ use crate::{
 const HOME: &str = "https://github.com/danielhanzs/cosmic-ext-applet-orbit";
 /// Orbit's website (GitHub Pages, from site/).
 const SITE: &str = "https://orbit.dhanzs.dev/";
+/// Where Orbit can be supported, by name.
+const SUPPORT: [(&str, &str); 2] = [("GitHub Sponsors", "https://github.com/sponsors/danielhanzs"), ("Ko-fi", "https://ko-fi.com/danielhanzs")];
 /// The weather's places besides the main one, at most.
 const MORE_PLACES: usize = 4;
 
@@ -1675,6 +1677,10 @@ impl Settings {
                     .on_press(Message::OpenUrl(url)),
             );
         }
+        let mut support = settings::section().title(T.support);
+        for (name, url) in SUPPORT {
+            support = support.add(widget::list::button(link(name)).on_press(Message::OpenUrl(url.to_string())));
+        }
         settings::view_column(vec![
             widget::Column::new()
                 .spacing(4)
@@ -1694,6 +1700,7 @@ impl Settings {
                 .add(settings::item(T.license, text::body("GPL-3.0")))
                 .into(),
             section.into(),
+            support.into(),
             text::caption(T.trademark).into(),
         ])
         .into()

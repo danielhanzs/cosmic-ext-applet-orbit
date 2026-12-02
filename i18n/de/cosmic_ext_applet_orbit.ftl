@@ -417,3 +417,4 @@ remember-open = Offene Karten merken
 remember-open-hint = Aus: Jede Karte startet eingeklappt.
 dense = Enge Abstände
 dense-hint = Weniger Platz zwischen den Karten und in ihnen.
+support = Orbit unterstützen

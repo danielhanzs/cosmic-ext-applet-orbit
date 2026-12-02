@@ -417,3 +417,4 @@ remember-open = تذكّر البطاقات المفتوحة
 remember-open-hint = عند الإيقاف: تبدأ كل بطاقة مطوية.
 dense = تباعد ضيّق
 dense-hint = مساحة أقل بين البطاقات وداخلها.
+support = ادعم Orbit

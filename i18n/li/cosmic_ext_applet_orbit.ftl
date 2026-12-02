@@ -417,3 +417,4 @@ remember-open = Ope kaarte ónthaoje
 remember-open-hint = Oet: eder kaart begint ingeklap.
 dense = Krappe roemte
 dense-hint = Minder roemte tösse de kaarte en d'rin.
+support = Sjteun Orbit

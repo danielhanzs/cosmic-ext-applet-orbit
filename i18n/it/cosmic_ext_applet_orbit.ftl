@@ -417,3 +417,4 @@ remember-open = Ricorda le schede aperte
 remember-open-hint = Disattivato: ogni scheda parte ripiegata.
 dense = Spaziatura stretta
 dense-hint = Meno spazio tra le schede e al loro interno.
+support = Sostieni Orbit

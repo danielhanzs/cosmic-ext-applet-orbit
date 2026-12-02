@@ -417,3 +417,4 @@ remember-open = 記住開啟的卡片
 remember-open-hint = 關閉時：每張卡片開始時都是收合的。
 dense = 緊湊間距
 dense-hint = 減少卡片之間和卡片內部的空間。
+support = 支持 Orbit

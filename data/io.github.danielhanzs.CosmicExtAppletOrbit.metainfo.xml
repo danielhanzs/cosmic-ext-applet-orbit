@@ -81,6 +81,7 @@
   <url type="help">https://github.com/danielhanzs/cosmic-ext-applet-orbit#readme</url>
   <url type="translate">https://github.com/danielhanzs/cosmic-ext-applet-orbit/tree/main/i18n</url>
   <url type="contribute">https://github.com/danielhanzs/cosmic-ext-applet-orbit/pulls</url>
+  <url type="donation">https://github.com/sponsors/danielhanzs</url>
   <provides>
     <id>io.github.danielhanzs.CosmicExtAppletOrbit.desktop</id>
     <!-- What the COSMIC Store lists under Applets. -->

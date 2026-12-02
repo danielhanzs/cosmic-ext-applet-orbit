@@ -417,3 +417,4 @@ remember-open = खुले कार्ड याद रखें
 remember-open-hint = बंद: हर कार्ड सिमटा हुआ शुरू होता है।
 dense = कम अंतराल
 dense-hint = कार्डों के बीच और उनके अंदर कम जगह।
+support = Orbit का समर्थन करें

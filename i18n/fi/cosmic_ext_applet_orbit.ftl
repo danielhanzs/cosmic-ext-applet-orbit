@@ -417,3 +417,4 @@ remember-open = Muista avoimet kortit
 remember-open-hint = Pois: jokainen kortti alkaa suljettuna.
 dense = Tiivis asettelu
 dense-hint = Vähemmän tilaa korttien välissä ja sisällä.
+support = Tue Orbitia

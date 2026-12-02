@@ -417,3 +417,4 @@ remember-open = לזכור כרטיסים פתוחים
 remember-open-hint = כבוי: כל כרטיס מתחיל מקופל.
 dense = ריווח צפוף
 dense-hint = פחות מקום בין הכרטיסים ובתוכם.
+support = תמיכה ב־Orbit

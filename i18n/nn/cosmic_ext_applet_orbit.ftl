@@ -417,3 +417,4 @@ remember-open = Hugs opne kort
 remember-open-hint = Av: alle kort startar samanfalda.
 dense = Tett avstand
 dense-hint = Mindre plass mellom korta og inni dei.
+support = Støtt Orbit
