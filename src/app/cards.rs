@@ -22,16 +22,21 @@ impl App {
         );
         // Before each row, so set, its week of the year.
         let numbered = self.prefs.calendar_week_column;
-        let week_of = |text: String| {
+        let week_of = |text: String, lit: bool| {
             numbered.then(|| {
-                widget::container(text::caption(text).class(theme::Text::Custom(|theme| iced::widget::text::Style {
-                    color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.45)),
-                    ..Default::default()
-                })))
+                widget::container(text::caption(text).class(if lit {
+                    theme::Text::Accent
+                } else {
+                    theme::Text::Custom(|theme| iced::widget::text::Style {
+                        color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.45)),
+                        ..Default::default()
+                    })
+                }))
                 .center_x(Length::Fixed(20.0))
             })
         };
-        let mut names = widget::Row::new().spacing(2).push_maybe(week_of(String::new()));
+        let height = Length::Fixed(if self.prefs.dense { 32.0 } else { 38.0 });
+        let mut names = widget::Row::new().spacing(2).push_maybe(week_of(String::new(), false));
         for head in i18n::weekday_heads() {
             names = names.push(widget::container(text::caption(head)).center_x(Length::Fill));
         }
@@ -42,7 +47,12 @@ impl App {
                 break;
             }
             let week = i18n::week_number(monday);
-            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week_of(week.to_string()));
+            // A button: the whole week's events under the month, its number
+            // lit while they show.
+            let week = week_of(week.to_string(), self.week_shown == Some(monday)).map(|number| {
+                button::custom(number.center_y(Length::Fill)).class(style::flat()).padding(0).height(height).on_press(Message::Week(monday))
+            });
+            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week);
             for i in 0..7 {
                 let day = monday.saturating_add(jiff::Span::new().days(i));
                 // The months before and after fill the rows, faint.
@@ -97,7 +107,7 @@ impl App {
                         .class(if selected { style::picked() } else { style::flat() })
                         .padding([if self.prefs.dense { 1 } else { 4 }, 0])
                         .width(Length::Fill)
-                        .height(Length::Fixed(if self.prefs.dense { 32.0 } else { 38.0 }))
+                        .height(height)
                         .on_press(Message::Day(day)),
                 );
             }
@@ -202,12 +212,7 @@ impl App {
                         column = column.push(text::caption(T.no_events_week));
                     }
                     for (day, events) in shown {
-                        let name = match (day - today).get_days() {
-                            0 => T.today.to_string(),
-                            1 => T.tomorrow.to_string(),
-                            _ => format!("{} {}", i18n::weekday_short(day), i18n::short_date(day)),
-                        };
-                        column = column.push(text::heading(name));
+                        column = column.push(text::heading(Self::day_name(day, today)));
                         for event in events {
                             column = column.push(self.event_row(event, day));
                         }
@@ -215,21 +220,34 @@ impl App {
                 }
             }
             Some(days) => {
-                // The picked day, and back to today from another.
+                // A week picked by its number, while the numbers show.
+                let week = self.week_shown.filter(|_| self.prefs.calendar_week_column);
+                // The picked day or week, and back to today from another.
                 column = column.push(
                     widget::Row::new()
                         .align_y(Alignment::Center)
-                        .push(text::heading(i18n::long_date(self.selected)).width(Length::Fill))
+                        .push(text::heading(week.map_or_else(|| i18n::long_date(self.selected), i18n::week)).width(Length::Fill))
                         .push(button::text(T.today).on_press_maybe(
-                            (self.selected != today || self.visible != today.first_of_month()).then_some(Message::Today),
+                            (self.selected != today || self.visible != today.first_of_month() || week.is_some()).then_some(Message::Today),
                         )),
                 );
-                let events = days.get(&self.selected).map(Vec::as_slice).unwrap_or_default();
-                if events.is_empty() {
+                // The week's days that have events, each under its name, as
+                // far as the month's events go: a neighbouring month's days
+                // in its first and last rows aren't read.
+                let shown = match week {
+                    Some(start) => calendar::agenda(days, start, 7),
+                    None => calendar::agenda(days, self.selected, 1),
+                };
+                if shown.is_empty() {
                     column = column.push(text::caption(T.no_events));
                 }
-                for event in events {
-                    column = column.push(self.event_row(event, self.selected));
+                for (day, events) in shown {
+                    if week.is_some() {
+                        column = column.push(text::heading(Self::day_name(day, today)));
+                    }
+                    for event in events {
+                        column = column.push(self.event_row(event, day));
+                    }
                 }
             }
         }
@@ -420,6 +438,15 @@ impl App {
                 )
             }))
             .into()
+    }
+
+    /// A day's name over its events: "Today", "Tomorrow", "Fri 4 Dec".
+    fn day_name(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
+        match (day - today).get_days() {
+            0 => T.today.to_string(),
+            1 => T.tomorrow.to_string(),
+            _ => format!("{} {}", i18n::weekday_short(day), i18n::short_date(day)),
+        }
     }
 
     /// "Trip to Rome · in 23 days": the event counted down to. None in a

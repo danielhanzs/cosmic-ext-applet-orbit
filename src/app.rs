@@ -302,6 +302,9 @@ pub struct App {
     /// when it was read.
     agenda: Option<HashMap<civil::Date, Vec<Event>>>,
     agenda_read: Option<(civil::Date, Instant)>,
+    /// The week whose events show under the month in place of the picked
+    /// day's, by the day its row starts on.
+    week_shown: Option<civil::Date>,
     /// Apps using a camera.
     camera: Vec<String>,
     camera_checking: bool,
@@ -738,6 +741,8 @@ pub enum Message {
     Profile(String),
     MediaControl(&'static str),
     Day(jiff::civil::Date),
+    /// A week's number clicked, by the day its row starts on.
+    Week(jiff::civil::Date),
     PrevMonth,
     Today,
     NextMonth,
@@ -1377,6 +1382,7 @@ impl App {
         if self.visible != today.first_of_month() {
             self.selected = today;
             self.visible = today.first_of_month();
+            self.week_shown = None;
             tasks.push(self.load_events());
         }
         if self.read_on_open.is_none_or(|at| at.elapsed() > REREAD) {
@@ -2151,6 +2157,7 @@ impl App {
         if now.date() != self.now.date() {
             self.selected = now.date();
             self.visible = now.date().first_of_month();
+            self.week_shown = None;
             self.now = now;
             self.events_read = None;
             self.weather_read = None;
@@ -2732,6 +2739,7 @@ impl cosmic::Application for App {
             events_read: None,
             agenda: None,
             agenda_read: None,
+            week_shown: None,
             meetings_told: HashSet::new(),
             noted: HashMap::new(),
             scene_watch: Default::default(),
@@ -4332,8 +4340,11 @@ impl cosmic::Application for App {
                     return fire(media::control(media.bus.clone(), method));
                 }
             }
+            // Its events under the month; clicked again, the picked day's.
+            Message::Week(start) => self.week_shown = (self.week_shown != Some(start)).then_some(start),
             Message::Day(date) => {
                 self.selected = date;
+                self.week_shown = None;
                 // A day of the month before or after: that month.
                 if date.first_of_month() != self.visible {
                     self.visible = date.first_of_month();
@@ -4345,6 +4356,7 @@ impl cosmic::Application for App {
                 self.month_turned = Some((matches!(message, Message::NextMonth), Instant::now()));
                 let step = jiff::Span::new().months(if matches!(message, Message::PrevMonth) { -1 } else { 1 });
                 self.visible = self.visible.saturating_add(step);
+                self.week_shown = None;
                 return self.load_events();
             }
             Message::Secret(agent::Event::Cancel(path)) => {
