@@ -63,19 +63,19 @@
   <screenshots>
     <screenshot type="default">
       <caption>Quick tiles, sliders, the calendar and the weather with air quality, in one popup</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.6.1/data/screenshots/dropdown.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.0/data/screenshots/dropdown.png</image>
     </screenshot>
     <screenshot>
       <caption>Three columns: calendar, weather, clocks, tasks, a note, system and AI usage</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.6.1/data/screenshots/columns.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.0/data/screenshots/columns.png</image>
     </screenshot>
     <screenshot>
       <caption>As separate islands, with medium-contrast tiles, the AI usage and world clocks</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.6.1/data/screenshots/islands.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.0/data/screenshots/islands.png</image>
     </screenshot>
     <screenshot>
       <caption>The settings window: how the popup opens, its columns and cards</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v1.6.1/data/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.0/data/screenshots/settings.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.danielhanzs.CosmicExtAppletOrbit.desktop</launchable>
@@ -120,6 +120,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.0.0" date="2026-12-03">
+      <description>
+        <p>Desktop widgets (--widgets daemon): pin any card onto your desktop as auto-height Masonry stacks with COSMIC panel and dock awareness, drag-and-drop Layout Editor, Background/Top/Overlay layers with optional click-through, Desktop-only vs Desktop + Popup split, and per-card panel-bar visibility toggles; card entrance animation styles (Rising, From the side, Together) and left side-panel mode across all 76 locales; migrated jiff to 1.0 and updated dependencies.</p>
+      </description>
+    </release>
     <release version="1.6.1" date="2026-12-02">
       <description>
         <p>Smarter calculator and search (base and timezone conversions, implicit multiplication, speed and area units, quick timers and alarms, multi-word matching); flexible timer durations, weekday alarms and 5-minute alarm snooze; customizable Pomodoro presets; note checklist counter, star syntax and clear completed; new scene triggers; multi-distro update counting; script card ANSI stripping, copy rows and status dots; SSH config comments and custom ports; 2FA code copy on notifications; system swap, uptime, load average and high disk warnings.</p>
