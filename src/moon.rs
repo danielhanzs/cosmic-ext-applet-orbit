@@ -45,8 +45,8 @@ impl Phase {
 
 /// Whether the moon turns full (true) or new (false) during `date` in `tz`.
 pub fn mark(date: civil::Date, tz: &TimeZone) -> Option<bool> {
-    let start = phase(date.to_zoned(tz.clone()).ok()?.timestamp());
-    let end = phase(date.tomorrow().ok()?.to_zoned(tz.clone()).ok()?.timestamp());
+    let start = phase(date.to_zoned_datetime(tz.clone()).ok()?.timestamp());
+    let end = phase(date.tomorrow().ok()?.to_zoned_datetime(tz.clone()).ok()?.timestamp());
     if end < start {
         Some(false)
     } else if start < 0.5 && end >= 0.5 {

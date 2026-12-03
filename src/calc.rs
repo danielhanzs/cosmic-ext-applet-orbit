@@ -3,7 +3,7 @@
 //! Sums, unit conversions and timezone conversions typed into the popup's search:
 //! "12*7", "(3+4)^2", "15% of 80", "5 km in mi", "30°C to F", "255 to hex", "14:00 UTC to CET".
 
-use jiff::{Zoned, civil, tz::TimeZone};
+use jiff::{ZonedDateTime, civil, tz::TimeZone};
 
 /// What's typed, worked out: the number (to copy) and its unit, as
 /// ("84", "") or ("3.10686", "mi"); None when it's neither.
@@ -379,7 +379,7 @@ fn parse_clock(s: &str) -> Option<civil::Time> {
 }
 
 /// Converts "14:00 UTC to CET", "now in Tokyo", etc. relative to `now`.
-fn convert_timezone_at(query: &str, now: &Zoned) -> Option<(String, String)> {
+fn convert_timezone_at(query: &str, now: &ZonedDateTime) -> Option<(String, String)> {
     let words: Vec<&str> = query.split_whitespace().collect();
     let (src_zoned, dst_tz) = match words.as_slice() {
         [first, prep, dst] if first.eq_ignore_ascii_case("now") && is_connector(prep) => {
@@ -390,14 +390,14 @@ fn convert_timezone_at(query: &str, now: &Zoned) -> Option<(String, String)> {
             let src_tz = resolve_tz(src)?;
             let dst_tz = resolve_tz(dst)?;
             let src_date = now.with_time_zone(src_tz.clone()).date();
-            (src_date.to_datetime(time).to_zoned(src_tz).ok()?, dst_tz)
+            (src_date.to_datetime(time).to_zoned_datetime(src_tz).ok()?, dst_tz)
         }
         [time_str, src, prep, dst] if is_connector(prep) => {
             let time = parse_clock(time_str)?;
             let src_tz = resolve_tz(src)?;
             let dst_tz = resolve_tz(dst)?;
             let src_date = now.with_time_zone(src_tz.clone()).date();
-            (src_date.to_datetime(time).to_zoned(src_tz).ok()?, dst_tz)
+            (src_date.to_datetime(time).to_zoned_datetime(src_tz).ok()?, dst_tz)
         }
         _ => return None,
     };
@@ -414,7 +414,7 @@ fn convert_timezone_at(query: &str, now: &Zoned) -> Option<(String, String)> {
 }
 
 fn convert_timezone(query: &str) -> Option<(String, String)> {
-    convert_timezone_at(query, &Zoned::now())
+    convert_timezone_at(query, &ZonedDateTime::now())
 }
 
 /// "<expr or number> [in|to|->|=|as] hex|bin|oct|dec"
@@ -596,7 +596,7 @@ mod tests {
 
     #[test]
     fn timezone_conversions() {
-        let winter: jiff::Zoned = "2026-01-15T12:00:00Z[UTC]".parse().unwrap();
+        let winter: jiff::ZonedDateTime = "2026-01-15T12:00:00Z[UTC]".parse().unwrap();
         assert_eq!(super::convert_timezone_at("14:00 UTC to CET", &winter), Some(("15:00".into(), "CET".into())));
         assert_eq!(super::convert_timezone_at("14:00 UTC EST", &winter), Some(("09:00".into(), "EST".into())));
         assert_eq!(super::convert_timezone_at("20:00 UTC to Tokyo", &winter), Some(("05:00 (+1d)".into(), "JST".into())));
@@ -607,7 +607,7 @@ mod tests {
             Some(("08:00".into(), "EST".into()))
         );
         // Summer DST labels reflect CEST / EDT instead of hardcoded standard-time names.
-        let summer: jiff::Zoned = "2026-07-15T12:00:00Z[UTC]".parse().unwrap();
+        let summer: jiff::ZonedDateTime = "2026-07-15T12:00:00Z[UTC]".parse().unwrap();
         assert_eq!(super::convert_timezone_at("14:00 UTC to Paris", &summer), Some(("16:00".into(), "CEST".into())));
         assert_eq!(super::convert_timezone_at("14:00 UTC to NY", &summer), Some(("10:00".into(), "EDT".into())));
 

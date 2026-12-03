@@ -807,7 +807,7 @@ impl Settings {
             items.push(with_text(named("weather-few-clouds-symbolic"), "12°".into()));
         }
         if p.clock {
-            let now = jiff::Zoned::now();
+            let now = jiff::ZonedDateTime::now();
             let mut clock = i18n::short_date_time(now.datetime(), false);
             // The second time zone after it, as on the panel.
             if let Some(there) = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| now.in_tz(zone).ok()) {

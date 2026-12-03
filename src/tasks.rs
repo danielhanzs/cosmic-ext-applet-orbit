@@ -118,7 +118,7 @@ fn parse(ics: &str) -> Option<Open> {
 fn due_day(value: &str) -> Option<civil::Date> {
     if let Some(utc) = value.strip_suffix('Z') {
         let at = civil::DateTime::strptime("%Y%m%dT%H%M%S", utc).ok()?;
-        return Some(at.to_zoned(jiff::tz::TimeZone::UTC).ok()?.with_time_zone(jiff::tz::TimeZone::system()).date());
+        return Some(at.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?.with_time_zone(jiff::tz::TimeZone::system()).date());
     }
     civil::Date::strptime("%Y%m%d", value.get(..8)?).ok()
 }

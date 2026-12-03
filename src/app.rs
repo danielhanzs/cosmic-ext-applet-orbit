@@ -12,7 +12,7 @@ use cosmic::{
     theme,
     widget::{self, button, container, icon, text},
 };
-use jiff::{Zoned, civil};
+use jiff::{ZonedDateTime, civil};
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::{
@@ -303,7 +303,7 @@ pub struct App {
     player_wheeled: Option<Instant>,
     dnd: bool,
     dark: bool,
-    now: Zoned,
+    now: ZonedDateTime,
     /// The panel clock's second time zone, looked up as the settings change.
     zone: Option<jiff::tz::TimeZone>,
     /// The day picked in the calendar, and the month shown.
@@ -405,7 +405,7 @@ pub struct App {
     /// Keep awake turned off while being asked for.
     awake_cancelled: bool,
     /// Keep awake ends then, after the minutes chosen; None: when turned off.
-    awake_until: Option<(Zoned, u32)>,
+    awake_until: Option<(ZonedDateTime, u32)>,
     /// Do not disturb turned on for a pomodoro focus, to turn off after.
     dnd_for_focus: bool,
     workspaces: Option<cosmic::cctk::sctk::reexports::calloop::channel::Sender<workspaces::Command>>,
@@ -2393,7 +2393,7 @@ impl App {
 
     /// "11:39" today, "K 00:59" another day.
     fn day_clock(&self, at: jiff::Timestamp) -> String {
-        let at = at.to_zoned(jiff::tz::TimeZone::system());
+        let at = at.to_zoned_datetime(jiff::tz::TimeZone::system());
         let day = if at.date() == self.now.date() { String::new() } else { format!("{} ", i18n::weekday_short(at.date())) };
         format!("{day}{}", i18n::clock(at.time()))
     }
@@ -2612,7 +2612,7 @@ impl App {
             };
             return fire(desktop::notify(summary.to_string(), body.to_string()));
         }
-        let now = Zoned::now();
+        let now = ZonedDateTime::now();
         // A new day, maybe after a night suspended (Instants stood still):
         // today's events and the forecast read anew.
         if now.date() != self.now.date() {
@@ -2647,7 +2647,7 @@ impl App {
     /// Scenes whose time or battery level just came.
     fn scenes_by_time(&mut self) -> app::Task<Message> {
         let battery = self.battery.as_ref().map(|b| (b.percent, b.charging));
-        let on = self.scene_watch.tick(&self.prefs.scenes, Zoned::now().datetime(), battery);
+        let on = self.scene_watch.tick(&self.prefs.scenes, ZonedDateTime::now().datetime(), battery);
         self.scenes_on(on)
     }
 
@@ -3177,10 +3177,10 @@ impl cosmic::Application for App {
             player_wheeled: None,
             dnd: DND.get(),
             dark: DARK.get(),
-            now: Zoned::now(),
+            now: ZonedDateTime::now(),
             zone: None,
-            selected: Zoned::now().date(),
-            visible: Zoned::now().date().first_of_month(),
+            selected: ZonedDateTime::now().date(),
+            visible: ZonedDateTime::now().date().first_of_month(),
             events: None,
             today: None,
             camera: Vec::new(),
@@ -3312,7 +3312,7 @@ impl cosmic::Application for App {
             custom_polling: false,
             scripts: HashMap::new(),
             pomodoro: pomodoro::Pomodoro::default(),
-            focus_days: if private() { pomodoro::sample(Zoned::now().date()) } else { crate::config::load_focus() },
+            focus_days: if private() { pomodoro::sample(ZonedDateTime::now().date()) } else { crate::config::load_focus() },
             weather: None,
             weather_read: None,
             weather_asked: 0,
@@ -4123,7 +4123,7 @@ impl cosmic::Application for App {
                 self.timers.retain(|(ends, _, _)| *ends > now);
                 // Alarms go by the wall clock: right after a suspend too.
                 if self.alarms.iter().any(|a| a.at <= wall.as_second()) {
-                    let rung = crate::alarms::ring(&mut self.alarms, &Zoned::now());
+                    let rung = crate::alarms::ring(&mut self.alarms, &ZonedDateTime::now());
                     crate::config::save_alarms(&self.alarms);
                     chime |= !rung.is_empty();
                     for a in rung {
@@ -4841,7 +4841,7 @@ impl cosmic::Application for App {
             Message::QuickAlarm(time, name) => {
                 self.query.clear();
                 let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
-                let at = crate::alarms::next(time, &Zoned::now()).as_second();
+                let at = crate::alarms::next(time, &ZonedDateTime::now()).as_second();
                 self.alarms.push(crate::alarms::Alarm { id, hour: time.hour(), minute: time.minute(), name, daily: false, weekdays: false, at });
                 self.alarms.sort_by_key(|a| a.at);
                 crate::config::save_alarms(&self.alarms);
@@ -4852,7 +4852,7 @@ impl cosmic::Application for App {
                 if let Some((time, name)) = crate::alarms::alarm(&self.alarm_input) {
                     self.alarm_input.clear();
                     let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
-                    let at = crate::alarms::next(time, &Zoned::now()).as_second();
+                    let at = crate::alarms::next(time, &ZonedDateTime::now()).as_second();
                     self.alarms.push(crate::alarms::Alarm { id, hour: time.hour(), minute: time.minute(), name, daily: false, weekdays: false, at });
                     self.alarms.sort_by_key(|a| a.at);
                     crate::config::save_alarms(&self.alarms);
@@ -4869,13 +4869,13 @@ impl cosmic::Application for App {
                         (true, false) => (false, true),
                         _ => (false, false),
                     };
-                    a.at = crate::alarms::next_for(a.time(), a.weekdays, &Zoned::now()).as_second();
+                    a.at = crate::alarms::next_for(a.time(), a.weekdays, &ZonedDateTime::now()).as_second();
                     self.alarms.sort_by_key(|a| a.at);
                     crate::config::save_alarms(&self.alarms);
                 }
             }
             Message::SnoozeAlarm(name) => {
-                if let Ok(target) = Zoned::now().checked_add(jiff::Span::new().minutes(5)) {
+                if let Ok(target) = ZonedDateTime::now().checked_add(jiff::Span::new().minutes(5)) {
                     let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
                     self.alarms.push(crate::alarms::Alarm {
                         id,
@@ -5498,7 +5498,7 @@ impl cosmic::Application for App {
             let date = self.now.date();
             let seconds = self.prefs.clock_seconds;
             // With seconds, the time as it is at this draw (a preview's stands still).
-            let now = if seconds && preview().is_none() { jiff::Zoned::now() } else { self.now.clone() };
+            let now = if seconds && preview().is_none() { jiff::ZonedDateTime::now() } else { self.now.clone() };
             let clock = if horizontal {
                 // "Dec 2, 14:30": the date and the time written together, as
                 // COSMIC's clock writes them; or the time alone.

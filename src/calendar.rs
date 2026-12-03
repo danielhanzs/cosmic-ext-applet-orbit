@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use jiff::{Zoned, civil, tz::TimeZone};
+use jiff::{ZonedDateTime, civil, tz::TimeZone};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 const SOURCES: &str = "org.gnome.evolution.dataserver.Sources5";
@@ -267,9 +267,9 @@ pub async fn add_event(day: civil::Date, input: String) -> zbus::Result<()> {
     let now = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string();
     let (when, title) = match input.split_once(' ').and_then(|(t, rest)| Some((civil::Time::strptime("%H:%M", t).ok()?, rest))) {
         Some((time, title)) => {
-            let start = day.to_datetime(time).to_zoned(TimeZone::system()).map_err(|e| zbus::Error::Failure(e.to_string()))?;
+            let start = day.to_datetime(time).to_zoned_datetime(TimeZone::system()).map_err(|e| zbus::Error::Failure(e.to_string()))?;
             let end = start.saturating_add(jiff::Span::new().hours(1));
-            let utc = |z: &Zoned| z.timestamp().strftime("%Y%m%dT%H%M%SZ").to_string();
+            let utc = |z: &ZonedDateTime| z.timestamp().strftime("%Y%m%dT%H%M%SZ").to_string();
             (format!("DTSTART:{}\r\nDTEND:{}", utc(&start), utc(&end)), title)
         }
         None => {
@@ -291,7 +291,7 @@ async fn read(first: civil::Date, days: i8) -> zbus::Result<HashMap<civil::Date,
 
     let tz = TimeZone::system();
     let utc = |time: civil::DateTime| -> String {
-        time.to_zoned(tz.clone())
+        time.to_zoned_datetime(tz.clone())
             .map(|z| z.timestamp().strftime("%Y%m%dT%H%M%SZ").to_string())
             .unwrap_or_default()
     };
@@ -631,7 +631,7 @@ fn time(value: &str, params: &str, tz: &TimeZone) -> Option<civil::Time> {
     };
     let local = civil::DateTime::strptime("%Y%m%dT%H%M%S", text).ok()?;
     if utc {
-        let zoned: Zoned = local.to_zoned(TimeZone::UTC).ok()?.with_time_zone(tz.clone());
+        let zoned: ZonedDateTime = local.to_zoned_datetime(TimeZone::UTC).ok()?.with_time_zone(tz.clone());
         return Some(zoned.time());
     }
     // ponytail: a TZID other than ours is read as local time; convert with jiff's tzdb if that matters.

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use jiff::{Timestamp, Zoned, civil};
+use jiff::{Timestamp, ZonedDateTime, civil};
 
 /// An alarm at a time of day. It rings by the wall clock, so a suspend or
 /// a restart doesn't shift it.
@@ -111,8 +111,8 @@ fn is_weekday(date: civil::Date) -> bool {
 /// When the clock next shows `time` (skipping weekends if `weekdays` is set):
 /// today if still ahead, else the next matching day.
 /// A time a clock change skips rings just after it.
-pub fn next_for(time: civil::Time, weekdays: bool, now: &Zoned) -> Timestamp {
-    let at = |date: civil::Date| date.to_datetime(time).to_zoned(now.time_zone().clone()).map(|z| z.timestamp()).ok();
+pub fn next_for(time: civil::Time, weekdays: bool, now: &ZonedDateTime) -> Timestamp {
+    let at = |date: civil::Date| date.to_datetime(time).to_zoned_datetime(now.time_zone().clone()).map(|z| z.timestamp()).ok();
     let today = now.date();
     if (!weekdays || is_weekday(today))
         && let Some(ts) = at(today)
@@ -133,13 +133,13 @@ pub fn next_for(time: civil::Time, weekdays: bool, now: &Zoned) -> Timestamp {
 
 /// When the clock next shows `time`: today if still ahead, else tomorrow.
 /// A time a clock change skips rings just after it.
-pub fn next(time: civil::Time, now: &Zoned) -> Timestamp {
+pub fn next(time: civil::Time, now: &ZonedDateTime) -> Timestamp {
     next_for(time, false, now)
 }
 
 /// The alarms whose time came, to tell (not those long missed). A repeating
 /// one is set for its next day, the others taken out.
-pub fn ring(alarms: &mut Vec<Alarm>, now: &Zoned) -> Vec<Alarm> {
+pub fn ring(alarms: &mut Vec<Alarm>, now: &ZonedDateTime) -> Vec<Alarm> {
     let secs = now.timestamp().as_second();
     let mut told = Vec::new();
     alarms.retain_mut(|a| {
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn next_ring() {
-        let zone = |s: &str| s.parse::<Zoned>().unwrap();
+        let zone = |s: &str| s.parse::<ZonedDateTime>().unwrap();
         let now = zone("2026-03-07T08:00[America/New_York]");
         // Still ahead today.
         assert_eq!(next(civil::time(9, 0, 0, 0), &now), zone("2026-03-07T09:00[America/New_York]").timestamp());
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn weekday_skips_weekend() {
-        let zone = |s: &str| s.parse::<Zoned>().unwrap();
+        let zone = |s: &str| s.parse::<ZonedDateTime>().unwrap();
         // Friday 2026-12-04 after 07:30 -> Monday 2026-12-07 07:30.
         let fri = zone("2026-12-04T08:00[Europe/Budapest]");
         assert_eq!(next_for(civil::time(7, 30, 0, 0), true, &fri), zone("2026-12-07T07:30[Europe/Budapest]").timestamp());
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn rings_once_or_daily() {
-        let now = "2026-12-01T07:30:01[Europe/Budapest]".parse::<Zoned>().unwrap();
+        let now = "2026-12-01T07:30:01[Europe/Budapest]".parse::<ZonedDateTime>().unwrap();
         let at = now.timestamp().as_second() - 1;
         let alarm = |id, daily, weekdays, at| Alarm { id, hour: 7, minute: 30, name: String::new(), daily, weekdays, at };
         let mut alarms = vec![

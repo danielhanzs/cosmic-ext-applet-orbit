@@ -1152,7 +1152,7 @@ impl App {
     fn notification_row<'a>(&'a self, n: &'a Notification, alone: bool) -> Element<'a, Message> {
         let when = jiff::Timestamp::try_from(n.time)
             .ok()
-            .map(|t| t.to_zoned(jiff::tz::TimeZone::system()))
+            .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()))
             .map(|z| if z.date() == self.now.date() { i18n::clock(z.time()) } else { i18n::short_date(z.date()) })
             .unwrap_or_default();
         // Laid out as in COSMIC's applet: its icon (if it has one), app and
