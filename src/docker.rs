@@ -33,6 +33,26 @@ impl Stack {
     }
 }
 
+/// Made-up stacks for a preview: its screenshots go public, and a stack's
+/// name is a project's.
+pub fn preview() -> Vec<Stack> {
+    let container = |service: &str, running: bool, web: Option<&str>| Container {
+        id: String::new(),
+        service: service.to_string(),
+        running,
+        status: if running { "Up 2 hours (healthy)" } else { "Exited (0) 3 days ago" }.to_string(),
+        web: web.map(str::to_string),
+    };
+    vec![
+        Stack {
+            name: "shop".into(),
+            folder: None,
+            containers: vec![container("web", true, Some("http://localhost:8080")), container("db", true, None), container("worker", true, None)],
+        },
+        Stack { name: "blog".into(), folder: None, containers: vec![container("web", false, None), container("db", false, None)] },
+    ]
+}
+
 /// The stacks, running ones first; None: no Docker to ask (not installed,
 /// not running, or not allowed).
 pub async fn stacks() -> Option<Vec<Stack>> {

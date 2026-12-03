@@ -496,16 +496,8 @@ impl Settings {
                     p.calm = v == 1;
                 },
             )))
-            .add(settings::item::builder(T.entrance).flex_control(segments(
-                vec![
-                    (Entrance::Rise, T.entrance_rise),
-                    (Entrance::Side, T.entrance_side),
-                    (Entrance::Whole, T.entrance_whole),
-                    (Entrance::None, T.off),
-                ],
-                p.entrance,
-                |p, v| p.entrance = v,
-            )))
+            .add(widget::Column::new().spacing(10).push(text::body(T.entrance)).push(self.entrance_cards()))
+            .add(settings::item(T.entrance_spring, switch(p.spring, |p, on| p.spring = on)))
             .add(settings::item::builder(T.sounds).description(T.sounds_hint).control(switch(p.sounds, |p, on| p.sounds = on)))
             .add(
                 settings::item::builder(T.remember_open)
@@ -574,6 +566,44 @@ impl Settings {
             );
         }
         row.into()
+    }
+
+    /// The ways the cards come in, each drawn: the cards, and arrows from
+    /// where they come.
+    fn entrance_cards(&self) -> Element<'_, Message> {
+        let current = self.prefs.entrance;
+        let all = [
+            (Entrance::Rise, T.entrance_rise),
+            (Entrance::Panel, T.entrance_panel),
+            (Entrance::Side, T.entrance_side),
+            (Entrance::Zipper, T.entrance_zipper),
+            (Entrance::Diagonal, T.entrance_diagonal),
+            (Entrance::Columns, T.entrance_columns),
+            (Entrance::Whole, T.entrance_whole),
+            (Entrance::None, T.off),
+        ];
+        let mut rows = widget::Column::new().spacing(10);
+        for four in all.chunks(4) {
+            let mut row = widget::Row::new().spacing(10).width(Length::Fill);
+            for &(entrance, name) in four {
+                let picture = iced::widget::canvas(crate::sky::Kept(EntrancePicture(entrance))).width(Length::Fill).height(Length::Fixed(60.0));
+                let card = widget::Column::new()
+                    .spacing(8)
+                    .align_x(Alignment::Center)
+                    .width(Length::Fill)
+                    .push(picture)
+                    .push(text::body(name).align_x(iced::alignment::Horizontal::Center));
+                row = row.push(
+                    button::custom(card)
+                        .class(crate::style::style_card(current == entrance))
+                        .padding(10)
+                        .width(Length::FillPortion(1))
+                        .on_press(set(move |p| p.entrance = entrance)),
+                );
+            }
+            rows = rows.push(row);
+        }
+        rows.into()
     }
 
     /// Three side-by-side cards comparing each tile style with a fixed On/Off preview.
@@ -3034,6 +3064,8 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.layout, None, Page::Popup, None),
         (T.animations, Some(T.animations_hint), Page::Popup, None),
         (T.sounds, Some(T.sounds_hint), Page::Popup, None),
+        (T.entrance, None, Page::Popup, None),
+        (T.entrance_spring, None, Page::Popup, None),
         (T.remember_open, Some(T.remember_open_hint), Page::Popup, None),
         (T.dense, Some(T.dense_hint), Page::Popup, None),
         (T.columns, Some(T.columns_hint), Page::Popup, None),
@@ -3426,6 +3458,77 @@ fn segments<V: Copy + PartialEq + Send + Sync + 'static>(
         );
     }
     widget::container(row).padding(2).class(crate::style::segments()).into()
+}
+
+/// An entrance drawn: three cards (two columns of them for the one that
+/// goes by column), and in the accent where each comes from.
+#[derive(Clone, Copy, PartialEq)]
+struct EntrancePicture(Entrance);
+
+impl<M> iced::widget::canvas::Program<M, cosmic::Theme, iced::Renderer> for EntrancePicture {
+    type State = ();
+
+    fn draw(&self, _: &(), renderer: &iced::Renderer, theme: &cosmic::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
+        use iced::{Point, widget::canvas::{Frame, Path}};
+        let cosmic = theme.cosmic();
+        let accent: iced::Color = cosmic.accent_color().into();
+        let faint = iced::Color::from(cosmic.background(theme.transparent).on).scale_alpha(0.3);
+        let mut frame = Frame::new(renderer, bounds.size());
+        // The cards: 10 tall, 5 apart, in the middle.
+        let wide = (bounds.width - 44.0).clamp(24.0, 72.0);
+        let (left, top) = ((bounds.width - wide) / 2.0, 12.0);
+        let (right, mid) = (left + wide, bounds.width / 2.0);
+        let row = |i: usize| top + 5.0 + i as f32 * 15.0;
+        let bar = |frame: &mut Frame, x: f32, i: usize, w: f32| {
+            frame.fill(&Path::rounded_rectangle(Point::new(x, row(i) - 5.0), iced::Size::new(w, 10.0), 3.0.into()), faint);
+        };
+        let half = (wide - 5.0) / 2.0;
+        for i in 0..3 {
+            if self.0 == Entrance::Columns {
+                bar(&mut frame, left, i, half);
+                bar(&mut frame, right - half, i, half);
+            } else {
+                bar(&mut frame, left, i, wide);
+            }
+        }
+        let arrow = |frame: &mut Frame, from: (f32, f32), to: (f32, f32)| {
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let len = dx.hypot(dy);
+            // The head: 4.5 back from the tip, 3 to either side.
+            let (ux, uy) = (dx / len, dy / len);
+            let back = (to.0 - ux * 4.5, to.1 - uy * 4.5);
+            let path = Path::new(|b| {
+                b.move_to(Point::new(from.0, from.1));
+                b.line_to(Point::new(to.0, to.1));
+                b.move_to(Point::new(back.0 - uy * 3.0, back.1 + ux * 3.0));
+                b.line_to(Point::new(to.0, to.1));
+                b.line_to(Point::new(back.0 + uy * 3.0, back.1 - ux * 3.0));
+            });
+            frame.stroke(&path, crate::sky::stroke(accent, 2.0));
+        };
+        // One after another: each arrow a step along from the one before.
+        let step = |i: usize| left + wide * (0.25 + 0.25 * i as f32);
+        match self.0 {
+            Entrance::Rise => (0..3).for_each(|i| arrow(&mut frame, (step(i), row(i) + 9.0), (step(i), row(i) - 3.0))),
+            Entrance::Panel => {
+                frame.fill(&Path::rounded_rectangle(Point::new(left - 12.0, 2.0), iced::Size::new(wide + 24.0, 4.0), 2.0.into()), faint);
+                (0..3).for_each(|i| arrow(&mut frame, (step(i), row(i) - 9.0), (step(i), row(i) + 3.0)));
+            }
+            Entrance::Side => (0..3).for_each(|i| arrow(&mut frame, (right + 14.0, row(i)), (right - 6.0, row(i)))),
+            Entrance::Zipper => (0..3).for_each(|i: usize| {
+                if i.is_multiple_of(2) { arrow(&mut frame, (left - 14.0, row(i)), (left + 6.0, row(i))) } else { arrow(&mut frame, (right + 14.0, row(i)), (right - 6.0, row(i))) }
+            }),
+            Entrance::Diagonal => (0..3).for_each(|i| arrow(&mut frame, (right + 12.0, row(i) + 9.0), (right - 6.0, row(i) - 3.0))),
+            // The second column behind the first.
+            Entrance::Columns => {
+                arrow(&mut frame, (left + half / 2.0, row(2) + 3.0), (left + half / 2.0, row(0) - 3.0));
+                arrow(&mut frame, (right - half / 2.0, row(2) + 11.0), (right - half / 2.0, row(1) - 3.0));
+            }
+            Entrance::Whole => arrow(&mut frame, (mid, row(2) + 9.0), (mid, row(0) - 3.0)),
+            Entrance::None => {}
+        }
+        vec![frame.into_geometry()]
+    }
 }
 
 /// A little screen, its panel along the top and the popup where the layout

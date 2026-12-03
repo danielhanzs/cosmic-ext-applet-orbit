@@ -24,7 +24,7 @@ use crate::{
     icons,
     desktop,
     style,
-    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::{moved, shift}, swipe::swipe, system, tasks, widgets, workspaces,
+    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::{moved, shift}, swipe::{swipe, wheel}, system, tasks, widgets, workspaces,
     i18n::{self, T},
     media::{self, Media},
     notifications::{self, Notification},
@@ -2209,6 +2209,12 @@ impl App {
         })
     }
 
+    /// How far in a card is `t` seconds after it set off, 0 to 1; with the
+    /// spring, past 1 on the way.
+    fn entered(&self, t: f32) -> f32 {
+        if self.prefs.spring { sky::spring(t, ENTER) } else { sky::ease(t, ENTER) }
+    }
+
     /// The popup's parts, in the user's order and columns: on one surface,
     /// or each an island of its own.
     fn main_page(&self) -> Element<'_, Message> {
@@ -2232,23 +2238,37 @@ impl App {
                     continue;
                 }
                 // A column past the screen's edge: into the last that fits.
-                let column = &mut columns[self.prefs.column(s).min(fit - 1)];
+                let at = self.prefs.column(s).min(fit - 1);
+                let column = &mut columns[at];
                 let part = shape(part, islands, dense);
-                // How far from its place it still is, 1 to 0, each a little after the one above.
-                // A side panel slides in first: under it nothing of this showed.
-                // All in place by the end of `INTRO`, when the frames may stop:
+                // How far from its place it still is, 1 to 0, each a little after the one above
+                // (or the column before). A side panel slides in first: under it nothing of
+                // this showed. All in place by the end of `INTRO`, when the frames may stop:
                 // the cards past the sixth come with it.
                 let wait = if self.prefs.layout.side().is_some() { 0.15 } else { 0.0 };
-                let start = wait + (column.len() as f32 * 0.07).min(INTRO.as_secs_f32() - ENTER - 0.05 - wait);
-                let away = since.map_or(0.0, |t| 1.0 - sky::ease(t - start, ENTER));
+                let turn = if self.prefs.entrance == Entrance::Columns { at as f32 * 0.12 } else { column.len() as f32 * 0.07 };
+                let start = wait + turn.min(INTRO.as_secs_f32() - ENTER - 0.05 - wait);
+                let away = since.map_or(0.0, |t| 1.0 - self.entered(t - start));
+                // From the edge a side panel is at; the right, for the rest.
+                let side = self.prefs.layout.side().unwrap_or(1.0);
                 let by = match self.prefs.entrance {
-                    Entrance::Rise => Vector::new(0.0, away * 24.0),
-                    // From the edge a side panel is at; the right, for the rest.
-                    Entrance::Side => Vector::new(away * 80.0 * self.prefs.layout.side().unwrap_or(1.0), 0.0),
+                    Entrance::Rise | Entrance::Columns => Vector::new(0.0, away * 24.0),
+                    Entrance::Panel => {
+                        use cosmic::applet::cosmic_panel_config::PanelAnchor;
+                        match self.core.applet.anchor {
+                            PanelAnchor::Top => Vector::new(0.0, -away * 24.0),
+                            PanelAnchor::Bottom => Vector::new(0.0, away * 24.0),
+                            PanelAnchor::Left => Vector::new(-away * 40.0, 0.0),
+                            PanelAnchor::Right => Vector::new(away * 40.0, 0.0),
+                        }
+                    }
+                    Entrance::Side => Vector::new(away * 80.0 * side, 0.0),
+                    Entrance::Zipper => Vector::new(away * 80.0 * if column.len().is_multiple_of(2) { -1.0 } else { 1.0 }, 0.0),
+                    Entrance::Diagonal => Vector::new(away * 48.0 * side, away * 32.0),
                     Entrance::Whole | Entrance::None => Vector::ZERO,
                 };
                 // Moved where drawn only: the popup keeps its size meanwhile.
-                column.push(if by.x.abs() + by.y > 0.1 { moved(part, by).into() } else { part });
+                column.push(if by.x.abs() + by.y.abs() > 0.1 { moved(part, by).into() } else { part });
             }
         }
         // Orbit was updated: said once, above everything.
@@ -3168,21 +3188,31 @@ impl Suggestion {
     }
 }
 
+/// How far the wheel turned, by the way it turned more: a sideways wheel or
+/// a swipe turns what the wheel does. Below 0 is down, or to the right (a
+/// swipe to the left): the next month, place or player.
+fn turn(delta: iced::mouse::ScrollDelta) -> f32 {
+    let (iced::mouse::ScrollDelta::Lines { x, y } | iced::mouse::ScrollDelta::Pixels { x, y }) = delta;
+    if x.abs() > y.abs() { x } else { y }
+}
+
 /// A slider's level beside it: "45%", in a fixed width so sliders line up.
 /// A slider the wheel moves too: `step` a notch, a touchpad's by the pixel.
-/// From the value drawn, so mouse_area telling each turn twice sets the
-/// same level twice.
+/// Not while the popup's page scrolls: the wheel is the page's then.
 fn wheeled<'a>(slider: Element<'a, Message>, value: f32, low: f32, step: f32, set: impl Fn(f32) -> Message + 'a) -> Element<'a, Message> {
-    widget::mouse_area(slider)
-        .on_scroll(move |delta| {
-            let level = match delta {
-                // On the steps: 47% up a notch is 50%.
-                iced::mouse::ScrollDelta::Lines { y, .. } => ((value / step).round() + y) * step,
-                iced::mouse::ScrollDelta::Pixels { y, .. } => value + y / 40.0 * step,
-            };
-            set(level.clamp(low, 1.0))
-        })
-        .into()
+    wheel(slider, move |delta| {
+        // A sideways wheel too, to the right for more (as up is): the
+        // slider runs that way. `turn` has the right as down.
+        let (iced::mouse::ScrollDelta::Lines { x, y } | iced::mouse::ScrollDelta::Pixels { x, y }) = delta;
+        let by = if x.abs() > y.abs() { -x } else { y };
+        let level = match delta {
+            // On the steps: 47% up a notch is 50%.
+            iced::mouse::ScrollDelta::Lines { .. } => ((value / step).round() + by) * step,
+            iced::mouse::ScrollDelta::Pixels { .. } => value + by / 40.0 * step,
+        };
+        set(level.clamp(low, 1.0))
+    })
+    .into()
 }
 
 fn percent(level: f32) -> Element<'static, Message> {
@@ -3547,6 +3577,12 @@ impl cosmic::Application for App {
                 app.prefs.weather_place = Some(place);
                 app.prefs.weather_places.clear();
             }
+            // Folded but for what the options open, however the cards were left.
+            app.prefs.calendar_open = false;
+            app.prefs.weather_open = false;
+            app.prefs.mixer_open = false;
+            app.prefs.notifications_open = false;
+            app.prefs.more_open = false;
             for option in preview.split(',') {
                 match option {
                     "dropdown" => app.prefs.layout = Layout::Dropdown,
@@ -3571,6 +3607,11 @@ impl cosmic::Application for App {
                     "weekends" => app.prefs.calendar_weekends = true,
                     "dense" => app.prefs.dense = true,
                     "calm" => app.prefs.calm = true,
+                    "spring" => app.prefs.spring = true,
+                    "panel" => app.prefs.entrance = Entrance::Panel,
+                    "zipper" => app.prefs.entrance = Entrance::Zipper,
+                    "diagonal" => app.prefs.entrance = Entrance::Diagonal,
+                    "columns" => app.prefs.entrance = Entrance::Columns,
                     "compact" => app.prefs.compact = true,
                     "more" => {
                         app.prefs.compact = true;
@@ -3737,9 +3778,7 @@ impl cosmic::Application for App {
                 if self.month_turned.is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(250)) {
                     return Task::none();
                 }
-                let y = match delta {
-                    iced::mouse::ScrollDelta::Lines { y, .. } | iced::mouse::ScrollDelta::Pixels { y, .. } => y,
-                };
+                let y = turn(delta);
                 if y != 0.0 {
                     return self.update(if y > 0.0 { Message::PrevMonth } else { Message::NextMonth });
                 }
@@ -3957,6 +3996,7 @@ impl cosmic::Application for App {
                 return self.settle();
             }
             Message::Docker(stacks) => {
+                let stacks = if private() { Some(docker::preview()) } else { stacks };
                 // A preview shows the first stack open.
                 if preview().is_some() && self.docker_open.is_empty() {
                     self.docker_open.extend(stacks.iter().flatten().next().map(|s| s.name.clone()));
@@ -4025,6 +4065,14 @@ impl cosmic::Application for App {
                 self.spun = Some(("usage", Instant::now()));
                 return self.read_usage();
             }
+            // The panel icons' tooltips. One waits 100 ms after the pointer
+            // comes, then is put up whatever happened meanwhile; and the
+            // panel closes every grabbing popup when another popup is added.
+            // So a click inside those 100 ms opened the popup and the tooltip
+            // took it away. The wait is run here, for what it ends in to come
+            // back through here, and no tooltip is put up over the popup.
+            Message::Surface(surface::Action::Task(wait)) => return wait().map(|action| cosmic::Action::App(Message::Surface(action))),
+            Message::Surface(surface::Action::Popup(..)) if self.popup.is_some() => {}
             Message::Surface(action) => return cosmic::task::message(cosmic::Action::Surface(action)),
             Message::SshHosts(hosts) => self.ssh_hosts = hosts,
             Message::SshInput(input) => self.ssh_input = input,
@@ -4075,6 +4123,13 @@ impl cosmic::Application for App {
             Message::Ended(ports, memory, processes) => {
                 self.ports = ports;
                 return self.update(Message::Processes(memory, processes));
+            }
+            // A preview's are made up: a machine's name is the user's own.
+            Message::Vms(_) if private() => {
+                self.vms = Some(vec![
+                    dev::Vm { name: "ubuntu-24.04".into(), state: "running".into() },
+                    dev::Vm { name: "windows-11".into(), state: "shut off".into() },
+                ]);
             }
             Message::Vms(vms) => self.vms = vms,
             Message::VmAction(action, name) => {
@@ -4354,7 +4409,9 @@ impl cosmic::Application for App {
                 }
                 // The widgets ask only with the sliders on the desktop: the
                 // asking stutters the whole screen, and the editor opens into it.
-                if self.ddc_due.is_some_and(|due| due <= now) && (!self.mode_widgets || self.prefs.is_pinned(Section::Controls)) {
+                // Nor a preview: a slider coming three seconds in resizes the
+                // popup in the middle of a recording.
+                if self.ddc_due.is_some_and(|due| due <= now) && (!self.mode_widgets || self.prefs.is_pinned(Section::Controls)) && preview().is_none() {
                     self.ddc_due = None;
                     tasks.push(run(async { Message::Monitors(ddc::monitors().await) }));
                 }
@@ -4796,11 +4853,8 @@ impl cosmic::Application for App {
                 if self.weather_turned.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
                     return Task::none();
                 }
-                let (x, y) = match delta {
-                    iced::mouse::ScrollDelta::Lines { x, y } | iced::mouse::ScrollDelta::Pixels { x, y } => (x, y),
-                };
                 // Down, or a swipe to the left: the next.
-                let v = if x.abs() > y.abs() { x } else { y };
+                let v = turn(delta);
                 let count = self.prefs.weather_places.len() + 1;
                 if v != 0.0 && count > 1 {
                     self.weather_turned = Some(Instant::now());
@@ -5288,9 +5342,7 @@ impl cosmic::Application for App {
                 if self.player_wheeled.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
                     return Task::none();
                 }
-                let y = match delta {
-                    iced::mouse::ScrollDelta::Lines { y, .. } | iced::mouse::ScrollDelta::Pixels { y, .. } => y,
-                };
+                let y = turn(delta);
                 let Some(media) = &self.media else { return Task::none() };
                 let count = media.players.len();
                 if y == 0.0 || count < 2 {
@@ -6066,10 +6118,10 @@ impl cosmic::Application for App {
         let content = if main {
             // All the cards rising as one; in a side panel they come in with it.
             let rise = match (self.prefs.entrance, layout.side()) {
-                (Entrance::Whole, None) if self.prefs.animate => (1.0 - sky::ease(self.opened.elapsed().as_secs_f32(), ENTER)) * 24.0,
+                (Entrance::Whole, None) if self.prefs.animate => (1.0 - self.entered(self.opened.elapsed().as_secs_f32())) * 24.0,
                 _ => 0.0,
             };
-            if rise > 0.1 { shift(self.main_page(), rise).into() } else { self.main_page() }
+            if rise.abs() > 0.1 { shift(self.main_page(), rise).into() } else { self.main_page() }
         } else {
             // Sliding in from the side it's gone to.
             let slide = if self.prefs.animate { (1.0 - sky::ease(self.paged.elapsed().as_secs_f32(), 0.25)) * 36.0 } else { 0.0 };
@@ -6170,6 +6222,15 @@ pub(crate) fn window_name(window: &usage::Window) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sideways_wheel_turns_as_the_wheel_does() {
+        let lines = |x, y| iced::mouse::ScrollDelta::Lines { x, y };
+        assert_eq!(turn(lines(0.0, -1.0)), -1.0);
+        // To the right (Wayland's positive, iced's negative): the next, as down.
+        assert_eq!(turn(lines(-1.0, 0.0)), -1.0);
+        assert_eq!(turn(iced::mouse::ScrollDelta::Pixels { x: 2.0, y: -9.0 }), -9.0);
+    }
 
     #[test]
     fn notification_buttons() {

@@ -34,8 +34,16 @@ pub enum Entrance {
     /// Each rising into place, one after another.
     #[default]
     Rise,
+    /// Each coming out from the panel's edge, one after another.
+    Panel,
     /// Each sliding in from the side, one after another.
     Side,
+    /// From the left and the right in turn.
+    Zipper,
+    /// From the side and below at once.
+    Diagonal,
+    /// Rising a column at a time; with one column, all together.
+    Columns,
     /// All of them together.
     Whole,
     /// There at once; a side panel too.
@@ -496,6 +504,8 @@ pub struct Prefs {
     pub calm: bool,
     /// How the cards come in, with `animate`.
     pub entrance: Entrance,
+    /// The cards go a little past their place as they come in, then settle.
+    pub spring: bool,
     /// The cards stay open or folded as they were left; off: all start folded.
     pub remember_open: bool,
     /// Less room between the cards and in them.
@@ -688,6 +698,7 @@ impl Default for Prefs {
             wind_ms: false,
             calm: false,
             entrance: Entrance::Rise,
+            spring: false,
             remember_open: true,
             dense: false,
             seen_version: String::new(),

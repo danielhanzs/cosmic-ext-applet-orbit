@@ -37,7 +37,7 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 </tr>
 <tr>
 <td align="center">
-<img src="data/screenshots/settings.png" height="320" alt="Orbit's settings window: how the popup opens, its animations, sounds and spacing, columns and islands">
+<img src="data/screenshots/settings.png" height="320" alt="Orbit's settings window: how the popup opens, its animations, and the ways its cards come in, each drawn with arrows">
 <br><sub>The settings window</sub>
 </td>
 <td align="center">
@@ -51,6 +51,89 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 </div>
 
 <!-- DEMOS:START -->
+<details>
+<summary><b>Card animations &amp; demos (GIF)</b></summary>
+
+<table>
+<tr>
+<td align="center">
+<img src="data/demos/controls.gif" width="260" alt="Quick tiles & sliders: Tile ripple waves, sliders and sub-pages.">
+<br><sub><b>Quick tiles & sliders</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/calendar.gif" width="260" alt="Calendar & sky: Seasonal backdrop, expanding month & agenda.">
+<br><sub><b>Calendar & sky</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/weather.gif" width="260" alt="Weather & air quality: Animated sky conditions, hourly bars & forecast.">
+<br><sub><b>Weather & air quality</b></sub>
+</td>
+</tr>
+<tr>
+<td align="center">
+<img src="data/demos/notifications.gif" width="260" alt="Notifications: Grouped history, snooze & inline actions.">
+<br><sub><b>Notifications</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/island.gif" width="260" alt="Dynamic island: Live media controls, artwork & next meeting.">
+<br><sub><b>Dynamic island</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/audio.gif" width="260" alt="Sound & mixer: Outputs, inputs & per-app volume sliders.">
+<br><sub><b>Sound & mixer</b></sub>
+</td>
+</tr>
+<tr>
+<td align="center">
+<img src="data/demos/system.gif" width="260" alt="System monitor: Live CPU & network curves, sensors & disks.">
+<br><sub><b>System monitor</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/tasks.gif" width="260" alt="Tasks & checklists: Check-off animations & calendar task lists.">
+<br><sub><b>Tasks & checklists</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/clocks.gif" width="260" alt="Clocks, timers & alarms: World clocks, live timers & alarm switches.">
+<br><sub><b>Clocks, timers & alarms</b></sub>
+</td>
+</tr>
+<tr>
+<td align="center">
+<img src="data/demos/notes.gif" width="260" alt="Quick note: Always-saved scratchpad & markdown checklist.">
+<br><sub><b>Quick note</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/docker.gif" width="260" alt="Docker Compose: Running stacks & one-click container controls.">
+<br><sub><b>Docker Compose</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/services.gif" width="260" alt="systemd services: Live status, start/stop/restart & logs.">
+<br><sub><b>systemd services</b></sub>
+</td>
+</tr>
+<tr>
+<td align="center">
+<img src="data/demos/usage.gif" width="260" alt="AI assistant usage: Session & weekly meters, pace & 24h curve.">
+<br><sub><b>AI assistant usage</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/ssh.gif" width="260" alt="SSH hosts: Saved hosts & quick terminal launch.">
+<br><sub><b>SSH hosts</b></sub>
+</td>
+<td align="center">
+<img src="data/demos/ports.gif" width="260" alt="Open ports: Listening sockets & owning processes.">
+<br><sub><b>Open ports</b></sub>
+</td>
+</tr>
+<tr>
+<td align="center">
+<img src="data/demos/phone.gif" width="260" alt="Phone (KDE Connect): Battery, ping & quick clipboard share.">
+<br><sub><b>Phone (KDE Connect)</b></sub>
+</td>
+</tr>
+</table>
+
+</details>
 <!-- DEMOS:END -->
 
 ## Install
@@ -169,7 +252,9 @@ COSMIC Settings that runs `cosmic-ext-applet-orbit --toggle` (Flatpak:
 
 The popup can open as a dropdown, a side panel or fullscreen, in one to three
 columns, with tight spacing or as a compact popup that keeps the rest under
-"More". In its header, your name opens Lock, Log out and Account settings,
+"More". Its cards come in rising, from the panel, from the side or both
+sides, diagonally, a column at a time or all together, with a bounce if you
+like. In its header, your name opens Lock, Log out and Account settings,
 and the power button Suspend, Restart and Shut down.
 
 **Desktop widgets:** Pin any built-in or script card directly onto your COSMIC

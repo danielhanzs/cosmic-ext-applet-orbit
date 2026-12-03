@@ -140,7 +140,8 @@ def parse_ppm_dimensions_and_magenta_crop(ppm_path: Path, require_lines: bool = 
         for x in range(width):
             off = x * 3
             r, g, b = row[off], row[off + 1], row[off + 2]
-            if r >= 235 and g <= 20 and b >= 235:
+            # A recording's magenta is not the screen's: VP8 gave (228, 0, 240).
+            if r >= 210 and g <= 30 and b >= 210:
                 strict_row += 1
                 col_counts[x] += 1
             if r >= 210 and g <= 45 and b >= 210:
@@ -214,6 +215,51 @@ def find_first_magenta_time(ffmpeg_cmd: list[str], video_path: Path, max_sec: fl
         else:
             break
     return start
+
+
+def popup_span(ffmpeg_cmd: list[str], video_path: Path, around: float, crop: str) -> tuple[float, float] | None:
+    """From when to when the popup shows near `around`, to a tenth of a second.
+
+    Each preview takes its own time to start, so a clip cut by the clock alone
+    misses the cards coming in or ends on the bare desktop. Looked for in the
+    popup's own column of the video only, squeezed to 8 pixels across: a row
+    of the frame's magenta is there while the popup is. It starts once the
+    popup is as tall as `crop` has it: a card whose content comes later grows
+    it, and until then the desktop and the frame's line show inside the crop.
+    """
+    w, _, x, y = (int(v) for v in crop.split(":"))
+    frames = TMP_DIR / "span"
+    shutil.rmtree(frames, ignore_errors=True)
+    frames.mkdir(parents=True)
+    start = max(0.0, around - 1.5)
+    run_ffmpeg(
+        ffmpeg_cmd,
+        ["-ss", f"{start:.3f}", "-t", "7.5", "-i", str(video_path), "-vf", f"fps=10,crop={w}:ih:{x}:0,scale=8:ih:flags=area", str(frames / "%03d.ppm")],
+    )
+    # Each frame's first magenta row: the popup's top, if it's there.
+    tops: list[int | None] = []
+    for frame in sorted(frames.glob("*.ppm")):
+        _, _, _, payload = frame.read_bytes().split(b"\n", 3)
+        rows = (payload[i : i + 24] for i in range(0, len(payload), 24))
+        magenta = (all(r[p] >= 200 and r[p + 1] <= 50 and r[p + 2] >= 200 for p in range(0, 24, 3)) for r in rows)
+        tops.append(next((i for i, m in enumerate(magenta) if m), None))
+    shutil.rmtree(frames, ignore_errors=True)
+    first = next((i for i, top in enumerate(tops) if top is not None), None)
+    if first is None:
+        return None
+    last = first
+    # A frame or two without it while the popup grows is not its end.
+    for i in range(first, len(tops)):
+        if tops[i] is not None:
+            last = i
+        elif i - last > 3:
+            break
+    # The crop is 5 in from the frame's top.
+    full = next((i for i in range(first, last + 1) if tops[i] is not None and abs(tops[i] - (y - 5)) <= 4), first)
+    # Grown: the frame after, the first drawn at that size.
+    if full > first:
+        full = min(full + 1, last)
+    return start + full / 10, start + last / 10
 
 
 def encode_clip(
@@ -373,7 +419,8 @@ def cmd_record(args: argparse.Namespace) -> None:
             time.sleep(args.auto_start)
     else:
         print("1. In Kooha, choose format: WebM (VP8/VP9) or MP4.")
-        print("2. Select your monitor (or full desktop area) and click Record.")
+        print("2. Select the monitor this terminal is on (the popups open on the focused one) and click Record.")
+        print("   Then leave the mouse and keyboard alone until it says Done: a click closes a popup.")
         input("3. As soon as Kooha's countdown finishes and recording starts, press [Enter] here... ")
 
     t0 = time.monotonic()
@@ -427,16 +474,14 @@ def cmd_build(args: argparse.Namespace) -> None:
     if args.offset is not None:
         offset = float(args.offset)
     else:
+        # By where the first popup shows: Enter comes a second or two after
+        # Kooha starts, and a clip cut that much early opens on the desktop.
         first_start = float(clips[0]["start"])
-        first_dur = float(clips[0]["duration"])
-        if detect_magenta_crop(ffmpeg_cmd, video, first_start + first_dur * 0.5, require_lines=True):
-            offset = 0.0
-        else:
-            first_hit = find_first_magenta_time(ffmpeg_cmd, video)
-            if first_hit is None:
-                raise SystemExit(f"Could not find any Orbit preview frame (#ff00ff border) in {video}")
-            offset = max(0.0, first_hit - first_start)
-            print(f"Auto-aligned recording offset: +{offset:.2f}s (first card frame at {first_hit:.2f}s)")
+        first_hit = find_first_magenta_time(ffmpeg_cmd, video)
+        if first_hit is None:
+            raise SystemExit(f"Could not find any Orbit preview frame (#ff00ff border) in {video}")
+        offset = max(0.0, first_hit - first_start)
+        print(f"Auto-aligned recording offset: +{offset:.2f}s (first card frame at {first_hit:.2f}s)")
 
     prev_crop: str | None = None
     for entry in clips:
@@ -453,6 +498,8 @@ def cmd_build(args: argparse.Namespace) -> None:
             crop = prev_crop
         if crop:
             prev_crop = crop
+            if span := popup_span(ffmpeg_cmd, video, start, crop):
+                start, duration = span[0], min(duration, span[1] - span[0])
         gif_out, webp_out = encode_clip(ffmpeg_cmd, video, name, start, duration, crop)
         print(f"Encoded {name}: {gif_out.name} ({gif_out.stat().st_size // 1024} KB), {webp_out.name} ({webp_out.stat().st_size // 1024} KB), crop={crop}")
 

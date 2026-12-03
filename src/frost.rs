@@ -258,6 +258,8 @@ macro_rules! element {
     };
 }
 
+pub(crate) use {element, passthrough};
+
 type Content<'a, Message, Theme, Renderer> = cosmic::iced::Element<'a, Message, Theme, Renderer>;
 
 /// Gathers where the panes inside are drawn, every frame, and says when it

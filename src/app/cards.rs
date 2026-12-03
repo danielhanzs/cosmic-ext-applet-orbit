@@ -193,7 +193,7 @@ impl App {
         if !agenda {
             let grid = container(self.month_grid()).padding(if forward { [0.0, 0.0, 0.0, slide] } else { [0.0, slide, 0.0, 0.0] });
             // The wheel over it turns the months.
-            column = column.push(widget::mouse_area(grid).on_scroll(Message::MonthWheel));
+            column = column.push(wheel(grid, Message::MonthWheel));
         }
         match &self.events {
             None => {
@@ -341,7 +341,7 @@ impl App {
             if media.players.len() > 1 {
                 let at = media.players.iter().position(|b| *b == media.bus).unwrap_or(0);
                 player = player.push(carousel_dots(media.players.len(), at, |i| Message::MediaPlayer(media.players[i].clone())));
-                column = column.push(widget::mouse_area(player).on_scroll(Message::MediaWheel));
+                column = column.push(wheel(player, Message::MediaWheel));
             } else {
                 column = column.push(player);
             }
@@ -683,7 +683,7 @@ impl App {
             if count < 2 {
                 return card;
             }
-            widget::mouse_area(card).on_scroll(Message::WeatherWheel).into()
+            wheel(card, Message::WeatherWheel).into()
         };
         let dots = || (count > 1).then(|| container(carousel_dots(count, index, Message::WeatherPlace)).center_x(Length::Fill).padding([0, 0, 8, 0]));
         let shown = self.openness("weather", self.prefs.weather_open);

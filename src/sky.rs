@@ -1014,6 +1014,14 @@ pub fn ease(elapsed: f32, seconds: f32) -> f32 {
     1.0 - (1.0 - x).powi(3)
 }
 
+/// As [`ease`], going a fifth past 1 on the way before it settles there.
+pub fn spring(elapsed: f32, seconds: f32) -> f32 {
+    // How far past: 4c³ / 27(c+1)² of the way, 0.19 here.
+    const BACK: f32 = 2.5;
+    let u = (elapsed / seconds).clamp(0.0, 1.0) - 1.0;
+    1.0 + (BACK + 1.0) * u.powi(3) + BACK * u * u
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1033,6 +1041,9 @@ mod tests {
     fn eases_and_hashes() {
         assert_eq!((ease(0.0, 1.0), ease(2.0, 1.0)), (0.0, 1.0));
         assert!(ease(0.5, 1.0) > 0.5);
+        assert!(spring(0.0, 1.0).abs() < 1e-6 && (spring(2.0, 1.0) - 1.0).abs() < 1e-6);
+        let top = (0..100).map(|i| spring(i as f32 / 100.0, 1.0)).fold(0.0, f32::max);
+        assert!((1.15..1.25).contains(&top), "{top}");
         assert!((0..1000).map(hash).all(|v| (0.0..=1.0).contains(&v)));
         assert_ne!(hash(1), hash(2));
         assert!(flashing(0.05, 5.0) && !flashing(1.0, 5.0));
