@@ -143,18 +143,32 @@
   .support span span { color: var(--muted); font-size: 14px; }
   .note { font-size: 14px; color: var(--muted); margin-top: 14px; }
 
-  .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items: start; margin: 32px 0 20px; }
-  .shots figure, .wide { margin: 0; }
-  .shots img, .wide img {
-    display: block; margin: 0 auto; height: auto;
-    border-radius: 16px; box-shadow: var(--shadow);
+  /* The screenshots in one strip, all as tall, to swipe or step through:
+     each on its own they took a screen and a half before anything else.
+     It scrolls by itself (touch, wheel, keys); the arrows, going round
+     without an end and moving on by itself are a script's. */
+  .carousel { position: relative; margin: 28px 0 0; }
+  .slides {
+    position: relative; display: flex; gap: 24px; align-items: flex-start; overflow-x: auto;
+    padding: 10px 4px 30px; scroll-snap-type: x proximity; scroll-behavior: smooth; scrollbar-width: none;
   }
-  /* The frame hugs the picture: tall ones as tall as the row allows. */
-  .shots img { width: auto; max-width: 100%; max-height: 600px; }
-  .wide img { width: 100%; }
+  .slides::-webkit-scrollbar { display: none; }
+  .slides figure { flex: none; margin: 0; scroll-snap-align: center; }
+  /* A set height, the width from the picture's own shape: its place is kept
+     before it has loaded. */
+  .slides img { display: block; width: auto; height: min(560px, 64vh); border-radius: 16px; box-shadow: var(--shadow); }
+  /* Where a wide one wouldn't fit across: as wide as the screen instead. */
+  @media (max-width: 860px) { .slides img { height: auto; max-height: min(560px, 64vh); max-width: calc(100vw - 56px); } }
   figcaption { text-align: center; color: var(--muted); font-size: 14px; margin-top: 10px; }
-  .wide { margin: 28px auto 0; max-width: 820px; }
-  @media (max-width: 760px) { .shots { grid-template-columns: 1fr; } .shots img { max-height: 520px; } }
+  .carousel button {
+    position: absolute; top: calc(50% - 40px); width: 44px; height: 44px; padding: 10px; border-radius: 50%; cursor: pointer;
+    color: var(--text); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
+    transition: opacity .2s ease, transform .2s ease;
+  }
+  .carousel button:hover { transform: scale(1.08); }
+  .carousel .prev { left: -10px; }
+  .carousel .next { right: -10px; }
+  .carousel svg { display: block; width: 100%; height: 100%; }
   /* The clips are as tall as their card gets, each its own height: packed
      in columns, not a grid's rows. */
   .demo-grid { columns: 3 300px; column-gap: 20px; }
@@ -229,8 +243,8 @@
   .card:hover::before { opacity: 1; }
   .card > * { position: relative; }
 
-  .shots figure, .wide { perspective: 900px; }
-  .shots img, .wide img { transition: transform .4s ease; transform-style: preserve-3d; }
+  .slides figure { perspective: 900px; }
+  .slides img { transition: transform .4s ease; transform-style: preserve-3d; }
 
   h1 .shine {
     background: linear-gradient(90deg, var(--text) 0%, var(--accent) 45%, #f472b6 55%, var(--text) 100%);
@@ -242,6 +256,7 @@
   @media (prefers-reduced-motion: reduce) {
     .logo-wrap::before, h1 .shine { animation: none; }
     .reveal { opacity: 1; transform: none; transition: none; }
+    .slides { scroll-behavior: auto; }
     .card, .card:hover, .support a:hover { transform: none; }
   }
 
@@ -298,28 +313,32 @@
     </div>
     <p class="note">Free and open source (GPL-3.0). An unofficial community project, not made or endorsed by System76.</p>
 
-    <div class="shots reveal">
-      <figure>
-        <img src="screenshots/dropdown.png" width="370" height="1238" alt="Orbit's popup on the COSMIC panel: a greeting, quick settings tiles and sliders, the calendar in December's snow, the weather with air quality" fetchpriority="high">
-        <figcaption>The popup</figcaption>
-      </figure>
-      <figure>
-        <img src="screenshots/islands.png" width="382" height="1456" alt="Orbit's cards as separate islands: quick settings, the calendar, AI usage, world clocks, timers and alarms" loading="lazy">
-        <figcaption>Cards as separate islands</figcaption>
-      </figure>
-      <figure>
-        <img src="screenshots/settings.png" width="841" height="661" alt="Orbit's settings window: how the popup opens, its animations, and the ways its cards come in, each drawn with arrows" loading="lazy">
-        <figcaption>The settings window</figcaption>
-      </figure>
+    <div class="carousel reveal" role="group" aria-roledescription="carousel" aria-label="Screenshots">
+      <div class="slides" tabindex="0">
+        <figure>
+          <img src="screenshots/dropdown.png" width="370" height="1238" alt="Orbit's popup on the COSMIC panel: a greeting, quick settings tiles and sliders, the calendar in December's snow, the weather with air quality" fetchpriority="high">
+          <figcaption>The popup</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/islands.png" width="382" height="1456" alt="Orbit's cards as separate islands: quick settings, the calendar, AI usage, world clocks, timers and alarms" loading="lazy">
+          <figcaption>Cards as separate islands</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/settings.png" width="841" height="661" alt="Orbit's settings window: how the popup opens, its animations, and the ways its cards come in, each drawn with arrows" loading="lazy">
+          <figcaption>The settings window</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/columns.png" width="1190" height="1413" alt="Orbit in three columns: calendar, weather, clocks and alarms, tasks, a note, the system card and AI usage" loading="lazy">
+          <figcaption>Up to three columns of cards</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/desktop-settings.png" width="840" height="660" alt="Orbit's desktop widget stack settings: interactive layout editor, Background/Top/Overlay layers, uniform spacing, Desktop-only split and panel bar visibility toggles" loading="lazy">
+          <figcaption>Desktop widget stacks</figcaption>
+        </figure>
+      </div>
+      <button class="prev" type="button" aria-label="Previous screenshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="next" type="button" aria-label="Next screenshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
     </div>
-    <figure class="wide reveal">
-      <img src="screenshots/columns.png" width="1190" height="1413" alt="Orbit in three columns: calendar, weather, clocks and alarms, tasks, a note, the system card and AI usage" loading="lazy">
-      <figcaption>Up to three columns of cards</figcaption>
-    </figure>
-    <figure class="wide reveal">
-      <img src="screenshots/desktop-settings.png" width="840" height="660" alt="Orbit's desktop widget stack settings: interactive layout editor, Background/Top/Overlay layers, uniform spacing, Desktop-only split and panel bar visibility toggles" loading="lazy">
-      <figcaption>Desktop widget stacks</figcaption>
-    </figure>
   </header>
 
 <!-- DEMOS:START -->
@@ -555,10 +574,59 @@ cd cosmic-ext-applet-orbit
     card.style.setProperty("--mx", e.clientX - r.left + "px");
     card.style.setProperty("--my", e.clientY - r.top + "px");
   }));
+  // The screenshots go round without an end: the strip holds them three
+  // times over, and a scroll come to rest outside the middle set is put back
+  // into it, a set's width away, where the same pictures show. The arrows
+  // step to the picture before or after the one nearest the middle, and so
+  // does the strip by itself every few seconds, unless it's being used.
+  // Without this script it's a plain strip to scroll.
+  document.querySelectorAll(".carousel").forEach((carousel) => {
+    const strip = carousel.querySelector(".slides"), own = [...strip.children], n = own.length;
+    const copies = () => own.map((figure) => {
+      const copy = figure.cloneNode(true), img = copy.querySelector("img");
+      copy.setAttribute("aria-hidden", "true");
+      img.loading = "lazy";
+      img.removeAttribute("fetchpriority");
+      return copy;
+    });
+    strip.prepend(...copies());
+    strip.append(...copies());
+    const slides = [...strip.children];
+    const middle = (el) => el.offsetLeft + el.offsetWidth / 2;
+    const centre = () => strip.scrollLeft + strip.clientWidth / 2;
+    const jump = (left) => strip.scrollTo({ left, behavior: "instant" });
+    // Where the middle set starts, and how far on the next one does.
+    const start = () => slides[n].offsetLeft, set = () => slides[2 * n].offsetLeft - slides[n].offsetLeft;
+    const wrap = () => {
+      const past = centre() - start();
+      if (past < 0) jump(strip.scrollLeft + set());
+      else if (past >= set()) jump(strip.scrollLeft - set());
+    };
+    const go = (by) => {
+      const c = centre();
+      const at = slides.reduce((best, el, i) => Math.abs(middle(el) - c) < Math.abs(middle(slides[best]) - c) ? i : best, 0);
+      const to = slides[Math.max(0, Math.min(slides.length - 1, at + by))];
+      strip.scrollTo({ left: middle(to) - strip.clientWidth / 2 });
+    };
+    // Until it's used, the first picture at the left edge, whatever has loaded.
+    let used = false, quiet = 0, rest;
+    const home = () => jump(start() - parseFloat(getComputedStyle(strip).paddingLeft));
+    const hush = () => { used = true; quiet = Date.now() + 8000; };
+    home();
+    // A picture loaded may have changed the widths (load doesn't bubble).
+    strip.addEventListener("load", () => used ? wrap() : home(), true);
+    strip.addEventListener("scroll", () => { clearTimeout(rest); rest = setTimeout(wrap, 140); }, { passive: true });
+    ["pointerdown", "wheel", "keydown", "touchstart"].forEach((e) => carousel.addEventListener(e, hush, { passive: true }));
+    carousel.querySelector(".prev").addEventListener("click", () => go(-1));
+    carousel.querySelector(".next").addEventListener("click", () => go(1));
+    if (!still) setInterval(() => {
+      if (Date.now() > quiet && !document.hidden && !carousel.matches(":hover, :focus-within")) { used = true; go(1); }
+    }, 4500);
+  });
   if (still) return;
 
   // Screenshots lean towards the pointer.
-  document.querySelectorAll(".shots img, .wide img").forEach((img) => {
+  document.querySelectorAll(".slides img").forEach((img) => {
     img.addEventListener("pointermove", (e) => {
       const r = img.getBoundingClientRect();
       const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
