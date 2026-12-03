@@ -33,6 +33,23 @@ pub struct Media {
     pub players: Vec<String>,
 }
 
+/// A made-up track for previews, `at` seconds in: of no player (its bus is
+/// empty), as what really plays is the user's.
+pub fn preview(title: &str, artist: &str, playing: bool, at: u64) -> Media {
+    Media {
+        bus: String::new(),
+        title: title.into(),
+        artist: artist.into(),
+        playing,
+        art: None,
+        length: Some(std::time::Duration::from_secs(214)),
+        position: std::time::Duration::from_secs(at),
+        read_at: std::time::Instant::now(),
+        track: zbus::zvariant::OwnedObjectPath::try_from("/").expect("a path"),
+        players: Vec::new(),
+    }
+}
+
 /// Which player to show: the one picked if it's still there, else one
 /// playing, else the first.
 fn choose(players: &[(&str, bool)], chosen: Option<&str>) -> Option<usize> {

@@ -24,6 +24,14 @@ pub struct SshHost {
     pub target: String,
 }
 
+/// Made-up hosts for previews: where the user connects to is their own.
+pub fn preview_hosts() -> Vec<SshHost> {
+    [("web-1", "deploy@web-1.example.com"), ("web-2", "deploy@web-2.example.com"), ("db", "admin@db.example.com"), ("backup", "root@backup.example.com")]
+        .into_iter()
+        .map(|(name, target)| SshHost { name: name.into(), target: target.into() })
+        .collect()
+}
+
 /// The hosts of ~/.ssh/config and the files it includes; patterns left out.
 pub async fn ssh_hosts() -> Vec<SshHost> {
     // Read on the host: a Flatpak doesn't see ~/.ssh.

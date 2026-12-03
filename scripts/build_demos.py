@@ -34,26 +34,34 @@ class CardSpec:
     preview: str | None  # None for interactive-only clips like desktop_stacks
 
 
+# "demo:<card>" shows that card alone and plays a hand's moves on it (see
+# src/app/demo.rs); the captions say what the clip shows.
 CARDS: list[CardSpec] = [
-    CardSpec("controls", "Quick tiles & sliders", "Tile ripple waves, sliders and sub-pages.", "dropdown,islands"),
-    CardSpec("calendar", "Calendar & sky", "Seasonal backdrop, expanding month & agenda.", "dropdown,islands,calendar,weeks,weekends"),
-    CardSpec("weather", "Weather & air quality", "Animated sky conditions, hourly bars & forecast.", "dropdown,islands,weather"),
-    CardSpec("notifications", "Notifications", "Grouped history, snooze & inline actions.", "dropdown,islands"),
-    CardSpec("island", "Dynamic island", "Live media controls, artwork & next meeting.", "dropdown,islands"),
-    CardSpec("audio", "Sound & mixer", "Outputs, inputs & per-app volume sliders.", "dropdown,islands,audio"),
-    CardSpec("system", "System monitor", "Live CPU & network curves, sensors & disks.", "dropdown,islands,system"),
-    CardSpec("tasks", "Tasks & checklists", "Check-off animations & calendar task lists.", "dropdown,islands,tasks"),
-    CardSpec("clocks", "Clocks, timers & alarms", "World clocks, live timers & alarm switches.", "dropdown,islands,clocks"),
-    CardSpec("notes", "Quick note", "Always-saved scratchpad & markdown checklist.", "dropdown,islands,notes"),
-    CardSpec("docker", "Docker Compose", "Running stacks & one-click container controls.", "dropdown,islands,docker"),
-    CardSpec("services", "systemd services", "Live status, start/stop/restart & logs.", "dropdown,islands,services"),
-    CardSpec("usage", "AI assistant usage", "Session & weekly meters, pace & 24h curve.", "dropdown,islands,usage,history"),
-    CardSpec("ssh", "SSH hosts", "Saved hosts & quick terminal launch.", "dropdown,islands,ssh"),
-    CardSpec("ports", "Open ports", "Listening sockets & owning processes.", "dropdown,islands,ports"),
-    CardSpec("vms", "Virtual machines", "libvirt guests & power actions.", "dropdown,islands,vms"),
-    CardSpec("phone", "Phone (KDE Connect)", "Battery, ping & quick clipboard share.", "dropdown,islands,phone"),
+    CardSpec("controls", "Quick tiles & sliders", "Do not disturb and keep awake switched on and off.", "dropdown,islands,demo:controls"),
+    CardSpec("calendar", "Calendar", "Unfolding to the month, turning months, a day's events.", "dropdown,islands,weeks,weekends,demo:calendar"),
+    CardSpec("weather", "Weather & air quality", "Unfolding to hours and days, and on to other places.", "dropdown,islands,demo:weather"),
+    CardSpec("notifications", "Notifications", "Arriving, grouped by app, a group opened, an app's dismissed.", "dropdown,islands,demo:notifications"),
+    CardSpec("island", "Now playing", "Paused, played, the next track.", "dropdown,islands,demo:island"),
+    CardSpec("audio", "Sound & mixer", "Output, input and each app's own volume.", "dropdown,islands,demo:audio"),
+    CardSpec("system", "System monitor", "Live processor and network curves, the busiest by CPU or RAM.", "dropdown,islands,demo:system"),
+    CardSpec("tasks", "Tasks", "A to-do added, two ticked off.", "dropdown,islands,demo:tasks"),
+    CardSpec("clocks", "Timers & alarms", "Two timers started from what's typed.", "dropdown,islands,demo:clocks"),
+    CardSpec("notes", "Quick note", "A checklist typed, its lines ticked under the note.", "dropdown,islands,demo:notes"),
+    CardSpec("docker", "Docker Compose", "Stacks opened to their containers and folded.", "dropdown,islands,demo:docker"),
+    CardSpec("services", "systemd services", "One searched for and pinned beside the failed.", "dropdown,islands,demo:services"),
+    CardSpec("usage", "AI assistant usage", "Session and weekly limits, their pace and the last day.", "dropdown,islands,history,demo:usage"),
+    CardSpec("ssh", "SSH hosts", "The config's hosts, narrowed as typed.", "dropdown,islands,demo:ssh"),
+    CardSpec("ports", "Open ports", "What listens, narrowed as typed.", "dropdown,islands,demo:ports"),
+    CardSpec("phone", "Phone (KDE Connect)", "Battery, ring, ping and sharing.", "dropdown,islands,demo:phone"),
     CardSpec("desktop_stacks", "Desktop widget stacks", "Auto-height masonry stacks, drag & drop & overlap layers.", None),
 ]
+
+# How long a demo's clip is: its moves are over by then (the last at 5.8 s).
+CLIP_SECONDS = 7.0
+# The background left around the card, in pixels.
+MARGIN = 12
+# Screenshots a second for `capture`: as many as cosmic-screenshot keeps up with.
+CAPTURE_FPS = 15
 
 CARD_BY_NAME = {c.name: c for c in CARDS}
 
@@ -79,9 +87,10 @@ def find_ffmpeg() -> list[str]:
 
 
 def find_orbit_bin() -> Path:
+    # The checkout's own build first: the demos are of what's worked on.
     candidates = [
-        Path.home() / ".local" / "bin" / "cosmic-ext-applet-orbit",
         ROOT / "target" / "release" / "cosmic-ext-applet-orbit",
+        Path.home() / ".local" / "bin" / "cosmic-ext-applet-orbit",
         ROOT / "target" / "debug" / "cosmic-ext-applet-orbit",
     ]
     for c in candidates:
@@ -217,7 +226,7 @@ def find_first_magenta_time(ffmpeg_cmd: list[str], video_path: Path, max_sec: fl
     return start
 
 
-def popup_span(ffmpeg_cmd: list[str], video_path: Path, around: float, crop: str) -> tuple[float, float] | None:
+def popup_span(ffmpeg_cmd: list[str], video_path: Path, around: float, crop: str, seconds: float = 3.8) -> tuple[float, float] | None:
     """From when to when the popup shows near `around`, to a tenth of a second.
 
     Each preview takes its own time to start, so a clip cut by the clock alone
@@ -234,7 +243,7 @@ def popup_span(ffmpeg_cmd: list[str], video_path: Path, around: float, crop: str
     start = max(0.0, around - 1.5)
     run_ffmpeg(
         ffmpeg_cmd,
-        ["-ss", f"{start:.3f}", "-t", "7.5", "-i", str(video_path), "-vf", f"fps=10,crop={w}:ih:{x}:0,scale=8:ih:flags=area", str(frames / "%03d.ppm")],
+        ["-ss", f"{start:.3f}", "-t", f"{seconds + 3.7:.1f}", "-i", str(video_path), "-vf", f"fps=10,crop={w}:ih:{x}:0,scale=8:ih:flags=area", str(frames / "%03d.ppm")],
     )
     # Each frame's first magenta row: the popup's top, if it's there.
     tops: list[int | None] = []
@@ -262,6 +271,53 @@ def popup_span(ffmpeg_cmd: list[str], video_path: Path, around: float, crop: str
     return start + full / 10, start + last / 10
 
 
+def spans(lines: list[bytes], background: bytes) -> tuple[int, int] | None:
+    """The first and last of `lines` (RGB pixels) that isn't the background's colour."""
+    off = [i for i, px in enumerate(lines) if max(abs(a - b) for a, b in zip(px, background)) > 6]
+    return (off[0], off[-1]) if off else None
+
+
+def content_box(ffmpeg_cmd: list[str], video_path: Path, start: float, duration: float, crop: str) -> tuple[str, str] | None:
+    """The card within a demo's frame, at its largest in the clip, and the background's colour.
+
+    A demo's frame is as tall as a popup may be and stays so while its card
+    grows and folds, so the clip is cut once, to the card at its tallest. Found
+    from each frame squeezed to a column of its rows' averages, then (those
+    rows only) to a row of its columns': a line all background averages to the
+    background, whatever the codec's noise. The bottom line is background: no
+    card fills a popup as tall as the screen.
+    """
+    w, h, x, y = (int(v) for v in crop.split(":"))
+    frames = TMP_DIR / "box"
+
+    def squeezed(vf: str) -> list[list[bytes]]:
+        shutil.rmtree(frames, ignore_errors=True)
+        frames.mkdir(parents=True)
+        run_ffmpeg(ffmpeg_cmd, ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(video_path), "-vf", f"fps=5,{vf}", str(frames / "%03d.ppm")])
+        out = []
+        for frame in sorted(frames.glob("*.ppm")):
+            payload = frame.read_bytes().split(b"\n", 3)[3]
+            out.append([payload[i : i + 3] for i in range(0, len(payload) - 2, 3)])
+        shutil.rmtree(frames, ignore_errors=True)
+        return out
+
+    rows = squeezed(f"crop={w}:{h}:{x}:{y},scale=1:ih:flags=area")
+    if not rows:
+        return None
+    background = rows[0][-1]
+    tall = [s for frame in rows if (s := spans(frame, frame[-1]))]
+    if not tall:
+        return None
+    top, bottom = min(s[0] for s in tall), max(s[1] for s in tall)
+    columns = squeezed(f"crop={w}:{bottom - top + 1}:{x}:{y + top},scale=iw:1:flags=area")
+    wide = [s for frame in columns if (s := spans(frame, background))]
+    if not wide:
+        return None
+    left, right = min(s[0] for s in wide), max(s[1] for s in wide)
+    box = f"{(right - left + 1) & ~1}:{(bottom - top + 1) & ~1}:{x + left}:{y + top}"
+    return box, "0x{:02x}{:02x}{:02x}".format(*background)
+
+
 def encode_clip(
     ffmpeg_cmd: list[str],
     video_path: Path,
@@ -269,6 +325,8 @@ def encode_clip(
     start: float,
     duration: float,
     crop: str | None,
+    margin: str | None = None,
+    fps: int = 24,
 ) -> tuple[Path, Path]:
     DEMOS_DIR.mkdir(parents=True, exist_ok=True)
     TMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -278,13 +336,18 @@ def encode_clip(
     palette = TMP_DIR / f"{name}-palette.png"
 
     crop_prefix = f"crop={crop}," if crop else ""
-    gif_vf = f"fps=15,{crop_prefix}scale='min(420,iw)':-2:flags=lanczos"
-    webp_vf = f"fps=24,{crop_prefix}scale='min(440,iw)':-2:flags=lanczos"
+    # A demo's card, cut to itself: the background's colour around it.
+    if crop and margin:
+        crop_prefix += f"pad=iw+{2 * MARGIN}:ih+{2 * MARGIN}:{MARGIN}:{MARGIN}:color={margin},"
+    # No more frames than the source has: the same ones again only weigh.
+    gif_vf = f"fps={min(15, fps)},{crop_prefix}scale='min(420,iw)':-2:flags=lanczos"
+    webp_vf = f"fps={min(24, fps)},{crop_prefix}scale='min(440,iw)':-2:flags=lanczos"
 
     time_args = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(video_path)]
 
     # 2-pass optimized palette GIF for GitHub README.
-    run_ffmpeg(ffmpeg_cmd, [*time_args, "-vf", f"{gif_vf},palettegen=stats_mode=diff", str(palette)])
+    # From every frame whole: by what moves alone, a still card's accent is lost.
+    run_ffmpeg(ffmpeg_cmd, [*time_args, "-vf", f"{gif_vf},palettegen", str(palette)])
     run_ffmpeg(
         ffmpeg_cmd,
         [
@@ -336,7 +399,7 @@ def cmd_sync_docs(_args: argparse.Namespace) -> None:
 
     # README.md: collapsible 3-column GIF gallery.
     if gifs:
-        rows: list[str] = ["<details>", "<summary><b>Card animations &amp; demos (GIF)</b></summary>", "", "<table>"]
+        rows: list[str] = ["<details>", "<summary><b>The cards at work (GIF)</b></summary>", "", "<table>"]
         for i in range(0, len(gifs), 3):
             rows.append("<tr>")
             for c in gifs[i : i + 3]:
@@ -365,8 +428,8 @@ def cmd_sync_docs(_args: argparse.Namespace) -> None:
         site_block = (
             '  <section id="demos">\n'
             '    <div class="wrap">\n'
-            "      <h2>Cards in motion</h2>\n"
-            '      <p class="sub">Every card animates smoothly with live data and your COSMIC accent.</p>\n'
+            "      <h2>The cards at work</h2>\n"
+            '      <p class="sub">Each card on its own, doing what a click on it does.</p>\n'
             '      <div class="demo-grid">\n'
             f"{cards_html}\n"
             "      </div>\n"
@@ -390,18 +453,23 @@ def find_latest_recording() -> Path:
     return max(candidates, key=lambda p: p.stat().st_mtime)
 
 
+def selected_cards(names: list[str]) -> list[CardSpec]:
+    """The cards named, or every one with a preview."""
+    if not names:
+        return [c for c in CARDS if c.preview is not None]
+    selected: list[CardSpec] = []
+    for name in names:
+        spec = CARD_BY_NAME.get(name)
+        if not spec or spec.preview is None:
+            valid = ", ".join(c.name for c in CARDS if c.preview is not None)
+            raise SystemExit(f"Unknown or non-preview card '{name}'. Recordable cards: {valid}")
+        selected.append(spec)
+    return selected
+
+
 def cmd_record(args: argparse.Namespace) -> None:
     orbit = find_orbit_bin()
-    selected: list[CardSpec] = []
-    if args.cards:
-        for name in args.cards:
-            spec = CARD_BY_NAME.get(name)
-            if not spec or spec.preview is None:
-                valid = ", ".join(c.name for c in CARDS if c.preview is not None)
-                raise SystemExit(f"Unknown or non-preview card '{name}'. Recordable cards: {valid}")
-            selected.append(spec)
-    else:
-        selected = [c for c in CARDS if c.preview is not None]
+    selected = selected_cards(args.cards)
 
     # Launch Kooha if not already running.
     kooha_running = subprocess.run(["pgrep", "-f", "io.github.seadve.Kooha"], stdout=subprocess.DEVNULL).returncode == 0
@@ -438,11 +506,12 @@ def cmd_record(args: argparse.Namespace) -> None:
             stderr=subprocess.DEVNULL,
         )
         launch_t = time.monotonic()
-        # ORBIT_PREVIEW waits 5.0s before opening the popup; capture entrance + live motion.
+        # ORBIT_PREVIEW waits 5.0s before opening the popup, and a demo's
+        # moves follow: closed only once the clip's length has been shown.
         time.sleep(5.1)
         clip_start = max(0.0, launch_t + 5.0 - t0)
-        time.sleep(3.9)
-        clip_duration = 3.8
+        time.sleep(CLIP_SECONDS + 0.6)
+        clip_duration = CLIP_SECONDS
         proc.terminate()
         try:
             proc.wait(timeout=3)
@@ -485,25 +554,83 @@ def cmd_build(args: argparse.Namespace) -> None:
 
     prev_crop: str | None = None
     for entry in clips:
-        name = entry["name"]
-        start = float(entry["start"]) + offset
-        duration = float(entry["duration"])
-        crop = args.crop
-        if not crop:
-            for probe_t in (start + duration * 0.5, start + 0.8, start + max(0.2, duration - 0.8)):
-                crop = detect_magenta_crop(ffmpeg_cmd, video, probe_t, require_lines=True)
-                if crop:
-                    break
-        if not crop:
-            crop = prev_crop
-        if crop:
-            prev_crop = crop
-            if span := popup_span(ffmpeg_cmd, video, start, crop):
-                start, duration = span[0], min(duration, span[1] - span[0])
-        gif_out, webp_out = encode_clip(ffmpeg_cmd, video, name, start, duration, crop)
-        print(f"Encoded {name}: {gif_out.name} ({gif_out.stat().st_size // 1024} KB), {webp_out.name} ({webp_out.stat().st_size // 1024} KB), crop={crop}")
+        prev_crop = build_clip(ffmpeg_cmd, video, entry["name"], float(entry["start"]) + offset, float(entry["duration"]), args.crop, prev_crop)
 
     cmd_sync_docs(args)
+
+
+def build_clip(
+    ffmpeg_cmd: list[str], video: Path, name: str, start: float, duration: float, crop: str | None = None, prev_crop: str | None = None, fps: int = 24
+) -> str | None:
+    """A card's GIF and WebP from where its popup shows in `video` near `start`; the popup's place, for the next."""
+    if not crop:
+        for probe_t in (start + duration * 0.5, start + 0.8, start + max(0.2, duration - 0.8)):
+            crop = detect_magenta_crop(ffmpeg_cmd, video, probe_t, require_lines=True)
+            if crop:
+                break
+    if not crop:
+        crop = prev_crop
+    frame = crop
+    if crop:
+        if span := popup_span(ffmpeg_cmd, video, start, crop, duration):
+            start, duration = span[0], min(duration, span[1] - span[0])
+    margin = None
+    spec = CARD_BY_NAME.get(name)
+    if crop and spec and "demo:" in (spec.preview or ""):
+        if box := content_box(ffmpeg_cmd, video, start, duration, crop):
+            crop, margin = box
+    gif_out, webp_out = encode_clip(ffmpeg_cmd, video, name, start, duration, crop, margin, fps)
+    print(f"Encoded {name}: {gif_out.name} ({gif_out.stat().st_size // 1024} KB), {webp_out.name} ({webp_out.stat().st_size // 1024} KB), crop={crop}")
+    return frame
+
+
+def cmd_capture(args: argparse.Namespace) -> None:
+    """The demos with no recorder: each card's popup shot CAPTURE_FPS times a second, the shots made its clip."""
+    orbit = find_orbit_bin()
+    ffmpeg_cmd = find_ffmpeg()
+    selected = selected_cards(args.cards)
+    shots = TMP_DIR / "shots"
+    shoot = ["cosmic-screenshot", "--interactive=false", "--modal=false", "--notify=false", "-s"]
+    print("Leave the mouse and keyboard alone until it says Done: a click closes a popup.")
+    for i, spec in enumerate(selected, 1):
+        print(f"[{i}/{len(selected)}] Capturing '{spec.name}' ({spec.preview})...")
+        shutil.rmtree(shots, ignore_errors=True)
+        shots.mkdir(parents=True)
+        env = os.environ.copy()
+        env["LC_ALL"] = "en_GB.UTF-8"
+        env["ORBIT_PREVIEW"] = spec.preview or ""
+        proc = subprocess.Popen([str(orbit)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The popup opens 5 s in: from just before it, until its moves are over.
+        time.sleep(4.5)
+        t0 = time.monotonic()
+        running = []
+        for n in range(int((CLIP_SECONDS + 1.5) * CAPTURE_FPS)):
+            # A folder each: a shot is named by its second.
+            folder = shots / f"{n:03d}"
+            folder.mkdir()
+            running.append(subprocess.Popen([*shoot, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            time.sleep(max(0.0, t0 + (n + 1) / CAPTURE_FPS - time.monotonic()))
+        for shot in running:
+            shot.wait()
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        # In order, a failed shot's place closed up.
+        taken = [png for folder in sorted(shots.iterdir()) for png in sorted(folder.glob("*.png"))[:1]]
+        for n, png in enumerate(taken):
+            png.rename(shots / f"{n:03d}.png")
+        if len(taken) < CLIP_SECONDS * CAPTURE_FPS:
+            raise SystemExit(f"Only {len(taken)} screenshots of '{spec.name}': is cosmic-screenshot there?")
+        video = TMP_DIR / f"{spec.name}.mkv"
+        video.unlink(missing_ok=True)
+        run_ffmpeg(ffmpeg_cmd, ["-framerate", str(CAPTURE_FPS), "-i", str(shots / "%03d.png"), "-c:v", "ffv1", str(video)])
+        build_clip(ffmpeg_cmd, video, spec.name, 0.5, CLIP_SECONDS, fps=CAPTURE_FPS)
+        video.unlink(missing_ok=True)
+        shutil.rmtree(shots, ignore_errors=True)
+    cmd_sync_docs(args)
+    print("Done.")
 
 
 def cmd_convert(args: argparse.Namespace) -> None:
@@ -533,6 +660,10 @@ def main() -> None:
     )
     p_rec.add_argument("cards", nargs="*", help="Optional subset of card names to record.")
     p_rec.set_defaults(func=cmd_record)
+
+    p_cap = sub.add_parser("capture", help="Make the clips from screenshots of each card's demo: no recorder needed.")
+    p_cap.add_argument("cards", nargs="*", help="Optional subset of card names to capture.")
+    p_cap.set_defaults(func=cmd_capture)
 
     p_build = sub.add_parser("build", help="Split a recorded Kooha video using the manifest into GIF + WebP.")
     p_build.add_argument(

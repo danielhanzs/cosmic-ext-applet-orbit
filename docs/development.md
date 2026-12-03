@@ -115,7 +115,8 @@ Nothing of your own shows in a preview (its screenshots go public) unless
 `user` is among the options: not your name and picture, what plays, your
 notifications, to-dos, note, events' names, the apps using the camera or
 microphone, or processes (a few made up instead), nor where you live (the
-weather is Vienna's); the AI usage is made up too.
+weather is Vienna's); the AI usage, the to-dos, the services, the SSH hosts
+and the apps in the mixer are made up too.
 
 Options:
 - layout: `dropdown`, `side`, `fullscreen`; `islands`, `single`; `1`, `2`,
@@ -130,6 +131,9 @@ Options:
   left; `history`: its last 24 hours as curves; `dense`: tight spacing; `calm`: reduced animations;
   `panel`, `zipper`, `diagonal`, `columns`: how the cards come in; `spring`: with a bounce
 - a page: `displays`, `network`, `bluetooth-page`, `keepawake`
+- `demo:<card>` (`demo:tasks`, `demo:calendar`, …): that card alone, in a
+  frame as tall as the screen allows, and a hand's moves played on it once
+  the popup is open (see below)
 
 `ORBIT_MONTH=1`…`12` shows that month's picture behind the calendar's head
 (snow in January, hearts in February, … shooting stars in August), whatever
@@ -143,11 +147,30 @@ side bar, in a magenta line to cut it out by; click it first, so no other
 window covers part of it.
 - `user`: your name and picture in the header
 
-### Animated card demos (Kooha + ffmpeg)
+### Animated card demos
 
-To record animated `.gif` (GitHub `README.md`) and `.webp` (`site/index.html`)
-demos of every card using Kooha (`io.github.seadve.Kooha`) and Orbit's
-`ORBIT_PREVIEW` magenta crop frame:
+The `.gif` (GitHub `README.md`) and `.webp` (`site/index.html`) of each card
+show it alone and at work: `ORBIT_PREVIEW=…,demo:<card>` opens the popup with
+that card only and plays on it what a hand would do (a note typed and ticked,
+months turned, a stack opened), from made-up data. The moves are in
+`src/app/demo.rs`, as the card's own messages, so a clip shows what a click
+does; only ones that stay in the applet or that the next move undoes (do not
+disturb, keeping awake): nothing of yours is started, stopped, sent or
+written.
+
+```sh
+cargo build --release
+./scripts/record-demos.sh capture            # every card; or: capture notes calendar
+```
+
+`capture` needs no recorder: it takes `cosmic-screenshot`s of each demo
+fifteen times a second, cuts them to the card (found by the magenta frame,
+then by what isn't background) and writes `data/demos/*.{gif,webp}`. It uses
+`ffmpeg`, or the one in Kooha's Flatpak (`io.github.seadve.Kooha`). Leave the
+mouse and keyboard alone meanwhile: a click closes a popup. About a minute a
+card.
+
+For what isn't a card's demo (the desktop widgets), record with Kooha:
 
 ```sh
 ./scripts/record-demos.sh record                  # plays each card while Kooha records WebM
@@ -155,8 +178,7 @@ demos of every card using Kooha (`io.github.seadve.Kooha`) and Orbit's
 ./scripts/record-demos.sh convert ~/Videos/stack.webm desktop_stacks --no-crop --start 1 --duration 6
 ```
 
-`build` and `convert` automatically sync the demo galleries in `README.md` and
-`site/index.html`.
+Each of these syncs the demo galleries in `README.md` and `site/index.html`.
 
 ## Releasing
 

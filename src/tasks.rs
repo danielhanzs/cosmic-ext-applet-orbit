@@ -18,6 +18,21 @@ pub struct Task {
     ics: String,
 }
 
+/// A made-up to-do for previews, its id what it says: of no list, and
+/// never written (a preview adds to and ticks off its own list only).
+pub fn made_up(summary: &str, due: Option<civil::Date>) -> Task {
+    Task { uid: summary.into(), summary: summary.into(), due, list: (String::new(), OwnedObjectPath::try_from("/").expect("a path")), ics: String::new() }
+}
+
+/// Made-up to-dos for previews: no one's own.
+pub fn preview(today: civil::Date) -> Vec<Task> {
+    let day = |days: i64| Some(today.saturating_add(jiff::Span::new().days(days)));
+    [("Book the train tickets", day(0)), ("Water the plants", day(1)), ("Send the invoice", day(3)), ("Renew the library card", None)]
+        .into_iter()
+        .map(|(summary, due)| made_up(summary, due))
+        .collect()
+}
+
 /// The open to-dos, the soonest due first; None: no task service.
 pub async fn open() -> Option<Vec<Task>> {
     read().await.inspect_err(|err| tracing::info!("tasks: {err}")).ok()

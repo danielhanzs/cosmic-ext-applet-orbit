@@ -17,6 +17,21 @@ pub struct Unit {
     pub sub: String,
 }
 
+/// Made-up services for previews: what the machine runs is the user's.
+pub fn preview() -> Vec<Unit> {
+    [
+        ("nginx.service", "A high performance web server", "active", "running"),
+        ("postgresql.service", "PostgreSQL database server", "active", "running"),
+        ("redis-server.service", "Advanced key-value store", "inactive", "dead"),
+        ("backup.service", "Nightly backup", "failed", "failed"),
+        ("ssh.service", "OpenBSD Secure Shell server", "active", "running"),
+        ("cups.service", "CUPS Scheduler", "active", "running"),
+    ]
+    .into_iter()
+    .map(|(name, description, active, sub)| Unit { name: name.into(), description: description.into(), active: active.into(), sub: sub.into() })
+    .collect()
+}
+
 impl Unit {
     pub fn running(&self) -> bool {
         matches!(self.active.as_str(), "active" | "activating" | "reloading")

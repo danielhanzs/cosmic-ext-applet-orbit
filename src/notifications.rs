@@ -170,6 +170,11 @@ pub fn load() -> Vec<Notification> {
 }
 
 pub fn save<'a>(notifications: impl IntoIterator<Item = &'a Notification>) {
+    // A preview has none of the user's: saved, its empty list would be
+    // written over theirs.
+    if std::env::var_os("ORBIT_PREVIEW").is_some() {
+        return;
+    }
     let Some(file) = history_file() else {
         return;
     };

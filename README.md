@@ -52,82 +52,82 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 
 <!-- DEMOS:START -->
 <details>
-<summary><b>Card animations &amp; demos (GIF)</b></summary>
+<summary><b>The cards at work (GIF)</b></summary>
 
 <table>
 <tr>
 <td align="center">
-<img src="data/demos/controls.gif" width="260" alt="Quick tiles & sliders: Tile ripple waves, sliders and sub-pages.">
+<img src="data/demos/controls.gif" width="260" alt="Quick tiles & sliders: Do not disturb and keep awake switched on and off.">
 <br><sub><b>Quick tiles & sliders</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/calendar.gif" width="260" alt="Calendar & sky: Seasonal backdrop, expanding month & agenda.">
-<br><sub><b>Calendar & sky</b></sub>
+<img src="data/demos/calendar.gif" width="260" alt="Calendar: Unfolding to the month, turning months, a day's events.">
+<br><sub><b>Calendar</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/weather.gif" width="260" alt="Weather & air quality: Animated sky conditions, hourly bars & forecast.">
+<img src="data/demos/weather.gif" width="260" alt="Weather & air quality: Unfolding to hours and days, and on to other places.">
 <br><sub><b>Weather & air quality</b></sub>
 </td>
 </tr>
 <tr>
 <td align="center">
-<img src="data/demos/notifications.gif" width="260" alt="Notifications: Grouped history, snooze & inline actions.">
+<img src="data/demos/notifications.gif" width="260" alt="Notifications: Arriving, grouped by app, a group opened, an app's dismissed.">
 <br><sub><b>Notifications</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/island.gif" width="260" alt="Dynamic island: Live media controls, artwork & next meeting.">
-<br><sub><b>Dynamic island</b></sub>
+<img src="data/demos/island.gif" width="260" alt="Now playing: Paused, played, the next track.">
+<br><sub><b>Now playing</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/audio.gif" width="260" alt="Sound & mixer: Outputs, inputs & per-app volume sliders.">
+<img src="data/demos/audio.gif" width="260" alt="Sound & mixer: Output, input and each app's own volume.">
 <br><sub><b>Sound & mixer</b></sub>
 </td>
 </tr>
 <tr>
 <td align="center">
-<img src="data/demos/system.gif" width="260" alt="System monitor: Live CPU & network curves, sensors & disks.">
+<img src="data/demos/system.gif" width="260" alt="System monitor: Live processor and network curves, the busiest by CPU or RAM.">
 <br><sub><b>System monitor</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/tasks.gif" width="260" alt="Tasks & checklists: Check-off animations & calendar task lists.">
-<br><sub><b>Tasks & checklists</b></sub>
+<img src="data/demos/tasks.gif" width="260" alt="Tasks: A to-do added, two ticked off.">
+<br><sub><b>Tasks</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/clocks.gif" width="260" alt="Clocks, timers & alarms: World clocks, live timers & alarm switches.">
-<br><sub><b>Clocks, timers & alarms</b></sub>
+<img src="data/demos/clocks.gif" width="260" alt="Timers & alarms: Two timers started from what's typed.">
+<br><sub><b>Timers & alarms</b></sub>
 </td>
 </tr>
 <tr>
 <td align="center">
-<img src="data/demos/notes.gif" width="260" alt="Quick note: Always-saved scratchpad & markdown checklist.">
+<img src="data/demos/notes.gif" width="260" alt="Quick note: A checklist typed, its lines ticked under the note.">
 <br><sub><b>Quick note</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/docker.gif" width="260" alt="Docker Compose: Running stacks & one-click container controls.">
+<img src="data/demos/docker.gif" width="260" alt="Docker Compose: Stacks opened to their containers and folded.">
 <br><sub><b>Docker Compose</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/services.gif" width="260" alt="systemd services: Live status, start/stop/restart & logs.">
+<img src="data/demos/services.gif" width="260" alt="systemd services: One searched for and pinned beside the failed.">
 <br><sub><b>systemd services</b></sub>
 </td>
 </tr>
 <tr>
 <td align="center">
-<img src="data/demos/usage.gif" width="260" alt="AI assistant usage: Session & weekly meters, pace & 24h curve.">
+<img src="data/demos/usage.gif" width="260" alt="AI assistant usage: Session and weekly limits, their pace and the last day.">
 <br><sub><b>AI assistant usage</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/ssh.gif" width="260" alt="SSH hosts: Saved hosts & quick terminal launch.">
+<img src="data/demos/ssh.gif" width="260" alt="SSH hosts: The config's hosts, narrowed as typed.">
 <br><sub><b>SSH hosts</b></sub>
 </td>
 <td align="center">
-<img src="data/demos/ports.gif" width="260" alt="Open ports: Listening sockets & owning processes.">
+<img src="data/demos/ports.gif" width="260" alt="Open ports: What listens, narrowed as typed.">
 <br><sub><b>Open ports</b></sub>
 </td>
 </tr>
 <tr>
 <td align="center">
-<img src="data/demos/phone.gif" width="260" alt="Phone (KDE Connect): Battery, ping & quick clipboard share.">
+<img src="data/demos/phone.gif" width="260" alt="Phone (KDE Connect): Battery, ring, ping and sharing.">
 <br><sub><b>Phone (KDE Connect)</b></sub>
 </td>
 </tr>

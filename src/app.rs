@@ -45,6 +45,7 @@ pub enum Flags {
 
 
 mod cards;
+mod demo;
 mod desktop_widgets;
 mod pages;
 mod search;
@@ -2921,7 +2922,9 @@ impl App {
     /// The main page's width: its columns side by side.
     fn main_width(&self) -> f32 {
         let n = self.columns() as f32;
-        WIDTH * n + GAP * (n - 1.0) + if self.prefs.islands { GUTTER } else { 0.0 }
+        // A demo's card at its own width, the frame and the air beside it more.
+        let demo = if demo::card().is_some() { GUTTER + 8.0 } else { 0.0 };
+        WIDTH * n + GAP * (n - 1.0) + if self.prefs.islands { GUTTER } else { 0.0 } + demo
     }
 
     /// The snoozed notifications saved: the others go with the session,
@@ -3034,9 +3037,16 @@ fn dot<'a>(on_accent: bool) -> Element<'a, Message> {
 }
 
 /// A preview's popup on a solid background, in a magenta frame that marks
-/// it out in a screenshot of the whole screen.
-fn preview_frame(body: Element<'_, Message>) -> Element<'_, Message> {
-    let solid = container(body).class(theme::Container::custom(|theme| container::Style {
+/// it out in a screenshot of the whole screen. `tall`: that high whatever
+/// is in it, for a demo, whose card grows and folds while recorded: the
+/// frame stays, and the recording is cut once, to the card, which has the
+/// background all around it (to its right an island has already).
+fn preview_frame(body: Element<'_, Message>, tall: Option<f32>) -> Element<'_, Message> {
+    let air = if tall.is_some() { GUTTER } else { 0.0 };
+    let solid = container(body)
+        .padding(iced::Padding { top: air, left: air, ..iced::Padding::ZERO })
+        .height(tall.map_or(Length::Shrink, Length::Fixed))
+        .class(theme::Container::custom(|theme| container::Style {
         background: Some(Color::from(theme.cosmic().background(false).base).into()),
         ..Default::default()
     }));
@@ -3576,6 +3586,9 @@ impl cosmic::Application for App {
                 let place = weather::Place { name: "Vienna".into(), region: "Austria".into(), latitude: 48.2085, longitude: 16.3721 };
                 app.prefs.weather_place = Some(place);
                 app.prefs.weather_places.clear();
+                // Nor where they connect to, or what they run.
+                app.prefs.recent_ssh.clear();
+                app.prefs.pinned_services.clear();
             }
             // Folded but for what the options open, however the cards were left.
             app.prefs.calendar_open = false;
@@ -3643,6 +3656,16 @@ impl cosmic::Application for App {
                             app.prefs.clocks = vec!["America/New_York".into(), "Asia/Tokyo".into()];
                         }
                     }
+                }
+            }
+            // "demo:tasks": that card alone, and a hand's moves on it once open.
+            if let Some(card) = demo::card() {
+                app.stage(card);
+                for (at, message) in app.script(card) {
+                    tasks.push(run(async move {
+                        tokio::time::sleep(Duration::from_secs_f32(5.0 + at)).await;
+                        message
+                    }));
                 }
             }
             tasks.push(run(async {
@@ -4074,7 +4097,7 @@ impl cosmic::Application for App {
             Message::Surface(surface::Action::Task(wait)) => return wait().map(|action| cosmic::Action::App(Message::Surface(action))),
             Message::Surface(surface::Action::Popup(..)) if self.popup.is_some() => {}
             Message::Surface(action) => return cosmic::task::message(cosmic::Action::Surface(action)),
-            Message::SshHosts(hosts) => self.ssh_hosts = hosts,
+            Message::SshHosts(hosts) => self.ssh_hosts = if private() { dev::preview_hosts() } else { hosts },
             Message::SshInput(input) => self.ssh_input = input,
             Message::Ssh(destination) => {
                 let destination = destination.trim().to_string();
@@ -4177,7 +4200,7 @@ impl cosmic::Application for App {
             }
             Message::Services(user, units) => {
                 if user == self.services_user {
-                    self.services = units;
+                    self.services = if private() { Some(services::preview()) } else { units };
                 }
             }
             Message::ServicesScope(user) => {
@@ -4662,6 +4685,11 @@ impl cosmic::Application for App {
                 self.audio_pending = false;
                 let (volume, mic_volume) = (self.audio.volume, self.audio.mic_volume);
                 self.audio = audio;
+                // A preview's: what plays is the user's; made-up apps instead.
+                if private() {
+                    let app = |index, app: &str, icon: &str, volume| audio::Stream { index, app: app.into(), icon: icon.into(), volume, muted: false };
+                    self.audio.streams = vec![app(u32::MAX, "Firefox", "web-browser", 0.8), app(u32::MAX - 1, "Music", "audio-x-generic", 0.55)];
+                }
                 if self.adjusting() {
                     (self.audio.volume, self.audio.mic_volume) = (volume, mic_volume);
                 }
@@ -4671,15 +4699,32 @@ impl cosmic::Application for App {
                 // A headset's profile changed elsewhere, or it came or went.
                 return self.read_bt_cards();
             }
+            // A preview's: only a made-up one (of no player), never what plays.
+            Message::Media(media) if private() => {
+                // Where it is counts from now, not from when the demo was written.
+                if let Some(mut made_up) = media.filter(|m| m.bus.is_empty()) {
+                    made_up.read_at = Instant::now();
+                    self.media = Some(made_up);
+                }
+                return self.settled(Source::Media);
+            }
             Message::Media(media) => {
-                self.media = if private() { None } else { media };
+                self.media = media;
                 return self.settled(Source::Media);
             }
             Message::Events(first, events) => {
                 // Today's line keeps today's events, whatever month is shown.
                 let today = self.now.date();
                 // A preview keeps the days' marks, not what's on them.
-                let events = if private() { events.map(|days| days.into_keys().map(|d| (d, Vec::new())).collect()) } else { events };
+                let mut events: Option<HashMap<civil::Date, Vec<Event>>> =
+                    if private() { events.map(|days| days.into_keys().map(|d| (d, Vec::new())).collect()) } else { events };
+                // A calendar's demo picks a day with something on, made up.
+                if let (Some(days), Some(Section::Calendar)) = (events.as_mut(), demo::card()) {
+                    let (day, on) = demo::day(today);
+                    if day.first_of_month() == first {
+                        days.insert(day, on);
+                    }
+                }
                 if first == today.first_of_month() {
                     self.today = events.as_ref().map(|days| days.get(&today).cloned().unwrap_or_default());
                 }
@@ -4868,7 +4913,7 @@ impl cosmic::Application for App {
                 self.pref(|p| p.weather_open = !p.weather_open);
             }
             // A preview's: none live either, like the kept ones.
-            Message::Notification(_) if private() => {}
+            Message::Notification(event) if private() && !matches!(&event, notifications::Event::New(n) if n.id == demo::MADE_UP) => {}
             Message::Notification(event) => {
                 match event {
                     // Muted: left to COSMIC's popups.
@@ -4979,7 +5024,22 @@ impl cosmic::Application for App {
             Message::Sensors(sensors) => self.sensors = sensors,
             Message::Disks(disks) => self.disks = disks,
             Message::BatteryHealth(health) => self.battery_health = health,
-            Message::Tasks(_) if private() => self.tasks = Some(Vec::new()),
+            // A preview's: made up, and its own list all that changes.
+            Message::Tasks(_) if private() => {
+                let today = self.now.date();
+                self.tasks.get_or_insert_with(|| tasks::preview(today));
+            }
+            Message::CompleteTask(uid) if private() => {
+                if let Some(list) = self.tasks.as_mut() {
+                    list.retain(|t| t.uid != uid);
+                }
+            }
+            Message::AddTask if private() => {
+                let summary = std::mem::take(&mut self.task_input);
+                if let (Some(list), false) = (self.tasks.as_mut(), summary.trim().is_empty()) {
+                    list.push(tasks::made_up(summary.trim(), None));
+                }
+            }
             Message::Tasks(mut tasks) => {
                 // Ones being ticked off stay off, whatever a read in between says.
                 if let Some(tasks) = tasks.as_mut() {
@@ -6149,7 +6209,13 @@ impl cosmic::Application for App {
         // Full screen keeps libcosmic's blur of the whole popup.
         let body: Element<'_, Message> =
             if layout == Layout::Fullscreen { body } else { frost::collect(body, self.frost_epoch, self.frame_rate().is_some(), Message::Frost).into() };
-        let body: Element<'_, Message> = if preview().is_some() { preview_frame(body) } else { body };
+        let body: Element<'_, Message> = if preview().is_some() {
+            // A demo's: as tall as a dropdown may be, less the frame.
+            let tall = demo::card().filter(|_| layout == Layout::Dropdown).map(|_| self.screen.1 as f32 - self.panel_room() - self.far_panels - 8.0);
+            preview_frame(body, tall)
+        } else {
+            body
+        };
         let body = container(body).id(widget::Id::new(POPUP));
         match layout {
             Layout::Dropdown => {
