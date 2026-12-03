@@ -1048,6 +1048,53 @@ pub struct User {
     pub picture: Option<cosmic::iced::widget::image::Handle>,
 }
 
+const AVATAR_SIZE: u32 = 144;
+
+/// Decodes, orientates, center-crops, resizes, and applies an antialiased
+/// circular mask in straight RGBA so software rendering never breaks
+/// premultiplied-alpha edges.
+fn circular_avatar_rgba(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    use image::ImageDecoder;
+
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
+    if img.width() == 0 || img.height() == 0 {
+        return None;
+    }
+
+    let side = img.width().min(img.height());
+    let x = (img.width() - side) / 2;
+    let y = (img.height() - side) / 2;
+    let cropped = img.crop_imm(x, y, side, side);
+    let mut rgba = image::imageops::resize(&cropped.to_rgba8(), size, size, image::imageops::FilterType::Lanczos3);
+
+    let center = size as f32 / 2.0;
+    let radius = center - 1.0;
+    for (px, py, pixel) in rgba.enumerate_pixels_mut() {
+        let dist = (px as f32 + 0.5 - center).hypot(py as f32 + 0.5 - center);
+        let cov = (radius + 0.5 - dist).clamp(0.0, 1.0);
+        let alpha = (f32::from(pixel[3]) * cov).round() as u8;
+        if alpha == 0 {
+            *pixel = image::Rgba([0, 0, 0, 0]);
+        } else {
+            pixel[3] = alpha;
+        }
+    }
+
+    Some(rgba.into_raw())
+}
+
+fn circular_avatar(bytes: &[u8]) -> Option<cosmic::iced::widget::image::Handle> {
+    let pixels = circular_avatar_rgba(bytes, AVATAR_SIZE)?;
+    Some(cosmic::iced::widget::image::Handle::from_rgba(AVATAR_SIZE, AVATAR_SIZE, pixels))
+}
+
 pub async fn user() -> Option<User> {
     let conn = crate::bus::system().await.ok()?;
     let login = std::env::var("USER").ok()?;
@@ -1074,8 +1121,10 @@ pub async fn user() -> Option<User> {
             let script = "test -f \"$1\" && head -c 4000000 \"$1\"";
             let read = crate::host::command("sh").args(["-c", script, "sh", &file]).kill_on_drop(true).output();
             let out = tokio::time::timeout(std::time::Duration::from_secs(5), read).await.ok().and_then(Result::ok);
-            out.filter(|o| o.status.success() && !o.stdout.is_empty())
-                .map(|o| cosmic::iced::widget::image::Handle::from_bytes(o.stdout))
+            match out.filter(|o| o.status.success() && !o.stdout.is_empty()) {
+                Some(o) => tokio::task::spawn_blocking(move || circular_avatar(&o.stdout)).await.ok().flatten(),
+                None => None,
+            }
         }
         None => None,
     };
@@ -1428,5 +1477,31 @@ mod dns_tests {
         for d in Dns::ALL.into_iter().filter(|d| *d != Dns::Automatic) {
             assert_eq!((d.servers().len(), d.servers6().len()), (2, 2));
         }
+    }
+
+    #[test]
+    fn circular_avatar_masks_cleanly() {
+        let img = image::RgbaImage::from_pixel(80, 40, image::Rgba([220, 210, 200, 255]));
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).unwrap();
+
+        let pixels = circular_avatar_rgba(&png_bytes, 144).expect("valid png should decode");
+        assert_eq!(pixels.len(), 144 * 144 * 4);
+
+        let pixel_at = |x: usize, y: usize| -> [u8; 4] {
+            let idx = (y * 144 + x) * 4;
+            [pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3]]
+        };
+
+        assert_eq!(pixel_at(0, 0), [0, 0, 0, 0]);
+        assert_eq!(pixel_at(143, 0), [0, 0, 0, 0]);
+        assert_eq!(pixel_at(0, 143), [0, 0, 0, 0]);
+        assert_eq!(pixel_at(143, 143), [0, 0, 0, 0]);
+        assert_eq!(pixel_at(72, 72), [220, 210, 200, 255]);
+
+        let has_antialiased_edge = pixels.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255);
+        assert!(has_antialiased_edge, "expected antialiased boundary pixels");
+
+        assert!(circular_avatar_rgba(b"not an image", 144).is_none());
     }
 }

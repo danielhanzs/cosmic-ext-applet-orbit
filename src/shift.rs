@@ -26,7 +26,15 @@ pub fn shift<'a, Message, Theme, Renderer>(
     content: impl Into<cosmic::iced::Element<'a, Message, Theme, Renderer>>,
     down: f32,
 ) -> Shift<'a, Message, Theme, Renderer> {
-    Shift { content: content.into(), by: Vector::new(0.0, down) }
+    moved(content, Vector::new(0.0, down))
+}
+
+/// `content`, drawn `by` away from its place.
+pub fn moved<'a, Message, Theme, Renderer>(
+    content: impl Into<cosmic::iced::Element<'a, Message, Theme, Renderer>>,
+    by: Vector,
+) -> Shift<'a, Message, Theme, Renderer> {
+    Shift { content: content.into(), by }
 }
 
 impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Shift<'_, Message, Theme, Renderer> {

@@ -5,7 +5,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: [site/**, data/screenshots/**, data/icons/**, .github/workflows/pages.yml]
+    paths: [site/**, data/screenshots/**, data/demos/**, data/icons/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -27,9 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Put the site together
         run: |
-          mkdir -p public/screenshots
+          mkdir -p public/screenshots public/demos
           cp site/* public/
           cp data/screenshots/*.png public/screenshots/
+          if ls data/demos/* >/dev/null 2>&1; then cp data/demos/*.webp data/demos/*.gif public/demos/ 2>/dev/null || true; fi
           cp data/icons/scalable/apps/io.github.danielhanzs.CosmicExtAppletOrbit.svg public/icon.svg
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

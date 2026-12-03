@@ -34,15 +34,24 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 <img src="data/screenshots/islands.png" height="360" alt="Orbit's cards as separate islands: quick settings, the calendar, the AI usage, world clocks, timers and alarms">
 <br><sub>Cards as separate islands</sub>
 </td>
+</tr>
+<tr>
 <td align="center">
-<img src="data/screenshots/settings.png" height="360" alt="Orbit's settings window: how the popup opens, its animations, sounds and spacing, columns and islands">
+<img src="data/screenshots/settings.png" height="320" alt="Orbit's settings window: how the popup opens, its animations, sounds and spacing, columns and islands">
 <br><sub>The settings window</sub>
+</td>
+<td align="center">
+<img src="data/screenshots/desktop-settings.png" height="320" alt="Orbit's desktop widget stack settings: interactive layout editor, Background/Top/Overlay layers, spacing, Desktop-only split and panel bar visibility toggles">
+<br><sub>Desktop widget stacks</sub>
 </td>
 </tr>
 </table>
 <img src="data/screenshots/columns.png" width="760" alt="Orbit in three columns: the calendar, the weather, clocks with timers and alarms, tasks, a note, the system card with temperatures, GPU and disk, and AI usage">
 <br><sub>Three columns of cards</sub>
 </div>
+
+<!-- DEMOS:START -->
+<!-- DEMOS:END -->
 
 ## Install
 
@@ -162,6 +171,19 @@ The popup can open as a dropdown, a side panel or fullscreen, in one to three
 columns, with tight spacing or as a compact popup that keeps the rest under
 "More". In its header, your name opens Lock, Log out and Account settings,
 and the power button Suspend, Restart and Shut down.
+
+**Desktop widgets:** Pin any built-in or script card directly onto your COSMIC
+desktop under **Settings → Desktop** (or open the editor directly with
+`cosmic-ext-applet-orbit --widgets --edit`). Cards form auto-height Masonry
+stacks that never overlap your COSMIC panel or dock, with uniform screen-edge
+and card spacing. Use the GPU-rendered drag-and-drop **Layout Editor** to snap
+stacks to edges or neighbours, resize stack widths, reorder cards, or split a
+card into a new stack. Each stack chooses its overlap layer (**Background**,
+**Top**, or **Overlay** with optional **Click-through**), and Orbit's panel
+popup always rises above every desktop stack so settings stay reachable. Each
+pinned card can stay **Desktop only** or appear in **Desktop + Popup**, and
+you can toggle globally or per card whether Desktop-only cards keep their
+mini-indicators on the panel bar.
 
 Click Orbit's icon with the pencil in the popup for its settings window:
 tiles, cards, columns and each card's own settings. You can search the

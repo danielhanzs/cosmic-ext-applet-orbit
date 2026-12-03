@@ -369,11 +369,11 @@ impl App {
                     .spacing(8)
                     .align_y(Alignment::Center)
                     .push(
-                        iced::widget::canvas(sky::Ring {
+                        iced::widget::canvas(sky::Kept(sky::Ring {
                             done: self.pomodoro.done(Instant::now()),
                             pulse: if self.pomodoro.running() { self.pulse().unwrap_or(0.0) } else { 0.0 },
                             confetti: self.confetti.filter(|_| self.prefs.animate).map(|at| at.elapsed().as_secs_f32()),
-                        })
+                        }))
                         .width(Length::Fixed(24.0))
                         .height(Length::Fixed(24.0)),
                     )
@@ -517,7 +517,7 @@ impl App {
             .spacing(6)
             .align_y(Alignment::Center)
             .push(text::title4(i18n::long_date(today)))
-            .push_maybe(christmas.then(|| iced::widget::canvas(sky::Star).width(Length::Fixed(10.0)).height(Length::Fixed(10.0))))
+            .push_maybe(christmas.then(|| iced::widget::canvas(sky::Kept(sky::Star)).width(Length::Fixed(10.0)).height(Length::Fixed(10.0))))
             .push(widget::space().width(Length::Fill))
             .push_maybe(self.prefs.calendar_year_day.then_some(year))
             .into()
@@ -539,7 +539,7 @@ impl App {
         container(
             iced::widget::Stack::new()
                 .push(head)
-                .push_under(iced::widget::canvas(sky::Seasonal { season, t, fade }).width(Length::Fill).height(Length::Fill)),
+                .push_under(iced::widget::canvas(sky::Kept(sky::Seasonal { season, t, fade })).width(Length::Fill).height(Length::Fill)),
         )
         .clip(true)
         .into()
@@ -604,7 +604,7 @@ impl App {
 
     /// A card's arrow: down when closed, turned up as it opens.
     fn chevron(&self, shown: f32) -> Element<'static, Message> {
-        iced::widget::canvas(sky::Chevron { turn: shown }).width(Length::Fixed(16.0)).height(Length::Fixed(16.0)).into()
+        iced::widget::canvas(sky::Kept(sky::Chevron { turn: shown })).width(Length::Fixed(16.0)).height(Length::Fixed(16.0)).into()
     }
 
     /// A refresh button: its arrow turns once when clicked, and on while `busy`.
@@ -630,7 +630,7 @@ impl App {
     fn cake(&self, day: jiff::civil::Date, on_accent: bool, width: f32, height: f32) -> Element<'static, Message> {
         let t = self.opened.elapsed().as_secs_f32();
         let sparkle = (self.prefs.animate && day == self.now.date() && t < sky::SPARKLE).then_some(t);
-        iced::widget::canvas(sky::Cake { on_accent, sparkle }).width(Length::Fixed(width)).height(Length::Fixed(height)).into()
+        iced::widget::canvas(sky::Kept(sky::Cake { on_accent, sparkle })).width(Length::Fixed(width)).height(Length::Fixed(height)).into()
     }
 
     /// A slow beat, 0 to 1, for what marks now.
@@ -644,7 +644,7 @@ impl App {
         // A clear night's moon is drawn at tonight's phase, moving or not.
         let moonlit = !day && matches!(condition, weather::Condition::Clear | weather::Condition::PartlyCloudy);
         match self.moving().or(moonlit.then_some(0.0)) {
-            Some(t) => iced::widget::canvas(sky::Glyph { condition, day, t: t + phase, color, moon: crate::moon::phase(self.now.timestamp()) as f32 })
+            Some(t) => iced::widget::canvas(sky::Kept(sky::Glyph { condition, day, t: t + phase, color, moon: crate::moon::phase(self.now.timestamp()) as f32 }))
                 .width(Length::Fixed(size))
                 .height(Length::Fixed(size))
                 .into(),
@@ -819,7 +819,7 @@ impl App {
         let (dawn, dusk) = (near(today.and_then(|d| d.sunrise)), near(today.and_then(|d| d.sunset)));
         container(
             iced::widget::Stack::new().push(card).push_under(
-                iced::widget::canvas(sky::Backdrop { condition: w.condition, day: w.day, t, dawn, dusk }).width(Length::Fill).height(Length::Fill),
+                iced::widget::canvas(sky::Kept(sky::Backdrop { condition: w.condition, day: w.day, t, dawn, dusk })).width(Length::Fill).height(Length::Fill),
             ),
         )
         .clip(true)
@@ -1100,7 +1100,7 @@ impl App {
         if count == 0 {
             // A check mark drawing itself in as the popup opens.
             let done = if self.prefs.animate { sky::ease(self.opened.elapsed().as_secs_f32() - 0.3, 0.6) } else { 1.0 };
-            let check = iced::widget::canvas(sky::Check { done }).width(Length::Fixed(14.0)).height(Length::Fixed(14.0));
+            let check = iced::widget::canvas(sky::Kept(sky::Check { done })).width(Length::Fixed(14.0)).height(Length::Fixed(14.0));
             list = list.push(
                 container(widget::Row::new().spacing(6).align_y(Alignment::Center).push(check).push(text::caption(T.all_caught_up)))
                     .padding([0, 4, 4, 4]),
@@ -1272,7 +1272,7 @@ impl App {
         };
         // The newest on the right, each second or two a bar.
         let grow = self.intro();
-        let history = iced::widget::canvas(sky::Curve { values: self.cpu_history.iter().copied().collect(), grow })
+        let history = iced::widget::canvas(sky::Kept(sky::Curve { values: self.cpu_history.iter().copied().collect(), grow }))
             .width(Length::Fill)
             .height(Length::Fixed(32.0));
         let (used, total) = self.sample.map_or((0, 1), |s| s.memory);
@@ -1330,7 +1330,7 @@ impl App {
         // Against the busiest of the last minute, at least 10 kB/s: a
         // trickle stays low.
         let most = self.net_history.iter().copied().fold(10e3, f64::max);
-        let traffic = iced::widget::canvas(sky::Curve { values: self.net_history.iter().map(|b| (b / most) as f32).collect(), grow })
+        let traffic = iced::widget::canvas(sky::Kept(sky::Curve { values: self.net_history.iter().map(|b| (b / most) as f32).collect(), grow }))
             .width(Length::Fill)
             .height(Length::Fixed(24.0));
         let mut meta = Vec::new();
@@ -1870,7 +1870,7 @@ impl App {
                     .spacing(8)
                     .align_y(Alignment::Center)
                     .push(
-                        iced::widget::canvas(sky::Dial { hour: there.hour() as f32, minute: there.minute() as f32, second: there.second() as f32 })
+                        iced::widget::canvas(sky::Kept(sky::Dial { hour: there.hour() as f32, minute: there.minute() as f32, second: there.second() as f32 }))
                             .width(Length::Fixed(30.0))
                             .height(Length::Fixed(30.0)),
                     )
@@ -2055,7 +2055,7 @@ impl App {
             // or as the bars, what was left.
             if let Some(levels) = self.usage_curve(p.name) {
                 let values = levels.iter().map(|used| if self.prefs.usage_left { 1.0 - used } else { *used }).collect();
-                column = column.push(iced::widget::canvas(sky::Curve { values, grow }).width(Length::Fill).height(Length::Fixed(28.0)));
+                column = column.push(iced::widget::canvas(sky::Kept(sky::Curve { values, grow })).width(Length::Fill).height(Length::Fixed(28.0)));
             }
         }
         column.into()
@@ -2099,7 +2099,7 @@ impl App {
                 widget::Row::new()
                     .spacing(8)
                     .align_y(Alignment::Center)
-                    .push(iced::widget::canvas(sky::Meter { fill, level: used, pace, t: self.moving() }).width(Length::Fill).height(Length::Fixed(sky::Meter::HEIGHT)))
+                    .push(iced::widget::canvas(sky::Kept(sky::Meter { fill, level: used, pace, t: self.moving() })).width(Length::Fill).height(Length::Fixed(sky::Meter::HEIGHT)))
                     .push(container(share).align_right(Length::Fixed(40.0))),
             )
             .into()

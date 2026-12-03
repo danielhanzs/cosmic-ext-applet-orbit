@@ -16,11 +16,11 @@ use cosmic::{
 use crate::{
     app::{Suggestion, Tile, section_name},
     flourish,
-    config::{Custom, SCENE_ICONS, Scene, ScriptCard, Trigger},
-    config::{BarLabel, Detail, HourStyle, Layout, Measure, Palette, PanelIcons, Prefs, Section, Spacing, TileStyle, WifiBadge},
+    config::{Custom, SCENE_ICONS, Scene, ScriptCard, Trigger, WidgetLayer},
+    config::{BarLabel, Detail, Entrance, HourStyle, Layout, Measure, Palette, PanelIcons, Prefs, Section, Spacing, TileStyle, WifiBadge},
     i18n::{self, T},
     usage::{self, AntigravityStatus, ClaudeStatus, CodexStatus},
-    weather,
+    weather, widgets,
 };
 
 const HOME: &str = "https://github.com/danielhanzs/cosmic-ext-applet-orbit";
@@ -57,6 +57,7 @@ impl app::CosmicFlags for Flags {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Popup,
+    Desktop,
     Panel,
     About,
 }
@@ -65,6 +66,7 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::Popup => T.popup,
+            Page::Desktop => "Desktop",
             Page::Panel => T.panel,
             Page::About => T.about,
         }
@@ -234,6 +236,10 @@ pub enum Message {
     Moon,
     /// Drawn again: the moon moved, a check mark went back.
     Frame,
+    OpenDesktopGrid,
+    PinDesktop(Section),
+    SetPinTarget(Option<String>),
+    Displays(Vec<crate::displays::Display>),
 }
 
 /// One of the custom tile form's fields.
@@ -364,6 +370,12 @@ pub struct Settings {
     /// Clicks on the About page's icon; when its moon set off round it.
     taps: flourish::Taps,
     orbiting: Option<std::time::Instant>,
+    /// Connected displays from `cosmic-randr` for multi-monitor desktop widget placement.
+    displays: Vec<crate::displays::Display>,
+    /// The panels' insets on each display, read with the displays (not while drawing).
+    panel_insets: Vec<(String, widgets::SafeInsets)>,
+    /// Target monitor chosen in "Pin Cards to Desktop" (`None` = Active/Auto).
+    pin_target_output: Option<String>,
 }
 
 impl Settings {
@@ -373,6 +385,16 @@ impl Settings {
         self.prefs = Prefs::load_shared();
         change(&mut self.prefs);
         self.prefs.save();
+    }
+
+    /// A display's size and the panels' insets on it (`None`: the primary one).
+    fn monitor_info(&self, output: Option<&str>) -> ((u32, u32), widgets::SafeInsets) {
+        let display = output
+            .and_then(|name| self.displays.iter().find(|d| d.name == name && d.enabled))
+            .or_else(|| crate::displays::primary(&self.displays));
+        let name = output.or(display.map(|d| d.name.as_str())).unwrap_or_default();
+        let insets = self.panel_insets.iter().find(|(n, _)| n == name).map(|(_, i)| *i).unwrap_or_default();
+        (display.and_then(|d| d.logical_size()).unwrap_or((1920, 1080)), insets)
     }
 
     fn page(&self) -> Page {
@@ -426,6 +448,18 @@ impl Settings {
 
     /// To a card's page, by its name ("weather").
     fn open_card(&mut self, name: &str) {
+        if let Some(page) = ["desktop", "panel"]
+            .into_iter()
+            .zip([Page::Desktop, Page::Panel])
+            .find_map(|(k, p)| name.eq_ignore_ascii_case(k).then_some(p))
+        {
+            let found = self.nav.iter().find(|id| self.nav.data::<Page>(*id) == Some(&page));
+            if let Some(id) = found {
+                self.nav.activate(id);
+            }
+            self.sub = None;
+            return;
+        }
         // "tiles": the controls card's page, where they're edited.
         let name = if name.eq_ignore_ascii_case("tiles") { "controls" } else { name };
         let Some(section) = Section::ALL.into_iter().find(|s| format!("{s:?}").eq_ignore_ascii_case(name)) else { return };
@@ -461,6 +495,16 @@ impl Settings {
                     p.animate = v > 0;
                     p.calm = v == 1;
                 },
+            )))
+            .add(settings::item::builder(T.entrance).flex_control(segments(
+                vec![
+                    (Entrance::Rise, T.entrance_rise),
+                    (Entrance::Side, T.entrance_side),
+                    (Entrance::Whole, T.entrance_whole),
+                    (Entrance::None, T.off),
+                ],
+                p.entrance,
+                |p, v| p.entrance = v,
             )))
             .add(settings::item::builder(T.sounds).description(T.sounds_hint).control(switch(p.sounds, |p, on| p.sounds = on)))
             .add(
@@ -509,6 +553,7 @@ impl Settings {
         let mut row = widget::Row::new().spacing(10).width(Length::Fill);
         for (layout, name, hint) in [
             (Layout::Dropdown, T.dropdown, T.dropdown_hint),
+            (Layout::SideLeft, T.side_left, T.side_hint),
             (Layout::Side, T.side, T.side_hint),
             (Layout::Fullscreen, T.fullscreen, T.fullscreen_hint),
         ] {
@@ -590,6 +635,259 @@ impl Settings {
             );
         }
         row.into()
+    }
+
+    /// Desktop widget stacks, auto-height masonry spacing, overlap layer, and popup/desktop splitting.
+    fn desktop(&self) -> Element<'_, Message> {
+        let p = &self.prefs;
+
+        let stepper = |val: String, dec: Message, inc: Message| -> Element<'static, Message> {
+            widget::Row::new()
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(button::standard("-").on_press(dec))
+                .push(widget::container(text::body(val)).width(44).center_x(Length::Shrink))
+                .push(button::standard("+").on_press(inc))
+                .into()
+        };
+
+        let gap_step = |delta: i32| {
+            let geometry: Vec<_> = p
+                .desktop_stacks
+                .iter()
+                .map(|s| {
+                    let (scr, insets) = self.monitor_info(s.output.as_deref());
+                    (s.id, scr, insets)
+                })
+                .collect();
+            set(move |p| p.set_gap(p.desktop_gap as i32 + delta, &geometry))
+        };
+
+        let overview = settings::section()
+            .title("Desktop Widget Stacks")
+            .add(
+                settings::item::builder("Interactive Layout Editor")
+                    .description("Drag stacks to screen edges, resize widths, reorder cards, or drop a card onto empty desktop to split it into a new stack.")
+                    .control(button::suggested("Open Layout Editor").on_press(Message::OpenDesktopGrid)),
+            )
+            .add(
+                settings::item::builder("Default overlap layer")
+                    .description("Background stays behind all windows; Top floats above windows; Overlay floats above everything including fullscreen apps.")
+                    .flex_control(segments(
+                        vec![
+                            (WidgetLayer::Bottom, "Background"),
+                            (WidgetLayer::Top, "Top"),
+                            (WidgetLayer::Overlay, "Overlay"),
+                        ],
+                        p.desktop_layer,
+                        |p, v| p.desktop_layer = v,
+                    )),
+            )
+            .add(
+                settings::item::builder("Card & edge spacing (px)")
+                    .description("Gap between stacked cards and minimum inset from screen edges.")
+                    .control(stepper(
+                        format!("{}px", p.desktop_gap),
+                        gap_step(-2),
+                        gap_step(2),
+                    )),
+            )
+            .add(
+                settings::item::builder("Hide panel bar info for Desktop-only cards")
+                    .description("Hide mini indicators on the top panel for cards pinned only to the desktop. Cards shown in both Desktop and Popup still appear on the panel.")
+                    .control(switch(p.desktop_hide_panel_info, |p, on| p.set_desktop_hide_panel_info(on))),
+            );
+
+        let mut sections: Vec<Element<'_, Message>> = vec![overview.into()];
+
+        if p.desktop_stacks.is_empty() {
+            sections.push(
+                settings::section()
+                    .title("Pinned Stacks")
+                    .add(
+                        settings::item::builder("No pinned cards yet")
+                            .description("Pin any card below to create your first auto-height stack on the desktop.")
+                            .control(widget::space()),
+                    )
+                    .into(),
+            );
+        } else {
+            for s in &p.desktop_stacks {
+                let sid = s.id;
+                let width = s.width;
+                let eff = p.stack_layer(s);
+                let layer_label = match s.layer {
+                    None => match eff {
+                        WidgetLayer::Bottom => "Layer: Default (BG)",
+                        WidgetLayer::Top => "Layer: Default (Top)",
+                        WidgetLayer::Overlay => "Layer: Default (Overlay)",
+                    },
+                    Some(WidgetLayer::Bottom) => "Layer: Background",
+                    Some(WidgetLayer::Top) => "Layer: Top",
+                    Some(WidgetLayer::Overlay) => "Layer: Overlay",
+                };
+                let (cur_scr, cur_insets) = self.monitor_info(s.output.as_deref());
+                let stack_controls = widget::Row::new()
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .push(stepper(
+                        format!("{width}px"),
+                        set(move |p| p.resize_stack(sid, width.saturating_sub(20), cur_scr, cur_insets)),
+                        set(move |p| p.resize_stack(sid, width + 20, cur_scr, cur_insets)),
+                    ))
+                    .push(button::standard(layer_label).on_press(set(move |p| {
+                        if let Some(item) = p.desktop_stacks.iter_mut().find(|x| x.id == sid) {
+                            item.layer = match item.layer {
+                                None => Some(WidgetLayer::Bottom),
+                                Some(WidgetLayer::Bottom) => Some(WidgetLayer::Top),
+                                Some(WidgetLayer::Top) => Some(WidgetLayer::Overlay),
+                                Some(WidgetLayer::Overlay) => None,
+                            };
+                        }
+                    })))
+                    .push_maybe((eff != WidgetLayer::Bottom).then(|| {
+                        button::standard(if s.click_through { "Click-through: ON" } else { "Click-through: OFF" })
+                            .on_press(set(move |p| {
+                                if let Some(item) = p.desktop_stacks.iter_mut().find(|x| x.id == sid) {
+                                    item.click_through = !item.click_through;
+                                }
+                            }))
+                    }));
+
+                let primary_name = crate::displays::primary(&self.displays).map(|d| d.name.as_str());
+                let resolved_mon = s.output.as_deref().or(primary_name);
+                let mut monitor_choices: Vec<String> = Vec::new();
+                let mut monitor_labels: Vec<String> = Vec::new();
+                for d in self.displays.iter().filter(|d| d.enabled) {
+                    monitor_choices.push(d.name.clone());
+                    let label = if d.model.is_empty() {
+                        d.name.clone()
+                    } else {
+                        format!("{} ({})", d.name, d.model)
+                    };
+                    monitor_labels.push(label);
+                }
+                if let Some(cur) = resolved_mon
+                    && !monitor_choices.iter().any(|c| c == cur)
+                {
+                    monitor_choices.push(cur.to_string());
+                    monitor_labels.push(format!("{cur} (disconnected)"));
+                }
+                let chosen_mon = resolved_mon
+                    .and_then(|cur| monitor_choices.iter().position(|c| c == cur))
+                    .unwrap_or(0);
+                let monitor_geoms: Vec<((u32, u32), widgets::SafeInsets)> =
+                    monitor_choices.iter().map(|c| self.monitor_info(Some(c.as_str()))).collect();
+
+                let mon_name = resolved_mon.unwrap_or("Primary");
+                let mut stack_sec = settings::section()
+                    .title(format!("Stack #{sid}"))
+                    .add(
+                        settings::item::builder("Stack appearance & overlap")
+                            .description(format!("Monitor: {mon_name} · Position ({}, {}) · Auto height", s.x, s.y))
+                            .control(stack_controls),
+                    )
+                    .add_maybe((!monitor_labels.is_empty()).then(|| {
+                        settings::item::builder("Target monitor")
+                            .description("Choose which display holds this widget stack.")
+                            .control(widget::dropdown(monitor_labels, Some(chosen_mon), move |idx| {
+                                let chosen = monitor_choices.get(idx).cloned();
+                                let (scr, insets) = monitor_geoms.get(idx).copied().unwrap_or(((1920, 1080), widgets::SafeInsets::default()));
+                                set(move |p| p.set_stack_output(sid, chosen.clone(), scr, insets))
+                            }))
+                    }));
+
+                for &sec in &s.cards {
+                    let title = match sec {
+                        Section::Script(id) => self.scripts.iter().find(|sc| sc.id == id).map(|sc| sc.name.as_str()).unwrap_or("Script"),
+                        other => section_name(other),
+                    };
+                    let controls = widget::Row::new()
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .push(tip(
+                            widget::toggler(p.hidden_in_popup(sec))
+                                .label("Desktop only".to_string())
+                                .on_toggle(move |_| set(move |p| p.toggle_popup_also(sec))),
+                            "Hide from click-to-open popup when pinned on desktop",
+                            widget::tooltip::Position::Top,
+                        ))
+                        .push_maybe((p.hidden_in_popup(sec) && sec.has_panel_info()).then(|| {
+                            tip(
+                                widget::toggler(!p.hidden_on_panel(sec))
+                                    .label("Panel info".to_string())
+                                    .on_toggle(move |_| set(move |p| p.toggle_desktop_panel_info(sec))),
+                                "Show this card's mini info on the panel bar while Desktop-only",
+                                widget::tooltip::Position::Top,
+                            )
+                        }))
+                        .push(button::destructive("Unpin").on_press(set(move |p| p.unpin_card_from_stack(sid, sec))));
+
+                    stack_sec = stack_sec.add(
+                        settings::item::builder(title)
+                            .icon(icon::from_name(section_icon(sec)).size(20))
+                            .control(controls),
+                    );
+                }
+                sections.push(stack_sec.into());
+            }
+        }
+
+        let mut add_sec = settings::section().title("Pin Cards to Desktop");
+        let primary_name = crate::displays::primary(&self.displays).map(|d| d.name.as_str());
+        let enabled_displays: Vec<&crate::displays::Display> = self.displays.iter().filter(|d| d.enabled).collect();
+        let target_out = self.pin_target_output.as_deref().or(primary_name);
+        if enabled_displays.len() > 1 {
+            let mut choices: Vec<String> = Vec::new();
+            let mut labels: Vec<String> = Vec::new();
+            for d in &enabled_displays {
+                choices.push(d.name.clone());
+                labels.push(if d.model.is_empty() {
+                    d.name.clone()
+                } else {
+                    format!("{} ({})", d.name, d.model)
+                });
+            }
+            let selected = target_out
+                .and_then(|t| choices.iter().position(|c| c == t))
+                .unwrap_or(0);
+            add_sec = add_sec.add(
+                settings::item::builder("Pin to monitor")
+                    .description("Choose which display receives newly pinned cards below (the same card can be pinned on multiple monitors).")
+                    .control(widget::dropdown(labels, Some(selected), move |idx| {
+                        Message::SetPinTarget(choices.get(idx).cloned())
+                    })),
+            );
+        }
+        let mut unpinned: Vec<Section> = Section::ALL
+            .into_iter()
+            .filter(|s| !p.is_pinned_on_resolved(*s, target_out, primary_name))
+            .collect();
+        for sc in &self.scripts {
+            let s = Section::Script(sc.id);
+            if !p.is_pinned_on_resolved(s, target_out, primary_name) {
+                unpinned.push(s);
+            }
+        }
+        if unpinned.is_empty() {
+            add_sec = add_sec.add(settings::item("All available cards are pinned on this monitor", widget::space()));
+        } else {
+            for sec in unpinned {
+                let title = match sec {
+                    Section::Script(id) => self.scripts.iter().find(|s| s.id == id).map(|s| s.name.as_str()).unwrap_or("Script"),
+                    other => section_name(other),
+                };
+                add_sec = add_sec.add(
+                    settings::item::builder(title)
+                        .icon(icon::from_name(section_icon(sec)).size(20))
+                        .description(section_hint(sec))
+                        .control(button::standard("Pin to desktop").on_press(Message::PinDesktop(sec))),
+                );
+            }
+        }
+        sections.push(add_sec.into());
+
+        settings::view_column(sections).into()
     }
 
     /// What the panel shows: general layout, optional indicators, and alerts.
@@ -702,6 +1000,11 @@ impl Settings {
                         pick(vec![(5u8, "5 min"), (10, "10 min"), (15, "15 min")], p.meeting_ahead, |p, v| p.meeting_ahead = v),
                     )
                 }))
+                .add_maybe((!p.desktop_stacks.is_empty()).then(|| {
+                    settings::item::builder("Hide Desktop-only card info")
+                        .description("Hide panel bar indicators for cards pinned to Desktop only (cards in both Desktop and Popup still appear)")
+                        .control(switch(p.desktop_hide_panel_info, |p, on| p.set_desktop_hide_panel_info(on)))
+                }))
                 .into(),
             clock.into(),
             settings::section()
@@ -772,38 +1075,38 @@ impl Settings {
         // after, the readouts and the clock last; each a group.
         let mut groups = Vec::new();
         let mut items = Vec::new();
-        if p.meeting_panel {
+        if p.meeting_panel && !p.hidden_on_panel(Section::Calendar) {
             items.push(with_text(named("x-office-calendar-symbolic"), format!("{} · 5 min", T.meeting_sample)));
         }
-        if p.pomodoro_panel {
+        if p.pomodoro_panel && !p.hidden_on_panel(Section::Controls) {
             items.push(text::body("24:13").into());
         }
         // A tile that's on (Do not disturb): with only those shown, it comes and goes.
-        if p.panel_icons == PanelIcons::Active {
+        if !p.hidden_on_panel(Section::Controls) && p.panel_icons == PanelIcons::Active {
             items.push(glyph(named("notification-disabled-symbolic"), false));
         }
         groups.push(std::mem::take(&mut items));
         items.push(glyph(named("network-wireless-signal-excellent-symbolic"), false));
-        if p.net_panel {
+        if p.net_panel && !p.hidden_on_panel(Section::System) {
             items.push(text::body("↓1.2M ↑85K").into());
         }
         items.push(glyph(named("audio-volume-high-symbolic"), false));
         // All of them: the one that's on, and two that are off.
-        if p.panel_icons == PanelIcons::All {
+        if !p.hidden_on_panel(Section::Controls) && p.panel_icons == PanelIcons::All {
             items.push(glyph(named("notification-disabled-symbolic"), false));
             items.push(glyph(named("airplane-mode-symbolic"), true));
             items.push(glyph(crate::icons::dark_style(), true));
         }
-        if p.battery_time_panel {
+        if p.battery_time_panel && !p.hidden_on_panel(Section::Status) {
             items.push(with_text(crate::icons::battery(64.0, false, false), "2:10".into()));
         } else {
             items.push(glyph(crate::icons::battery(64.0, false, false), false));
         }
         groups.push(std::mem::take(&mut items));
-        if p.sections.contains(&Section::Usage) && p.usage_panel {
+        if p.sections.contains(&Section::Usage) && p.usage_panel && !p.hidden_on_panel(Section::Usage) {
             items.push(with_text(crate::icons::meter(42.0, 18.0), "42%".into()));
         }
-        if p.weather_panel {
+        if p.weather_panel && !p.hidden_on_panel(Section::Weather) {
             items.push(with_text(named("weather-few-clouds-symbolic"), "12°".into()));
         }
         if p.clock {
@@ -2001,6 +2304,7 @@ impl Application for Settings {
         let mut nav = nav_bar::Model::default();
         for (page, icon_name) in [
             (Page::Popup, "view-app-grid-symbolic"),
+            (Page::Desktop, "preferences-desktop-display-symbolic"),
             (Page::Panel, "preferences-panel-symbolic"),
             (Page::About, "help-about-symbolic"),
         ] {
@@ -2049,6 +2353,9 @@ impl Application for Settings {
             kdeconnect: false,
             calendars: Vec::new(),
             scene_form: None,
+            displays: Vec::new(),
+            panel_insets: Vec::new(),
+            pin_target_output: None,
         };
         if let Some(card) = &flags.card {
             settings.open_card(card);
@@ -2066,7 +2373,8 @@ impl Application for Settings {
         };
         let suggestions = Task::perform(Suggestion::installed(), |found| cosmic::Action::App(Message::Suggestions(found)));
         let kdeconnect = Task::perform(crate::phone::installed(), |found| cosmic::Action::App(Message::KdeConnect(found)));
-        (settings, Task::batch([title_task, probe_task, suggestions, kdeconnect, read_calendars()]))
+        let displays = Task::perform(crate::displays::list(), |found| cosmic::Action::App(Message::Displays(found)));
+        (settings, Task::batch([title_task, probe_task, suggestions, kdeconnect, displays, read_calendars()]))
     }
 
     /// The search, in the header as COSMIC Settings has it.
@@ -2254,6 +2562,8 @@ impl Application for Settings {
                         scripts.retain(|c| c.id != form.id);
                         p.sections.retain(|s| *s != Section::Script(form.id));
                         p.placement.retain(|(s, _)| *s != Section::Script(form.id));
+                        // Off the desktop too: its id may be the next script's.
+                        p.unpin_card(Section::Script(form.id));
                     });
                 }
             }
@@ -2337,6 +2647,17 @@ impl Application for Settings {
             }
             Message::Suggestions(found) => self.suggestions = found,
             Message::KdeConnect(found) => self.kdeconnect = found,
+            Message::Displays(found) => {
+                self.panel_insets = found.iter().map(|d| (d.name.clone(), widgets::read_panel_insets(&d.name))).collect();
+                self.displays = found;
+                if self
+                    .pin_target_output
+                    .as_deref()
+                    .is_none_or(|cur| !self.displays.iter().any(|d| d.enabled && d.name == cur))
+                {
+                    self.pin_target_output = crate::displays::primary(&self.displays).map(|d| d.name.clone());
+                }
+            }
             Message::Calendars(found) => self.calendars = found,
             Message::ShowCalendar(uid, on) => self.change(move |p| {
                 p.hidden_calendars.retain(|u| *u != uid);
@@ -2563,6 +2884,15 @@ impl Application for Settings {
             }
             Message::Frame => {}
             Message::OpenShortcuts => crate::host::spawn("cosmic-settings", &["keyboard"]),
+            Message::OpenDesktopGrid => widgets::ensure_running(true),
+            Message::SetPinTarget(target) => self.pin_target_output = target,
+            Message::PinDesktop(section) => {
+                let primary_name = crate::displays::primary(&self.displays).map(|d| d.name.clone());
+                let target = self.pin_target_output.clone().or_else(|| primary_name.clone());
+                let (scr, insets) = self.monitor_info(target.as_deref());
+                self.change(|p| p.pin_card_on(section, target.clone(), primary_name.as_deref(), scr, insets));
+                widgets::ensure_running(false);
+            }
         }
         // The last card added (here or from the popup): nothing left to
         // add, so back to the popup's page, where it now is.
@@ -2631,6 +2961,7 @@ impl Application for Settings {
                 let page = self.page();
                 let body = match page {
                     Page::Popup => self.popup(),
+                    Page::Desktop => self.desktop(),
                     Page::Panel => self.panel(),
                     Page::About => self.about(),
                 };
@@ -3132,6 +3463,10 @@ fn screen_picture(layout: Layout) -> Element<'static, Message> {
         Layout::Side => widget::Row::new()
             .push(widget::container(gap()).width(Length::FillPortion(3)))
             .push(widget::container(block(true)).width(Length::FillPortion(2)))
+            .into(),
+        Layout::SideLeft => widget::Row::new()
+            .push(widget::container(block(true)).width(Length::FillPortion(2)))
+            .push(widget::container(gap()).width(Length::FillPortion(3)))
             .into(),
         Layout::Fullscreen => widget::container(block(true)).padding([0, 4, 4, 4]).into(),
     };

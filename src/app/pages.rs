@@ -536,7 +536,7 @@ fn battery_health(h: &sys::BatteryHealth) -> Element<'static, Message> {
     }
     if h.history.len() > 1 {
         column = column.push(text::caption(T.charge_history)).push(
-            iced::widget::canvas(sky::Curve { values: h.history.clone(), grow: 1.0 })
+            iced::widget::canvas(sky::Kept(sky::Curve { values: h.history.clone(), grow: 1.0 }))
                 .width(Length::Fill)
                 .height(Length::Fixed(40.0)),
         );

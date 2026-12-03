@@ -23,7 +23,7 @@ pub const DOZE: f32 = 0.9;
 const STAGGER: f32 = 0.06;
 const GLOW: f32 = 0.3;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Motion {
     /// Sun to moon when `dark` turned on, moon to sun when off.
     Dark { dark: bool },
@@ -33,6 +33,7 @@ pub enum Motion {
 }
 
 /// A tile's icon in motion, `t` from 0 to 1; `lit` on the accent.
+#[derive(Clone, PartialEq)]
 pub struct TileFx {
     pub motion: Motion,
     pub t: f32,

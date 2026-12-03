@@ -45,6 +45,7 @@ mod updates;
 mod usage;
 mod weather;
 mod weather_alerts;
+mod widgets;
 mod workspaces;
 
 pub const APP_ID: &str = "io.github.danielhanzs.CosmicExtAppletOrbit";
@@ -72,6 +73,11 @@ fn main() -> cosmic::iced::Result {
     if args.next().is_some() {
         return settings::run(args.next());
     }
+    // `--widgets [--edit]`: desktop widgets daemon on layer-shell surfaces (GPU rendered).
+    if std::env::args().any(|a| a == "--widgets") {
+        let edit = std::env::args().any(|a| a == "--edit");
+        return widgets::toggle_edit_or_run(edit);
+    }
     // The panel's nested Wayland server gives applets no GPU access, so
     // wgpu would fall back to llvmpipe. Keep the applet in software while
     // the standalone settings window uses wgpu directly against the desktop.
@@ -81,7 +87,7 @@ fn main() -> cosmic::iced::Result {
         unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
     }
     exit_with_code_on_sigterm();
-    cosmic::applet::run::<app::App>(())
+    cosmic::applet::run::<app::App>(app::Flags::Applet)
 }
 
 /// cosmic-panel only restarts an applet that exits with a code. Killed by a

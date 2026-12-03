@@ -4,17 +4,64 @@
 //! rays, stars, drifting clouds, rain, snow, lightning). Each is drawn for
 //! the time `t`, in seconds; the card redraws them while the popup is open.
 
+use std::cell::RefCell;
 use std::f32::consts::{PI, TAU};
 
 use cosmic::iced::{
-    Color, Point, Radians, Rectangle, Renderer, Size, mouse,
+    Color, Point, Radians, Rectangle, Renderer, Size,
+    advanced::graphics::cache::{Cached, Group},
+    mouse,
     widget::canvas::{self, Frame, Geometry, LineCap, Path, Stroke, path::Arc},
 };
 
 use crate::weather::Condition;
 
+/// A canvas that keeps what it drew until what it draws from changes.
+/// Drawn afresh, a canvas is damage on every frame whether it changed or
+/// not (the renderer only takes cached geometry for the same), and the
+/// software renderer paints all of it again, with whatever is over it.
+pub struct Kept<P>(pub P);
+
+/// What a canvas is drawn from: itself, its size, and the theme.
+type Source<P> = (P, Size, usize, [Color; 2]);
+
+/// What a [`Kept`] drew last, and from what.
+pub struct KeptState<P> {
+    from: RefCell<Option<Source<P>>>,
+    drawn: RefCell<Vec<<Geometry as Cached>::Cache>>,
+}
+
+impl<P> Default for KeptState<P> {
+    fn default() -> Self {
+        Self { from: RefCell::new(None), drawn: RefCell::new(Vec::new()) }
+    }
+}
+
+impl<M, P> canvas::Program<M, cosmic::Theme, Renderer> for Kept<P>
+where
+    P: canvas::Program<M, cosmic::Theme, Renderer, State = ()> + Clone + PartialEq + 'static,
+{
+    type State = KeptState<P>;
+
+    fn draw(&self, state: &KeptState<P>, renderer: &Renderer, theme: &cosmic::Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry> {
+        // The theme by where it is, and by the colors drawn with should
+        // another come to the same place.
+        let cosmic = theme.cosmic();
+        let colors = [cosmic.on_bg_color().into(), cosmic.accent_color().into()];
+        let from: Source<P> = (self.0.clone(), bounds.size(), std::ptr::from_ref(cosmic) as usize, colors);
+        let mut last = state.from.borrow_mut();
+        let mut drawn = state.drawn.borrow_mut();
+        if last.as_ref() != Some(&from) {
+            *drawn = self.0.draw(&(), renderer, theme, bounds, cursor).into_iter().map(|g| g.cache(Group::unique(), None)).collect();
+            *last = Some(from);
+        }
+        drawn.iter().map(Cached::load).collect()
+    }
+}
+
 /// A weather icon, drawn on a 16 by 16 grid in the text's color, its sun,
 /// rain and lightning in the accent; or all of it in `color`.
+#[derive(Clone, PartialEq)]
 pub struct Glyph {
     pub condition: Condition,
     pub day: bool,
@@ -25,6 +72,7 @@ pub struct Glyph {
 }
 
 /// What moves behind the weather's head: the weather now, faintly.
+#[derive(Clone, PartialEq)]
 pub struct Backdrop {
     pub condition: Condition,
     pub day: bool,
@@ -290,6 +338,7 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Backdrop {
 }
 
 /// A card's arrow: pointing down, turned by `turn` (0 to 1) to point up.
+#[derive(Clone, PartialEq)]
 pub struct Chevron {
     pub turn: f32,
 }
@@ -312,6 +361,7 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Chevron {
 }
 
 /// A clock's face with its hands at a time: the seconds' in the accent.
+#[derive(Clone, PartialEq)]
 pub struct Dial {
     pub hour: f32,
     pub minute: f32,
@@ -348,6 +398,7 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Dial {
 
 /// Levels (0 to 1) over time as a filled line, the newest at the right,
 /// `grow` of their height.
+#[derive(Clone, PartialEq)]
 pub struct Curve {
     pub values: Vec<f32>,
     pub grow: f32,
@@ -390,6 +441,7 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Curve {
 
 /// A ring filled as far as `done` (0 to 1), in the accent: a timer's;
 /// `confetti` seconds into a burst from it, a focus done.
+#[derive(Clone, PartialEq)]
 pub struct Ring {
     pub done: f32,
     pub pulse: f32,
@@ -453,6 +505,7 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Ring {
 
 /// A birthday's cake: in the accent (on it, when `on_accent`), its flame
 /// warm; `sparkle` seconds into a twinkle around it, on the day.
+#[derive(Clone, PartialEq)]
 pub struct Cake {
     pub on_accent: bool,
     pub sparkle: Option<f32>,
@@ -519,6 +572,7 @@ pub fn twilight(minutes: f32) -> f32 {
 }
 
 /// A check mark drawing itself in, `done` of it (0 to 1), in the accent.
+#[derive(Clone, PartialEq)]
 pub struct Check {
     pub done: f32,
 }
@@ -604,6 +658,7 @@ impl Season {
 
 /// Behind the calendar's head while the cards move, `fade` 1 to 0 as the
 /// motion stops: the month's picture.
+#[derive(Clone, PartialEq)]
 pub struct Seasonal {
     pub season: Season,
     pub t: f32,
@@ -863,6 +918,7 @@ fn leaf(r: f32) -> Path {
 }
 
 /// A small five-pointed star in the accent: Christmas, on the calendar.
+#[derive(Clone, PartialEq)]
 pub struct Star;
 
 impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Star {
@@ -890,6 +946,7 @@ impl<M> canvas::Program<M, cosmic::Theme, Renderer> for Star {
 /// (0..1 used: the accent, amber from three quarters, red from nine
 /// tenths), deepening toward its end; a mark at `pace` (the window's time
 /// gone); and for `t` seconds in, a light passing over once.
+#[derive(Clone, PartialEq)]
 pub struct Meter {
     pub fill: f32,
     pub level: f32,

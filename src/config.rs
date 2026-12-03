@@ -10,8 +10,36 @@ use crate::app::Tile;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layout {
     Dropdown,
+    /// A panel the screen's height, at its right edge.
     Side,
     Fullscreen,
+    /// `Side`, at the left edge.
+    SideLeft,
+}
+
+impl Layout {
+    /// A side panel's edge: 1 the right one, -1 the left; None for the rest.
+    pub fn side(self) -> Option<f32> {
+        match self {
+            Layout::Side => Some(1.0),
+            Layout::SideLeft => Some(-1.0),
+            Layout::Dropdown | Layout::Fullscreen => None,
+        }
+    }
+}
+
+/// How the cards come in as the popup opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Entrance {
+    /// Each rising into place, one after another.
+    #[default]
+    Rise,
+    /// Each sliding in from the side, one after another.
+    Side,
+    /// All of them together.
+    Whole,
+    /// There at once; a side panel too.
+    None,
 }
 
 /// What degrees, speeds and amounts are written in.
@@ -276,7 +304,7 @@ impl Detail {
 }
 
 /// A part of the popup, shown or not, in an order of the user's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Section {
     Status,
     Controls,
@@ -333,6 +361,21 @@ impl Section {
         Section::Vms,
         Section::Phone,
     ];
+
+    /// Whether this card contributes optional mini-infos/indicators to the panel bar button.
+    pub const fn has_panel_info(self) -> bool {
+        matches!(
+            self,
+            Section::Notifications
+                | Section::Calendar
+                | Section::Controls
+                | Section::System
+                | Section::Usage
+                | Section::Weather
+                | Section::Clocks
+                | Section::Status
+        )
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -451,6 +494,8 @@ pub struct Prefs {
     /// With `animate`: only what answers a press or an opening moves, for
     /// a moment; nothing drifts after (the sky, the month's picture).
     pub calm: bool,
+    /// How the cards come in, with `animate`.
+    pub entrance: Entrance,
     /// The cards stay open or folded as they were left; off: all start folded.
     pub remember_open: bool,
     /// Less room between the cards and in them.
@@ -520,6 +565,62 @@ pub struct Prefs {
     pub pomodoro_focus: u16,
     pub pomodoro_break: u16,
     pub pomodoro_long_break: u16,
+    /// Dynamic auto-height widget stacks placed freely on the desktop.
+    pub desktop_stacks: Vec<DesktopStack>,
+    /// Pinned cards that remain visible in the click-to-open popup as well.
+    pub desktop_popup_also: Vec<Section>,
+    /// Spacing between cards inside a stack and minimum inset from screen edges.
+    pub desktop_gap: u16,
+    /// Default overlap/z-order layer for desktop widget stacks.
+    pub desktop_layer: WidgetLayer,
+    /// When true, newly pinned / Desktop-only cards hide their panel bar mini-infos by default.
+    pub desktop_hide_panel_info: bool,
+    /// Pinned cards whose panel bar mini-infos should be hidden while Desktop-only.
+    pub desktop_panel_hidden: Vec<Section>,
+}
+
+/// Which Wayland layer-shell plane a desktop widget stack sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum WidgetLayer {
+    /// Only on the desktop background, behind all normal windows.
+    #[default]
+    Bottom,
+    /// Above normal windows (alongside panels), below fullscreen apps.
+    Top,
+    /// Above everything, including fullscreen applications.
+    Overlay,
+}
+
+/// A freely-placed vertical stack of dynamic-height cards on the desktop.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DesktopStack {
+    pub id: u32,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub cards: Vec<Section>,
+    /// None: inherit `Prefs::desktop_layer`.
+    pub layer: Option<WidgetLayer>,
+    /// Ignore pointer input when on Top/Overlay so clicks pass through to windows underneath.
+    pub click_through: bool,
+    /// Target Wayland output connector name (e.g. "DP-3", "HDMI-A-1"); None follows active/default output.
+    pub output: Option<String>,
+}
+
+impl Default for DesktopStack {
+    fn default() -> Self {
+        Self {
+            id: 1,
+            x: 8,
+            y: 8,
+            width: 380,
+            cards: Vec::new(),
+            layer: None,
+            click_through: false,
+            output: None,
+        }
+    }
 }
 
 impl Default for Prefs {
@@ -586,6 +687,7 @@ impl Default for Prefs {
             units: Units::Auto,
             wind_ms: false,
             calm: false,
+            entrance: Entrance::Rise,
             remember_open: true,
             dense: false,
             seen_version: String::new(),
@@ -624,6 +726,12 @@ impl Default for Prefs {
             pomodoro_focus: 25,
             pomodoro_break: 5,
             pomodoro_long_break: 15,
+            desktop_stacks: Vec::new(),
+            desktop_popup_also: Vec::new(),
+            desktop_gap: 8,
+            desktop_layer: WidgetLayer::Bottom,
+            desktop_hide_panel_info: false,
+            desktop_panel_hidden: Vec::new(),
         }
     }
 }
@@ -769,6 +877,285 @@ impl Prefs {
     /// Under "More" (in one column), not always in view.
     pub fn tucked(&self, section: Section) -> bool {
         !self.pinned.contains(&section)
+    }
+
+    pub fn is_pinned(&self, section: Section) -> bool {
+        self.desktop_stacks.iter().any(|s| s.cards.contains(&section))
+    }
+
+    pub fn is_pinned_on_resolved(&self, section: Section, target: Option<&str>, primary: Option<&str>) -> bool {
+        self.desktop_stacks
+            .iter()
+            .any(|s| s.output.as_deref().or(primary) == target && s.cards.contains(&section))
+    }
+
+    pub fn hidden_in_popup(&self, section: Section) -> bool {
+        self.is_pinned(section) && !self.desktop_popup_also.contains(&section)
+    }
+
+    pub fn hidden_on_panel(&self, section: Section) -> bool {
+        self.hidden_in_popup(section) && self.desktop_panel_hidden.contains(&section)
+    }
+
+    pub fn set_desktop_hide_panel_info(&mut self, hide: bool) {
+        self.desktop_hide_panel_info = hide;
+        if hide {
+            let pinned: Vec<Section> = self
+                .desktop_stacks
+                .iter()
+                .flat_map(|s| s.cards.iter().copied())
+                .filter(|sec| sec.has_panel_info())
+                .collect();
+            for sec in pinned {
+                if !self.desktop_panel_hidden.contains(&sec) {
+                    self.desktop_panel_hidden.push(sec);
+                }
+            }
+        } else {
+            self.desktop_panel_hidden.clear();
+        }
+    }
+
+    pub fn toggle_desktop_panel_info(&mut self, section: Section) {
+        if let Some(pos) = self.desktop_panel_hidden.iter().position(|c| *c == section) {
+            self.desktop_panel_hidden.remove(pos);
+        } else {
+            self.desktop_panel_hidden.push(section);
+        }
+    }
+
+    pub fn stack_layer(&self, stack: &DesktopStack) -> WidgetLayer {
+        stack.layer.unwrap_or(self.desktop_layer)
+    }
+
+    pub fn next_stack_id(&self) -> u32 {
+        self.desktop_stacks.iter().map(|s| s.id).max().unwrap_or(0) + 1
+    }
+
+    #[cfg(test)]
+    pub fn pin_card(&mut self, section: Section, screen: (u32, u32), insets: crate::widgets::SafeInsets) {
+        self.pin_card_on(section, None, None, screen, insets);
+    }
+
+    /// `primary`: the output a stack with none of its own is on.
+    pub fn pin_card_on(
+        &mut self,
+        section: Section,
+        output: Option<String>,
+        primary: Option<&str>,
+        screen: (u32, u32),
+        insets: crate::widgets::SafeInsets,
+    ) {
+        let target = output.as_deref().or(primary).map(str::to_owned);
+        if self.is_pinned_on_resolved(section, target.as_deref(), primary) {
+            return;
+        }
+        if self.desktop_hide_panel_info
+            && section.has_panel_info()
+            && !self.desktop_panel_hidden.contains(&section)
+        {
+            self.desktop_panel_hidden.push(section);
+        }
+        if let Some(first) = self.desktop_stacks.iter_mut().find(|s| s.output.as_deref().or(primary) == target.as_deref()) {
+            first.cards.push(section);
+            return;
+        }
+        let width = 380;
+        let gap = self.desktop_gap as i32;
+        let (x, y) = crate::widgets::clamp_stack_pos(
+            screen,
+            insets,
+            self.desktop_gap,
+            width,
+            screen.0 as i32 - insets.right - width as i32 - gap,
+            insets.top + gap,
+        );
+        let id = self.next_stack_id();
+        self.desktop_stacks.push(DesktopStack {
+            id,
+            x,
+            y,
+            width,
+            cards: vec![section],
+            layer: None,
+            click_through: false,
+            output,
+        });
+    }
+
+    /// Off the desktop altogether: every stack, and what was kept about it.
+    pub fn unpin_card(&mut self, section: Section) {
+        for s in &mut self.desktop_stacks {
+            s.cards.retain(|c| *c != section);
+        }
+        self.desktop_stacks.retain(|s| !s.cards.is_empty());
+        self.desktop_popup_also.retain(|c| *c != section);
+        self.desktop_panel_hidden.retain(|c| *c != section);
+    }
+
+    pub fn unpin_card_from_stack(&mut self, stack_id: u32, section: Section) {
+        for s in &mut self.desktop_stacks {
+            if s.id == stack_id {
+                s.cards.retain(|c| *c != section);
+            }
+        }
+        self.desktop_stacks.retain(|s| !s.cards.is_empty());
+        if !self.is_pinned(section) {
+            self.desktop_popup_also.retain(|c| *c != section);
+            self.desktop_panel_hidden.retain(|c| *c != section);
+        }
+    }
+
+    pub fn unpin_card_on(&mut self, section: Section, output: Option<&str>) {
+        for s in &mut self.desktop_stacks {
+            if s.output.as_deref() == output {
+                s.cards.retain(|c| *c != section);
+            }
+        }
+        self.desktop_stacks.retain(|s| !s.cards.is_empty());
+        if !self.is_pinned(section) {
+            self.desktop_popup_also.retain(|c| *c != section);
+            self.desktop_panel_hidden.retain(|c| *c != section);
+        }
+    }
+
+    pub fn toggle_popup_also(&mut self, section: Section) {
+        if let Some(pos) = self.desktop_popup_also.iter().position(|c| *c == section) {
+            self.desktop_popup_also.remove(pos);
+            if self.desktop_hide_panel_info
+                && section.has_panel_info()
+                && !self.desktop_panel_hidden.contains(&section)
+            {
+                self.desktop_panel_hidden.push(section);
+            }
+        } else {
+            self.desktop_popup_also.push(section);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn move_card(
+        &mut self,
+        section: Section,
+        target_stack: Option<u32>,
+        index: Option<usize>,
+        drop_pos: (i32, i32),
+        screen: (u32, u32),
+        insets: crate::widgets::SafeInsets,
+    ) {
+        self.move_card_from(None, section, target_stack, index, drop_pos, screen, insets);
+    }
+
+    pub fn move_card_from(
+        &mut self,
+        source_stack: Option<u32>,
+        section: Section,
+        target_stack: Option<u32>,
+        index: Option<usize>,
+        drop_pos: (i32, i32),
+        screen: (u32, u32),
+        insets: crate::widgets::SafeInsets,
+    ) {
+        let mut old_idx = None;
+        let mut old_stack = None;
+        let mut old_output = None;
+        for s in &mut self.desktop_stacks {
+            if source_stack.is_some_and(|src| src != s.id) {
+                continue;
+            }
+            if let Some(pos) = s.cards.iter().position(|c| *c == section) {
+                old_idx = Some(pos);
+                old_stack = Some(s.id);
+                old_output = s.output.clone();
+                s.cards.remove(pos);
+                break;
+            }
+        }
+        match target_stack {
+            Some(tid) => {
+                if let Some(target) = self.desktop_stacks.iter_mut().find(|s| s.id == tid) {
+                    let mut at = index.unwrap_or(target.cards.len());
+                    if old_stack == Some(tid)
+                        && let Some(prev) = old_idx
+                        && at > prev
+                    {
+                        at -= 1;
+                    }
+                    let at = at.min(target.cards.len());
+                    target.cards.insert(at, section);
+                }
+            }
+            None => {
+                let width = 380;
+                let (x, y) = crate::widgets::clamp_stack_pos(
+                    screen,
+                    insets,
+                    self.desktop_gap,
+                    width,
+                    drop_pos.0,
+                    drop_pos.1,
+                );
+                let id = self.next_stack_id();
+                self.desktop_stacks.push(DesktopStack {
+                    id,
+                    x,
+                    y,
+                    width,
+                    cards: vec![section],
+                    layer: None,
+                    click_through: false,
+                    output: old_output,
+                });
+            }
+        }
+        self.desktop_stacks.retain(|s| !s.cards.is_empty());
+    }
+
+    /// The gap changed: every stack kept inside its screen's safe area by the
+    /// new one. `geometry`: each stack's id, screen and panel insets.
+    pub fn set_gap(&mut self, gap: i32, geometry: &[(u32, (u32, u32), crate::widgets::SafeInsets)]) {
+        self.desktop_gap = gap.clamp(4, 32) as u16;
+        let gap = self.desktop_gap;
+        for s in &mut self.desktop_stacks {
+            if let Some(&(_, screen, insets)) = geometry.iter().find(|(id, ..)| *id == s.id) {
+                (s.x, s.y) = crate::widgets::clamp_stack_pos(screen, insets, gap, s.width, s.x, s.y);
+            }
+        }
+    }
+
+    pub fn move_stack(&mut self, id: u32, x: i32, y: i32, screen: (u32, u32), insets: crate::widgets::SafeInsets) {
+        let gap = self.desktop_gap;
+        if let Some(s) = self.desktop_stacks.iter_mut().find(|s| s.id == id) {
+            let (nx, ny) = crate::widgets::clamp_stack_pos(screen, insets, gap, s.width, x, y);
+            s.x = nx;
+            s.y = ny;
+        }
+    }
+
+    pub fn resize_stack(&mut self, id: u32, width: u32, screen: (u32, u32), insets: crate::widgets::SafeInsets) {
+        let gap = self.desktop_gap;
+        if let Some(s) = self.desktop_stacks.iter_mut().find(|s| s.id == id) {
+            s.width = width.clamp(260, 720);
+            let (nx, ny) = crate::widgets::clamp_stack_pos(screen, insets, gap, s.width, s.x, s.y);
+            s.x = nx;
+            s.y = ny;
+        }
+    }
+
+    pub fn set_stack_output(
+        &mut self,
+        id: u32,
+        output: Option<String>,
+        screen: (u32, u32),
+        insets: crate::widgets::SafeInsets,
+    ) {
+        let gap = self.desktop_gap;
+        if let Some(s) = self.desktop_stacks.iter_mut().find(|s| s.id == id) {
+            s.output = output;
+            let (nx, ny) = crate::widgets::clamp_stack_pos(screen, insets, gap, s.width, s.x, s.y);
+            s.x = nx;
+            s.y = ny;
+        }
     }
 
     pub fn save(&self) {
@@ -1232,5 +1619,134 @@ mod tests {
         let json = serde_json::to_string(&triggers).unwrap();
         let back: Vec<Trigger> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, triggers);
+    }
+
+    #[test]
+    fn desktop_stacks_pin_move_resize_and_popup_split() {
+        let mut prefs = Prefs::default();
+        let screen = (1920, 1080);
+        let insets = crate::widgets::SafeInsets { top: 0, bottom: 40, left: 0, right: 0 };
+        assert!(!prefs.is_pinned(Section::Weather));
+        assert!(!prefs.hidden_in_popup(Section::Weather));
+
+        prefs.pin_card(Section::Weather, screen, insets);
+        assert!(prefs.is_pinned(Section::Weather));
+        assert!(prefs.hidden_in_popup(Section::Weather));
+        assert_eq!(prefs.desktop_stacks.len(), 1);
+        assert_eq!(prefs.desktop_stacks[0].x, 1920 - 380 - 8);
+        assert_eq!(prefs.desktop_stacks[0].y, 8);
+
+        // Pinning the same section again is a no-op.
+        prefs.pin_card(Section::Weather, screen, insets);
+        assert_eq!(prefs.desktop_stacks[0].cards.len(), 1);
+
+        // Second card joins the existing stack.
+        prefs.pin_card(Section::System, screen, insets);
+        assert_eq!(prefs.desktop_stacks[0].cards, vec![Section::Weather, Section::System]);
+
+        // Reorder within stack: move Weather after System.
+        prefs.move_card(Section::Weather, Some(1), Some(2), (0, 0), screen, insets);
+        assert_eq!(prefs.desktop_stacks[0].cards, vec![Section::System, Section::Weather]);
+
+        // Drop Weather onto empty desktop -> creates a second independent stack.
+        prefs.move_card(Section::Weather, None, None, (20, 40), screen, insets);
+        assert_eq!(prefs.desktop_stacks.len(), 2);
+        assert_eq!(prefs.desktop_stacks[0].cards, vec![Section::System]);
+        assert_eq!(prefs.desktop_stacks[1].cards, vec![Section::Weather]);
+
+        // Popup split toggle keeps System in both places.
+        prefs.toggle_popup_also(Section::System);
+        assert!(!prefs.hidden_in_popup(Section::System));
+
+        // Resize stack and clamp x.
+        prefs.resize_stack(2, 500, screen, insets);
+        assert_eq!(prefs.desktop_stacks[1].width, 500);
+
+        // Unpinning last card prunes empty stack.
+        prefs.unpin_card(Section::Weather);
+        assert_eq!(prefs.desktop_stacks.len(), 1);
+        assert!(!prefs.is_pinned(Section::Weather));
+    }
+
+    #[test]
+    fn desktop_panel_info_visibility_rules() {
+        let mut prefs = Prefs::default();
+        let screen = (1920, 1080);
+        let insets = crate::widgets::SafeInsets::default();
+
+        // Unpinned card is never hidden on panel.
+        assert!(!prefs.hidden_on_panel(Section::Weather));
+
+        // Pin Weather as Desktop-only; defaults to visible when global hide is false.
+        prefs.pin_card(Section::Weather, screen, insets);
+        assert!(prefs.hidden_in_popup(Section::Weather));
+        assert!(!prefs.hidden_on_panel(Section::Weather));
+
+        // Per-card toggle hides Weather on the panel while Desktop-only.
+        prefs.toggle_desktop_panel_info(Section::Weather);
+        assert!(prefs.hidden_on_panel(Section::Weather));
+
+        // Making it Desktop + Popup immediately restores panel visibility.
+        prefs.toggle_popup_also(Section::Weather);
+        assert!(!prefs.hidden_in_popup(Section::Weather));
+        assert!(!prefs.hidden_on_panel(Section::Weather));
+
+        // Global hide hides Desktop-only cards (System) while leaving Desktop + Popup (Weather) visible.
+        prefs.pin_card(Section::System, screen, insets);
+        prefs.set_desktop_hide_panel_info(true);
+        assert!(prefs.hidden_on_panel(Section::System));
+        assert!(!prefs.hidden_on_panel(Section::Weather));
+
+        // Newly pinned cards inherit the global hide setting.
+        prefs.pin_card(Section::Usage, screen, insets);
+        assert!(prefs.hidden_on_panel(Section::Usage));
+
+        // Turning global hide off shows all Desktop-only cards on the panel again.
+        prefs.set_desktop_hide_panel_info(false);
+        assert!(!prefs.hidden_on_panel(Section::System));
+        assert!(!prefs.hidden_on_panel(Section::Usage));
+    }
+
+    #[test]
+    fn desktop_multi_monitor_output_and_reclamp() {
+        let mut prefs = Prefs::default();
+        let wide = (3440, 1440);
+        let vertical = (1440, 2560);
+        let insets = crate::widgets::SafeInsets::default();
+
+        prefs.pin_card_on(Section::Weather, Some("HDMI-A-1".into()), None, wide, insets);
+        assert_eq!(prefs.desktop_stacks[0].output.as_deref(), Some("HDMI-A-1"));
+        assert_eq!(prefs.desktop_stacks[0].x, 3440 - 380 - 8);
+
+        // Moving the stack to a narrower vertical monitor re-clamps x into range.
+        prefs.set_stack_output(1, Some("DP-3".into()), vertical, insets);
+        assert_eq!(prefs.desktop_stacks[0].output.as_deref(), Some("DP-3"));
+        assert_eq!(prefs.desktop_stacks[0].x, 1440 - 380 - 8);
+
+        // Splitting a card onto empty desktop inherits the source stack's monitor.
+        prefs.pin_card_on(Section::System, Some("DP-3".into()), None, vertical, insets);
+        assert_eq!(prefs.desktop_stacks[0].cards, vec![Section::Weather, Section::System]);
+        prefs.move_card(Section::System, None, None, (20, 40), vertical, insets);
+        assert_eq!(prefs.desktop_stacks.len(), 2);
+        assert_eq!(prefs.desktop_stacks[1].output.as_deref(), Some("DP-3"));
+
+        // Pin the same card (Weather) on HDMI-A-1 as well -> creates a third stack independently.
+        prefs.pin_card_on(Section::Weather, Some("HDMI-A-1".into()), None, wide, insets);
+        assert_eq!(prefs.desktop_stacks.len(), 3);
+        assert!(prefs.is_pinned_on_resolved(Section::Weather, Some("DP-3"), None));
+        assert!(prefs.is_pinned_on_resolved(Section::Weather, Some("HDMI-A-1"), None));
+        assert!(!prefs.is_pinned_on_resolved(Section::Weather, Some("eDP-1"), None));
+
+        // Moving HDMI-A-1's Weather stack to stack #2 moves only HDMI-A-1's copy.
+        prefs.move_card_from(Some(3), Section::Weather, Some(2), None, (0, 0), vertical, insets);
+        assert_eq!(prefs.desktop_stacks.len(), 2);
+        assert_eq!(prefs.desktop_stacks[0].cards, vec![Section::Weather]);
+        assert_eq!(prefs.desktop_stacks[1].cards, vec![Section::System, Section::Weather]);
+
+        // Unpinning from stack #2 keeps stack #1's Weather pinned.
+        prefs.unpin_card_from_stack(2, Section::Weather);
+        assert!(prefs.is_pinned(Section::Weather));
+        assert!(prefs.is_pinned_on_resolved(Section::Weather, Some("DP-3"), None));
+        assert_eq!(prefs.desktop_stacks[1].cards, vec![Section::System]);
     }
 }

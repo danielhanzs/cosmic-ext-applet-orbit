@@ -17,9 +17,11 @@ Rust 1.93 or newer is needed, as libcosmic asks.
 |------|--------------|
 | `src/app.rs` | the applet: its state and messages, the panel button, popup layouts, tiles |
 | `src/app/cards.rs` | the popup's cards |
+| `src/app/desktop_widgets.rs` | desktop widget stack surfaces, GPU `StackBoard` layout editor and layer reconciliation |
 | `src/app/pages.rs` | the pages behind the tiles' arrows, the password prompt |
 | `src/app/search.rs` | popup search, accented folding, and settings hits |
-| `src/settings.rs` | the settings window: its pages, tiles, cards, scenes and export/import |
+| `src/settings.rs` | the settings window: its pages, tiles, cards, desktop widgets, scenes and export/import |
+| `src/widgets.rs` | `--widgets` desktop daemon entrypoint, D-Bus IPC, COSMIC panel/dock safe insets and edge snapping |
 | `src/calc.rs` | inline calculator, base conversion, and unit converter in popup search |
 | `src/autoscene.rs` | automatic scene trigger evaluation (time, camera, meetings, battery, Wi-Fi) |
 | `src/alarms.rs` | named timers, daily/weekday alarms, and next-ring calculation |
@@ -139,6 +141,21 @@ With `ORBIT_PREVIEW` set (to anything), it shows its page alone, without the
 side bar, in a magenta line to cut it out by; click it first, so no other
 window covers part of it.
 - `user`: your name and picture in the header
+
+### Animated card demos (Kooha + ffmpeg)
+
+To record animated `.gif` (GitHub `README.md`) and `.webp` (`site/index.html`)
+demos of every card using Kooha (`io.github.seadve.Kooha`) and Orbit's
+`ORBIT_PREVIEW` magenta crop frame:
+
+```sh
+./scripts/record-demos.sh record                  # plays each card while Kooha records WebM
+./scripts/record-demos.sh build ~/Videos/*.webm   # auto-crops & generates data/demos/*.{gif,webp}
+./scripts/record-demos.sh convert ~/Videos/stack.webm desktop_stacks --no-crop --start 1 --duration 6
+```
+
+`build` and `convert` automatically sync the demo galleries in `README.md` and
+`site/index.html`.
 
 ## Releasing
 

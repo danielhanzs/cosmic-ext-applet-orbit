@@ -7,7 +7,7 @@ use std::{
 
 use cosmic::{
     Application, Element, Task, app,
-    iced::{self, Alignment, Color, Length, Limits, Subscription, window},
+    iced::{self, Alignment, Color, Length, Limits, Subscription, Vector, window},
     surface,
     theme,
     widget::{self, button, container, icon, text},
@@ -20,11 +20,11 @@ use crate::{
     audio::{self, Audio},
     calendar::{self, Event},
     capture,
-    config::{BarLabel, DARK, DND, Detail, HourStyle, Layout, Measure, PanelIcons, Prefs, Section},
+    config::{BarLabel, DARK, DND, Detail, Entrance, HourStyle, Layout, Measure, PanelIcons, Prefs, Section, WidgetLayer},
     icons,
     desktop,
     style,
-    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::shift, swipe::swipe, system, tasks, workspaces,
+    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::{moved, shift}, swipe::swipe, system, tasks, widgets, workspaces,
     i18n::{self, T},
     media::{self, Media},
     notifications::{self, Notification},
@@ -36,8 +36,16 @@ use crate::{
     sys::{self, AccessPoint, BatteryState, Bluetooth, Network, Profiles, Source},
 };
 
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Flags {
+    #[default]
+    Applet,
+    Widgets { open_edit: bool },
+}
+
 
 mod cards;
+mod desktop_widgets;
 mod pages;
 mod search;
 
@@ -64,14 +72,19 @@ const MOTION: Duration = Duration::from_secs(15);
 /// Frames while something comes in or goes, and while things drift. A timer,
 /// not the window's frames: those stop coming once nothing asks for a redraw,
 /// and what moved then fell back to the slow rate halfway.
-const FAST: Duration = Duration::from_millis(16);
-const SLOW: Duration = Duration::from_millis(33);
+/// Twice a 60 Hz screen's: there each frame drawn is nearer its time (a
+/// screen draws no oftener than it shows), and a faster screen gets more.
+const FAST: Duration = Duration::from_millis(8);
+/// The drift at a 60 Hz screen's rate. Half of it saved little: every message
+/// has the popup drawn twice as it is (libcosmic asks before the update and
+/// after), so 30 a second were 60 paints already.
+const SLOW: Duration = Duration::from_millis(16);
 /// How long what comes in with the popup takes, with some to spare.
 const INTRO: Duration = Duration::from_millis(1100);
+/// How long a card takes to come into its place as the popup opens, seconds.
+const ENTER: f32 = 0.6;
 /// How long a card takes to fold open or shut (`openness`), and a frame more.
 const FOLD: Duration = Duration::from_millis(320);
-/// Opened again within this of closing, the popup is there at once.
-const REOPEN: Duration = Duration::from_secs(1);
 /// How long what opening read stays fresh: the icon clicked over and over
 /// doesn't start every read (processes, D-Bus, a Wi-Fi scan) each time.
 const REREAD: Duration = Duration::from_secs(10);
@@ -599,6 +612,32 @@ pub struct App {
     group_toggled: Option<String>,
     /// The last notification key given.
     keys: u64,
+    /// Running as the standalone `--widgets` layer-shell daemon.
+    mode_widgets: bool,
+    /// Active desktop widget stack layer-shell surfaces mapped to `DesktopStack::id`.
+    widget_surfaces: HashMap<window::Id, u32>,
+    /// Last Wayland layer-shell properties applied to each stack surface.
+    widget_applied: HashMap<window::Id, desktop_widgets::AppliedSurface>,
+    /// Fullscreen desktop layout editor overlay surface, when open.
+    grid_overlay: Option<window::Id>,
+    /// Selected stack inside the desktop layout editor.
+    selected_stack: Option<u32>,
+    /// Selected card inside the desktop layout editor.
+    selected_card: Option<Section>,
+    /// Open the grid editor once initialization finishes.
+    pending_edit: bool,
+    /// Widget gallery drawer open inside the grid editor.
+    grid_drawer_open: bool,
+    /// True once `screen` has been measured from the compositor overlay bounds.
+    desktop_bounds_measured: bool,
+    /// Safe insets reserved by enabled non-autohide COSMIC panels and docks.
+    panel_insets: widgets::SafeInsets,
+    /// Whether the applet's panel popup is currently open (yields Top/Overlay stacks to Bottom).
+    applet_popup_open: bool,
+    /// Connected Wayland outputs reported by the compositor (`--widgets` & applet).
+    desktop_outputs: Vec<desktop_widgets::OutputEntry>,
+    /// Selected monitor connector in the Layout Editor (`None` = Active/Auto).
+    editor_output: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -628,8 +667,13 @@ pub enum Message {
     MonthWheel(iced::mouse::ScrollDelta),
     Closed(window::Id),
     Page(Page),
-    Screen(String, Option<(u32, u32)>),
-    OutputGone,
+    Screen(
+        String,
+        Option<(u32, u32)>,
+        (i32, i32),
+        desktop_widgets::WlOutput,
+    ),
+    OutputGone(desktop_widgets::WlOutput),
     Tick,
     /// Where the popup's surfaces are drawn: the frost goes behind them only.
     Frost(Vec<frost::Pane>),
@@ -894,6 +938,46 @@ pub enum Message {
     HeaderMenu(Option<HeaderMenu>),
     /// The header's menu drawn at a new size: its blur asked for again.
     MenuFrost(window::Id, iced::Size),
+    OpenDesktopGrid,
+    WidgetIpc(widgets::Command),
+    GridClose,
+    StackSelect {
+        stack: Option<u32>,
+        card: Option<Section>,
+    },
+    StackPin(Section),
+    StackUnpin(Option<u32>, Section),
+    StackMove {
+        id: u32,
+        x: i32,
+        y: i32,
+        screen: (u32, u32),
+    },
+    StackResize {
+        id: u32,
+        width: u32,
+        screen: (u32, u32),
+    },
+    StackMoveCard {
+        source_stack: u32,
+        section: Section,
+        target_stack: Option<u32>,
+        index: Option<usize>,
+        drop_pos: (i32, i32),
+        screen: (u32, u32),
+    },
+    StackSetLayer(u32, Option<WidgetLayer>),
+    StackSetDefaultLayer(WidgetLayer),
+    StackToggleClickThrough(u32),
+    StackTogglePopup(Section),
+    StackTogglePanelInfo(Section),
+    StackSetGap(i16),
+    StackSnapEdge(u32, bool),
+    StackSetOutput(u32, Option<String>),
+    EditorSelectOutput(Option<String>),
+    GridToggleDrawer,
+    DesktopBounds(u32, u32),
+    WindowResized(window::Id, iced::Size),
     None,
 }
 
@@ -1483,16 +1567,15 @@ impl App {
         };
         let id = window::Id::unique();
         self.popup = Some(id);
+        if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
+            widgets::notify_popup_open(true);
+        }
         // What the last showed is read: under "More" again, bell or not.
         self.seen = self.shown;
         self.bell = false;
-        // Opened again right after closing (the icon clicked over and over):
-        // there at once, without coming in again. Drawn in software, each
-        // time it comes in costs more than a frame's time, and it falls behind.
-        let again = self.closing.is_some_and(|(_, at)| at.elapsed() < REOPEN);
-        // Past all that comes in (the bell rings until 1.2 s), not the drift.
-        let now = Instant::now();
-        self.opened = if again { now.checked_sub(Duration::from_secs(2)).unwrap_or(now) } else { now };
+        // It comes in every time, opened again right after closing too: a
+        // frame is some 4 ms of drawing, well inside a 60 Hz screen's 16.
+        self.opened = Instant::now();
         self.far_panels = self.read_far_panels();
         // A new surface: its blur asked for afresh, whatever the last one had.
         self.frost_epoch += 1;
@@ -1565,10 +1648,10 @@ impl App {
                             .min_height(1.0)
                             .max_height(h.saturating_sub(docked) as f32);
                     }
-                    Layout::Side => {
+                    Layout::Side | Layout::SideLeft => {
                         let size = (width as u32 + 40, h.saturating_sub(docked));
-                        // Far to the right: the compositor slides it back to the edge.
-                        p.offset.0 = w as i32;
+                        // Far to its side: the compositor slides it back to the edge.
+                        p.offset.0 = if app.prefs.layout == Layout::Side { w as i32 } else { -(w as i32) };
                         p.size = Some(size);
                         p.size_limits = Limits::NONE.width(size.0 as f32).height(size.1 as f32);
                     }
@@ -1591,7 +1674,17 @@ impl App {
     /// those: the others cost nothing.
     fn read_shown(&mut self) -> Vec<app::Task<Message>> {
         let (sections, tiles) = (self.prefs.sections.clone(), self.prefs.tiles.clone());
-        let shows = |s: Section| sections.contains(&s);
+        let desktop_stacks = self.prefs.desktop_stacks.clone();
+        let popup_also = self.prefs.desktop_popup_also.clone();
+        let mode_widgets = self.mode_widgets;
+        let shows = |s: Section| {
+            let pinned = desktop_stacks.iter().any(|st| st.cards.contains(&s));
+            if mode_widgets {
+                pinned
+            } else {
+                sections.contains(&s) && (!pinned || popup_also.contains(&s))
+            }
+        };
         let tiled = |t: Tile| shows(Section::Controls) && tiles.contains(&t);
         let mut tasks = Vec::new();
         // Today's events: the calendar's, and the island's meeting about to start.
@@ -1617,35 +1710,44 @@ impl App {
         if tiled(Tile::Record) {
             tasks.push(run(async { Message::Recorder(capture::recorder().await) }));
         }
-        if self.prefs.sections.contains(&Section::Usage) && self.usage_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+        if shows(Section::Usage) && self.usage_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
             tasks.push(self.read_usage());
         }
-        if self.prefs.sections.contains(&Section::Ssh) {
+        if shows(Section::Ssh) {
             tasks.push(run(async { Message::SshHosts(dev::ssh_hosts().await) }));
         }
-        if self.prefs.sections.contains(&Section::Ports) {
+        if shows(Section::Ports) {
             tasks.push(run(async { Message::Ports(dev::ports().await) }));
         }
-        if self.prefs.sections.contains(&Section::Vms) {
+        if shows(Section::Vms) {
             tasks.push(run(async { Message::Vms(dev::vms().await) }));
         }
-        if self.prefs.sections.contains(&Section::Phone) {
+        if shows(Section::Phone) {
             tasks.push(run(async { Message::Phone(phone::devices().await) }));
         }
-        if self.prefs.sections.contains(&Section::Services) {
+        if shows(Section::Services) {
             let user = self.services_user;
             tasks.push(run(async move { Message::Services(user, services::list(user).await) }));
         }
-        if self.prefs.sections.contains(&Section::Docker) {
+        if shows(Section::Docker) {
             tasks.push(run(async { Message::Docker(docker::stacks().await) }));
         }
-        if self.prefs.sections.contains(&Section::Tasks) {
+        if shows(Section::Tasks) {
             tasks.push(run(async { Message::Tasks(tasks::open().await) }));
         }
-        for &section in &sections {
-            if let Section::Script(id) = section {
-                tasks.push(self.run_script(id));
-            }
+        let scripts: Vec<u32> = self
+            .prefs
+            .scripts
+            .iter()
+            .map(|c| Section::Script(c.id))
+            .filter(|s| shows(*s))
+            .filter_map(|s| match s {
+                Section::Script(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        for id in scripts {
+            tasks.push(self.run_script(id));
         }
         if self.weather_wanted() && self.weather_read.is_none_or(|at| at.elapsed() > Duration::from_secs(30 * 60)) {
             tasks.push(self.update(Message::CheckWeather));
@@ -1703,6 +1805,9 @@ impl App {
         // What it shows is left as it is: it's drawn a frame or two more on
         // the way out. `open` starts the next one afresh.
         let Some(id) = self.popup.take() else { return menu };
+        if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
+            widgets::notify_popup_open(false);
+        }
         self.closing = Some((id, Instant::now()));
         menu.chain(cosmic::surface::surface_task(surface::action::destroy_popup(id)))
     }
@@ -1813,7 +1918,7 @@ impl App {
         match &self.user {
             Some(user) => {
                 let picture: Element<'_, Message> = match &user.picture {
-                    Some(picture) => widget::image(picture.clone()).width(36).height(36).border_radius(18.0).into(),
+                    Some(picture) => widget::image(picture.clone()).width(36).height(36).into(),
                     None => icon::from_name("avatar-default-symbolic").size(32).into(),
                 };
                 let mut lines = widget::Column::new()
@@ -1862,10 +1967,18 @@ impl App {
             ));
         }
         let power = action("system-shutdown-symbolic", toggle(HeaderMenu::Power)).selected(open(HeaderMenu::Power));
+        let grid_btn = (!self.mode_widgets).then(|| {
+            widget::tooltip(
+                action("view-grid-symbolic", Message::OpenDesktopGrid),
+                text::caption("Desktop widgets"),
+                widget::tooltip::Position::Bottom,
+            )
+        });
         // Orbit's own settings: Orbit's sign with a pencil, so it's not taken
         // for COSMIC's gear beside it.
         let orbit = button::icon(icons::orbit_settings()).padding(8).on_press(Message::OpenSettings(None));
-        row.push(widget::tooltip(orbit, text::caption(crate::settings::window_title()), widget::tooltip::Position::Bottom))
+        row.push_maybe(grid_btn)
+            .push(widget::tooltip(orbit, text::caption(crate::settings::window_title()), widget::tooltip::Position::Bottom))
             .push(action("emblem-system-symbolic", Message::Spawn("cosmic-settings", &[])))
             .push(frost::anchor(power, HeaderMenu::Power.anchor()))
             .into()
@@ -1941,7 +2054,7 @@ impl App {
         }
         for m in &self.monitors {
             let level = m.level as f32 / m.max as f32;
-            let display = m.display;
+            let display = m.bus;
             let slider = widget::slider(0.0..=1.0, level, move |v| Message::MonitorLevel(display, v)).step(0.01_f32).on_release(Message::Released);
             let slider = wheeled(slider.into(), level, 0.0, 0.02, move |v| Message::MonitorLevel(display, v));
             let row = line("video-display-symbolic", None, slider, level, None);
@@ -1985,7 +2098,7 @@ impl App {
         let on_accent = view.on && style != crate::config::TileStyle::Low;
         let turned = move |handle: icon::Handle, size: u16| -> Element<'_, Message> {
             match motion {
-                Some((motion, t)) => iced::widget::canvas(tilefx::TileFx { motion, t, lit: on_accent })
+                Some((motion, t)) => iced::widget::canvas(sky::Kept(tilefx::TileFx { motion, t, lit: on_accent }))
                     .width(Length::Fixed(size as f32))
                     .height(Length::Fixed(size as f32))
                     .into(),
@@ -2109,6 +2222,9 @@ impl App {
         let mut found = false;
         let mut tucked = Vec::new();
         for &s in &self.prefs.sections {
+            if !searching && self.prefs.hidden_in_popup(s) {
+                continue;
+            }
             if let Some(part) = if searching { self.found(s) } else { self.section(s) } {
                 found = true;
                 if tucking && self.prefs.tucked(s) && !self.raised(s) {
@@ -2118,9 +2234,21 @@ impl App {
                 // A column past the screen's edge: into the last that fits.
                 let column = &mut columns[self.prefs.column(s).min(fit - 1)];
                 let part = shape(part, islands, dense);
-                let drop = since.map_or(0.0, |t| (1.0 - sky::ease(t - column.len() as f32 * 0.05, 0.45)) * 18.0);
+                // How far from its place it still is, 1 to 0, each a little after the one above.
+                // A side panel slides in first: under it nothing of this showed.
+                // All in place by the end of `INTRO`, when the frames may stop:
+                // the cards past the sixth come with it.
+                let wait = if self.prefs.layout.side().is_some() { 0.15 } else { 0.0 };
+                let start = wait + (column.len() as f32 * 0.07).min(INTRO.as_secs_f32() - ENTER - 0.05 - wait);
+                let away = since.map_or(0.0, |t| 1.0 - sky::ease(t - start, ENTER));
+                let by = match self.prefs.entrance {
+                    Entrance::Rise => Vector::new(0.0, away * 24.0),
+                    // From the edge a side panel is at; the right, for the rest.
+                    Entrance::Side => Vector::new(away * 80.0 * self.prefs.layout.side().unwrap_or(1.0), 0.0),
+                    Entrance::Whole | Entrance::None => Vector::ZERO,
+                };
                 // Moved where drawn only: the popup keeps its size meanwhile.
-                column.push(if drop > 0.1 { shift(part, drop).into() } else { part });
+                column.push(if by.x.abs() + by.y > 0.1 { moved(part, by).into() } else { part });
             }
         }
         // Orbit was updated: said once, above everything.
@@ -2431,15 +2559,19 @@ impl App {
         self.usage_curves = self.usage.iter().filter_map(|p| Some((p.name, usage::curve(history.get(p.name)?, now)))).collect();
     }
 
-    /// The weather shown somewhere: on its card, or on the panel.
+    /// The weather shown somewhere: on its card, as a desktop widget, or on the panel.
     fn weather_wanted(&self) -> bool {
-        self.prefs.sections.contains(&Section::Weather) || self.prefs.weather_panel
+        self.prefs.sections.contains(&Section::Weather)
+            || (self.mode_widgets && self.prefs.is_pinned(Section::Weather))
+            || self.prefs.weather_panel
     }
 
     /// The air quality read with the weather: for its card, or the pollen alerts.
     fn air_wanted(&self) -> bool {
         let p = &self.prefs;
-        p.pollen_alerts || (p.sections.contains(&Section::Weather) && (p.weather_air || p.weather_pollen))
+        p.pollen_alerts
+            || ((p.sections.contains(&Section::Weather) || (self.mode_widgets && p.is_pinned(Section::Weather)))
+                && (p.weather_air || p.weather_pollen))
     }
 
     /// The AI assistants' limits read again, unless a read runs.
@@ -2463,10 +2595,14 @@ impl App {
         run(async { Message::Usage(usage::read().await) })
     }
 
-    /// Whether the usage limits are shown: only with their card on (the
-    /// panel's meter goes with it).
+    /// Whether the usage limits are shown: on its card or as a desktop widget.
     fn usage_wanted(&self) -> bool {
-        self.prefs.sections.contains(&Section::Usage)
+        let p = &self.prefs;
+        // A card only on the desktop: the widgets' to read; the applet's too
+        // while its meter is left on the panel.
+        p.sections.contains(&Section::Usage)
+            || (p.is_pinned(Section::Usage)
+                && (self.mode_widgets || (p.usage_panel && !p.hidden_on_panel(Section::Usage))))
     }
 
     /// Changes a setting and keeps it.
@@ -2523,10 +2659,13 @@ impl App {
     /// subscriptions), so while this is Some another `Message::Frame` is on
     /// its way: the popup's blur rides on those (see `frost::collect`).
     fn frame_rate(&self) -> Option<Duration> {
+        if self.grid_overlay.is_some() {
+            return None;
+        }
         let shown = self.popup.is_some();
         let animate = self.prefs.animate;
         let recent = |at: Instant| at.elapsed() < INTRO;
-        let fast = (shown && self.prefs.layout == Layout::Side && self.opened.elapsed() < SLIDE)
+        let fast = (shown && self.prefs.layout.side().is_some() && self.opened.elapsed() < SLIDE)
             // The bell on the panel ringing at a new notification, the
             // battery's zap as it's plugged in; a page sliding in.
             || (animate
@@ -2554,12 +2693,13 @@ impl App {
                 // The waves while Bluetooth or Wi-Fi look for devices.
                 Page::Bluetooth => self.bt.discovering,
                 Page::Wifi => self.scanned.is_some_and(|at| at.elapsed() < SCAN),
-                // What drifts after opening, at 30, for a while; with
+                // What drifts after opening, at 60, for a while; with
                 // motion reduced, nothing does.
                 Page::Main => !self.prefs.calm && self.opened.elapsed() < MOTION,
                 _ => false,
             };
-        // The equalizer, while the music plays: ten frames a second will do.
+        // The equalizer, while the music plays, at the drift's rate: a third
+        // of it cost as much (see `SLOW`), ten a second showed every step.
         let music = shown
             && animate
             && !self.prefs.calm
@@ -2568,10 +2708,8 @@ impl App {
             && self.media.as_ref().is_some_and(|m| m.playing);
         if fast {
             Some(FAST)
-        } else if slow {
+        } else if slow || music {
             Some(SLOW)
-        } else if music {
-            Some(Duration::from_millis(100))
         } else {
             None
         }
@@ -3148,10 +3286,12 @@ fn status_icon<'a>(handle: icon::Handle, size: u16, shade: Shade) -> Element<'a,
 impl cosmic::Application for App {
     type Message = Message;
     type Executor = cosmic::SingleThreadExecutor;
-    type Flags = ();
+    type Flags = Flags;
     const APP_ID: &'static str = crate::APP_ID;
 
-    fn init(mut core: app::Core, _flags: ()) -> (Self, app::Task<Message>) {
+    fn init(mut core: app::Core, flags: Flags) -> (Self, app::Task<Message>) {
+        let mode_widgets = matches!(flags, Flags::Widgets { .. });
+        let pending_edit = matches!(flags, Flags::Widgets { open_edit: true });
         // Tab is ours: libcosmic's moves the focus through every window, the panel's button too.
         core.set_keyboard_nav(false);
         let mut app = Self {
@@ -3343,7 +3483,21 @@ impl cosmic::Application for App {
             groups_open: HashSet::new(),
             group_toggled: None,
             keys: 0,
+            mode_widgets,
+            widget_surfaces: HashMap::new(),
+            widget_applied: HashMap::new(),
+            grid_overlay: None,
+            selected_stack: None,
+            selected_card: None,
+            pending_edit,
+            grid_drawer_open: false,
+            desktop_bounds_measured: false,
+            panel_insets: widgets::SafeInsets::default(),
+            applet_popup_open: false,
+            desktop_outputs: Vec::new(),
+            editor_output: None,
         };
+        app.panel_insets = widgets::read_panel_insets(&app.core.applet.output_name);
         app.pomodoro.configure(
             app.prefs.pomodoro_focus,
             app.prefs.pomodoro_break,
@@ -3397,6 +3551,7 @@ impl cosmic::Application for App {
                 match option {
                     "dropdown" => app.prefs.layout = Layout::Dropdown,
                     "side" => app.prefs.layout = Layout::Side,
+                    "side-left" => app.prefs.layout = Layout::SideLeft,
                     "fullscreen" => app.prefs.layout = Layout::Fullscreen,
                     "islands" => app.prefs.islands = true,
                     "single" => app.prefs.islands = false,
@@ -3474,6 +3629,16 @@ impl cosmic::Application for App {
         }));
         app.apply_clock();
         app.find_zone();
+        if app.mode_widgets {
+            tasks.extend(app.read_shown());
+            tasks.push(app.reconcile_widgets());
+            if app.pending_edit {
+                app.pending_edit = false;
+                tasks.push(app.open_grid_overlay());
+            }
+        } else if !app.prefs.desktop_stacks.is_empty() && preview().is_none() {
+            widgets::ensure_running(false);
+        }
         (app, Task::batch(tasks))
     }
 
@@ -3500,6 +3665,13 @@ impl cosmic::Application for App {
         match message {
             Message::Toggle => return if self.popup.is_some() { self.close() } else { self.open() },
             Message::Close => return self.close(),
+            Message::Escape if self.grid_overlay.is_some() => {
+                if self.grid_drawer_open {
+                    self.grid_drawer_open = false;
+                } else {
+                    return self.close_grid_overlay();
+                }
+            }
             Message::Escape if self.popup.is_none() => {}
             // The search let go first.
             Message::Escape if !self.query.is_empty() => self.query.clear(),
@@ -3574,6 +3746,14 @@ impl cosmic::Application for App {
             }
             // Clicked away: what close() does, the popup already gone.
             Message::Closed(id) => {
+                if self.grid_overlay == Some(id) {
+                    self.grid_overlay = None;
+                    return self.reconcile_widgets();
+                }
+                if self.widget_surfaces.remove(&id).is_some() {
+                    self.widget_applied.remove(&id);
+                    return Task::none();
+                }
                 // The menu dismissed by a click elsewhere: gone already.
                 if self.header_menu.is_some_and(|(_, menu)| menu == id) {
                     self.header_menu = None;
@@ -3582,6 +3762,10 @@ impl cosmic::Application for App {
                 // closing still to do.
                 if self.popup == Some(id) {
                     self.popup = None;
+                    // close() finds no popup and stops before telling the widgets.
+                    if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
+                        widgets::notify_popup_open(false);
+                    }
                     let close = self.close();
                     self.closing = Some((id, Instant::now()));
                     return close;
@@ -3703,6 +3887,25 @@ impl cosmic::Application for App {
                 if self.popup.is_some() && (old.layout != self.prefs.layout || old.columns() != self.prefs.columns()) {
                     let close = self.close();
                     tasks.push(Task::batch([close, self.show()]));
+                }
+                if self.mode_widgets {
+                    if old.desktop_stacks != self.prefs.desktop_stacks
+                        || old.desktop_gap != self.prefs.desktop_gap
+                        || old.desktop_layer != self.prefs.desktop_layer
+                    {
+                        tasks.push(self.reconcile_widgets());
+                    }
+                    let newly_pinned = self
+                        .prefs
+                        .desktop_stacks
+                        .iter()
+                        .flat_map(|s| s.cards.iter())
+                        .any(|c| !old.is_pinned(*c));
+                    if newly_pinned {
+                        tasks.extend(self.read_shown());
+                    }
+                } else if old.desktop_stacks.is_empty() && !self.prefs.desktop_stacks.is_empty() && preview().is_none() {
+                    widgets::ensure_running(false);
                 }
                 return Task::batch(tasks);
             }
@@ -4035,7 +4238,7 @@ impl cosmic::Application for App {
                 }
             }
             Message::MonitorLevel(display, level) => {
-                let Some(m) = self.monitors.iter_mut().find(|m| m.display == display) else { return Task::none() };
+                let Some(m) = self.monitors.iter_mut().find(|m| m.bus == display) else { return Task::none() };
                 m.level = (level * m.max as f32).round() as u16;
                 self.adjusting = Some(Instant::now());
                 self.ddc_waiting.retain(|(d, _)| *d != display);
@@ -4056,19 +4259,72 @@ impl cosmic::Application for App {
                 });
                 return Task::batch([cosmic::iced::clipboard::write(text), back]);
             }
-            Message::OutputGone => {
+            Message::OutputGone(wl_output) => {
                 self.ddc_outputs.clear();
                 self.ddc_due = Some(Instant::now() + Duration::from_secs(3));
+                self.desktop_outputs.retain(|o| o.wl_output != wl_output);
+                if let Some(ref sel) = self.editor_output
+                    && !self.desktop_outputs.iter().any(|o| &o.name == sel)
+                {
+                    self.editor_output = self.primary_output_name();
+                }
+                if self.mode_widgets {
+                    return self.reconcile_widgets();
+                }
             }
-            Message::Screen(name, size) => {
+            Message::Screen(name, size, position, wl_output) => {
                 // A monitor plugged in (or the first ones, at start): its DDC
                 // looked for once they've settled.
                 if !name.is_empty() && self.ddc_outputs.insert(name.clone()) {
                     self.ddc_due = Some(Instant::now() + Duration::from_secs(3));
                 }
                 if let Some(size) = size {
-                    if name == self.core.applet.output_name || self.core.applet.output_name.is_empty() {
-                        self.screen = size;
+                    let prev_entry = self.desktop_outputs.iter().position(|o| {
+                        o.wl_output == wl_output || (!name.is_empty() && o.name == name)
+                    });
+                    let mut outputs_changed = false;
+                    if let Some(idx) = prev_entry {
+                        let entry = &mut self.desktop_outputs[idx];
+                        if entry.size != size
+                            || entry.position != position
+                            || entry.wl_output != wl_output
+                            || entry.name != name
+                        {
+                            entry.name = name.clone();
+                            entry.size = size;
+                            entry.position = position;
+                            entry.wl_output = wl_output;
+                            outputs_changed = true;
+                        }
+                    } else if !name.is_empty() {
+                        self.desktop_outputs.push(desktop_widgets::OutputEntry {
+                            name: name.clone(),
+                            size,
+                            position,
+                            insets: widgets::read_panel_insets(&name),
+                            wl_output,
+                        });
+                        outputs_changed = true;
+                    }
+                    if outputs_changed {
+                        self.desktop_outputs
+                            .sort_by(|a, b| (a.position != (0, 0), a.position.0, a.position.1, a.name.clone())
+                                .cmp(&(b.position != (0, 0), b.position.0, b.position.1, b.name.clone())));
+                        if self.editor_output.is_none() {
+                            self.editor_output = self.primary_output_name();
+                        }
+                    }
+
+                    if !self.desktop_bounds_measured
+                        && (self.mode_widgets || name == self.core.applet.output_name || self.core.applet.output_name.is_empty())
+                    {
+                        if self.screen != size {
+                            self.screen = size;
+                            outputs_changed = true;
+                        }
+                    }
+                    if self.mode_widgets && outputs_changed {
+                        return self.reconcile_widgets();
                     }
                 }
             }
@@ -4096,7 +4352,9 @@ impl cosmic::Application for App {
                         *ends = ends.checked_sub(slept).unwrap_or(now);
                     }
                 }
-                if self.ddc_due.is_some_and(|due| due <= now) {
+                // The widgets ask only with the sliders on the desktop: the
+                // asking stutters the whole screen, and the editor opens into it.
+                if self.ddc_due.is_some_and(|due| due <= now) && (!self.mode_widgets || self.prefs.is_pinned(Section::Controls)) {
                     self.ddc_due = None;
                     tasks.push(run(async { Message::Monitors(ddc::monitors().await) }));
                 }
@@ -4121,8 +4379,14 @@ impl cosmic::Application for App {
                     tasks.push(fire(desktop::notify(title, pomodoro::clock(*length))));
                 }
                 self.timers.retain(|(ends, _, _)| *ends > now);
+                // The desktop widgets' process shares the alarms: each reads what
+                // the other saved, and only the applet rings them.
+                // ponytail: a small file read a second; inotify on alarms.json if that costs.
+                if !self.prefs.desktop_stacks.is_empty() && !private() {
+                    self.alarms = crate::config::load_alarms();
+                }
                 // Alarms go by the wall clock: right after a suspend too.
-                if self.alarms.iter().any(|a| a.at <= wall.as_second()) {
+                if !self.mode_widgets && self.alarms.iter().any(|a| a.at <= wall.as_second()) {
                     let rung = crate::alarms::ring(&mut self.alarms, &ZonedDateTime::now());
                     crate::config::save_alarms(&self.alarms);
                     chime |= !rung.is_empty();
@@ -4182,12 +4446,16 @@ impl cosmic::Application for App {
                     }
                 }
                 // The script cards shown, each at its interval: only while in sight.
-                if self.popup.is_some() && self.page == Page::Main {
+                if (self.popup.is_some() && self.page == Page::Main) || self.mode_widgets {
                     let due: Vec<u32> = self
                         .prefs
                         .scripts
                         .iter()
-                        .filter(|c| self.prefs.sections.contains(&Section::Script(c.id)))
+                        .filter(|c| {
+                            let s = Section::Script(c.id);
+                            (self.popup.is_some() && self.page == Page::Main && self.prefs.sections.contains(&s))
+                                || (self.mode_widgets && self.prefs.is_pinned(s))
+                        })
                         .filter(|c| self.scripts.get(&c.id).and_then(|s| s.at).is_none_or(|at| at.elapsed() >= c.every()))
                         .map(|c| c.id)
                         .collect();
@@ -4196,8 +4464,9 @@ impl cosmic::Application for App {
                     }
                 }
                 // The machine's load every two seconds, while it shows.
-                if self.popup.is_some()
-                    && self.prefs.sections.contains(&Section::System)
+                let system_visible = (self.popup.is_some() && self.prefs.sections.contains(&Section::System))
+                    || (self.mode_widgets && self.prefs.is_pinned(Section::System));
+                if system_visible
                     && !self.sampling
                     && self.sample.is_none_or(|s| s.at.elapsed() >= Duration::from_millis(1900))
                 {
@@ -4213,12 +4482,14 @@ impl cosmic::Application for App {
                 }
                 // The panel's network speed every two seconds, the popup open
                 // or not; while it's off, nothing is read.
-                if !self.prefs.net_panel {
-                    (self.traffic, self.speed) = (None, (0.0, 0.0));
-                } else if self.traffic.is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(1900)) {
-                    tasks.push(run(async { Message::Traffic(system::traffic().await) }));
+                if !self.mode_widgets {
+                    if !self.prefs.net_panel {
+                        (self.traffic, self.speed) = (None, (0.0, 0.0));
+                    } else if self.traffic.is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(1900)) {
+                        tasks.push(run(async { Message::Traffic(system::traffic().await) }));
+                    }
+                    tasks.push(self.scenes_by_time());
                 }
-                tasks.push(self.scenes_by_time());
                 tasks.push(self.tick());
                 return Task::batch(tasks);
             }
@@ -5177,6 +5448,214 @@ impl cosmic::Application for App {
                     ),
                 ));
             }
+            Message::OpenDesktopGrid => {
+                widgets::ensure_running(true);
+                return self.close();
+            }
+            Message::WidgetIpc(cmd) => match cmd {
+                widgets::Command::ToggleEdit => {
+                    if self.grid_overlay.is_some() {
+                        return self.close_grid_overlay();
+                    } else {
+                        return self.open_grid_overlay();
+                    }
+                }
+                widgets::Command::Sync => {
+                    return self.update(Message::PrefsChanged);
+                }
+                widgets::Command::PopupOpen(open) => {
+                    self.applet_popup_open = open;
+                    return self.reconcile_widgets();
+                }
+            },
+            Message::GridClose => return self.close_grid_overlay(),
+            Message::StackSelect { stack, card } => {
+                self.selected_stack = stack;
+                self.selected_card = card;
+            }
+            Message::StackPin(section) => {
+                let target_output = self.editor_output.clone().or_else(|| self.primary_output_name());
+                let (screen, insets) = self.geometry_or_screen(target_output.as_deref());
+                let primary = self.primary_output_name();
+                self.pref(|p| p.pin_card_on(section, target_output.clone(), primary.as_deref(), screen, insets));
+                self.selected_stack = self
+                    .prefs
+                    .desktop_stacks
+                    .iter()
+                    .find(|s| s.output.as_deref().or(primary.as_deref()) == target_output.as_deref() && s.cards.contains(&section))
+                    .map(|s| s.id);
+                self.selected_card = Some(section);
+                let mut tasks = self.read_shown();
+                tasks.push(self.reconcile_widgets());
+                return Task::batch(tasks);
+            }
+            Message::StackUnpin(stack_id, section) => {
+                let ed_out = self.editor_output.clone();
+                self.pref(|p| match stack_id {
+                    Some(id) => p.unpin_card_from_stack(id, section),
+                    None => p.unpin_card_on(section, ed_out.as_deref()),
+                });
+                if self.selected_card == Some(section)
+                    && self
+                        .selected_stack
+                        .and_then(|sid| self.prefs.desktop_stacks.iter().find(|s| s.id == sid))
+                        .is_none_or(|s| !s.cards.contains(&section))
+                {
+                    self.selected_card = None;
+                }
+                if self.selected_stack.is_some_and(|id| !self.prefs.desktop_stacks.iter().any(|s| s.id == id)) {
+                    self.selected_stack = self
+                        .prefs
+                        .desktop_stacks
+                        .iter()
+                        .find(|s| self.stack_visible_in_editor(s))
+                        .map(|s| s.id);
+                }
+                return self.reconcile_widgets();
+            }
+            Message::StackMove { id, x, y, screen } => {
+                let stack_output = self.prefs.desktop_stacks.iter().find(|s| s.id == id).and_then(|s| s.output.clone());
+                let (scr, insets) = self.stack_geometry(stack_output.as_deref(), screen);
+                self.selected_stack = Some(id);
+                self.pref(|p| p.move_stack(id, x, y, scr, insets));
+                return self.reconcile_widgets();
+            }
+            Message::StackResize { id, width, screen } => {
+                let stack_output = self.prefs.desktop_stacks.iter().find(|s| s.id == id).and_then(|s| s.output.clone());
+                let (scr, insets) = self.stack_geometry(stack_output.as_deref(), screen);
+                self.selected_stack = Some(id);
+                self.pref(|p| p.resize_stack(id, width, scr, insets));
+                return self.reconcile_widgets();
+            }
+            Message::StackMoveCard {
+                source_stack,
+                section,
+                target_stack,
+                index,
+                drop_pos,
+                screen,
+            } => {
+                let out_ref = target_stack
+                    .and_then(|tid| self.prefs.desktop_stacks.iter().find(|s| s.id == tid))
+                    .or_else(|| self.prefs.desktop_stacks.iter().find(|s| s.id == source_stack))
+                    .and_then(|s| s.output.clone());
+                let (scr, insets) = self.stack_geometry(out_ref.as_deref(), screen);
+                self.pref(|p| {
+                    p.move_card_from(Some(source_stack), section, target_stack, index, drop_pos, scr, insets);
+                });
+                self.selected_stack = target_stack
+                    .filter(|tid| self.prefs.desktop_stacks.iter().any(|s| s.id == *tid))
+                    .or_else(|| {
+                        self.prefs
+                            .desktop_stacks
+                            .iter()
+                            .rfind(|s| s.cards.contains(&section))
+                            .map(|s| s.id)
+                    });
+                self.selected_card = Some(section);
+                return self.reconcile_widgets();
+            }
+            Message::StackSetLayer(id, layer) => {
+                self.pref(|p| {
+                    if let Some(s) = p.desktop_stacks.iter_mut().find(|s| s.id == id) {
+                        s.layer = layer;
+                    }
+                });
+                return self.reconcile_widgets();
+            }
+            Message::StackSetDefaultLayer(layer) => {
+                self.pref(|p| p.desktop_layer = layer);
+                return self.reconcile_widgets();
+            }
+            Message::StackToggleClickThrough(id) => {
+                self.pref(|p| {
+                    if let Some(s) = p.desktop_stacks.iter_mut().find(|s| s.id == id) {
+                        s.click_through = !s.click_through;
+                    }
+                });
+                return self.reconcile_widgets();
+            }
+            Message::StackTogglePopup(section) => {
+                self.pref(|p| p.toggle_popup_also(section));
+            }
+            Message::StackTogglePanelInfo(section) => {
+                self.pref(|p| p.toggle_desktop_panel_info(section));
+            }
+            Message::StackSetGap(delta) => {
+                let geometry: Vec<_> = self
+                    .prefs
+                    .desktop_stacks
+                    .iter()
+                    .map(|s| {
+                        let (scr, insets) = self.geometry_or_screen(s.output.as_deref());
+                        (s.id, scr, insets)
+                    })
+                    .collect();
+                self.pref(|p| p.set_gap(p.desktop_gap as i32 + delta as i32, &geometry));
+                return self.reconcile_widgets();
+            }
+            Message::StackSnapEdge(id, right) => {
+                let stack_output = self.prefs.desktop_stacks.iter().find(|s| s.id == id).and_then(|s| s.output.clone());
+                let (scr, insets) = self.geometry_or_screen(stack_output.as_deref());
+                self.pref(|p| {
+                    let gap = p.desktop_gap as i32;
+                    if let Some(s) = p.desktop_stacks.iter_mut().find(|s| s.id == id) {
+                        let min_x = insets.left + gap;
+                        let x = if right {
+                            (scr.0 as i32 - insets.right - s.width as i32 - gap).max(min_x)
+                        } else {
+                            min_x
+                        };
+                        s.x = x;
+                    }
+                });
+                return self.reconcile_widgets();
+            }
+            Message::StackSetOutput(id, output) => {
+                let (scr, insets) = self.geometry_or_screen(output.as_deref());
+                self.pref(|p| p.set_stack_output(id, output.clone(), scr, insets));
+                return self.reconcile_widgets();
+            }
+            Message::EditorSelectOutput(output) => {
+                self.editor_output = output;
+                self.selected_stack = self
+                    .prefs
+                    .desktop_stacks
+                    .iter()
+                    .find(|s| self.stack_visible_in_editor(s))
+                    .map(|s| s.id);
+                self.selected_card = self
+                    .selected_stack
+                    .and_then(|id| self.prefs.desktop_stacks.iter().find(|s| s.id == id))
+                    .and_then(|s| s.cards.first().copied());
+                return self.switch_editor_output();
+            }
+            Message::GridToggleDrawer => {
+                self.grid_drawer_open = !self.grid_drawer_open;
+            }
+            Message::DesktopBounds(w, h) => {
+                if self.editor_output.is_none()
+                    && w >= 320
+                    && h >= 240
+                    && (self.screen != (w, h) || !self.desktop_bounds_measured)
+                {
+                    self.screen = (w, h);
+                    self.desktop_bounds_measured = true;
+                    self.panel_insets = widgets::read_panel_insets(&self.core.applet.output_name);
+                    return self.reconcile_widgets();
+                }
+            }
+            Message::WindowResized(id, size) => {
+                if self.grid_overlay == Some(id) && self.editor_output.is_none() {
+                    let next = (size.width.round() as u32, size.height.round() as u32);
+                    if next.0 >= 320 && next.1 >= 240 && (self.screen != next || !self.desktop_bounds_measured) {
+                        self.screen = next;
+                        self.desktop_bounds_measured = true;
+                        self.panel_insets = widgets::read_panel_insets(&self.core.applet.output_name);
+                        return self.reconcile_widgets();
+                    }
+                }
+            }
             Message::None => {}
         }
         Task::none()
@@ -5190,15 +5669,16 @@ impl cosmic::Application for App {
             // A preview's settings are its own, never read again.
             if preview().is_some() { Subscription::none() } else { crate::config::prefs_changes().map(|()| Message::PrefsChanged) },
             // A preview leaves passwords to the Orbit on the panel.
-            if preview().is_some() { Subscription::none() } else { agent::subscription().map(Message::Secret) },
-            if preview().is_some() { Subscription::none() } else { crate::shortcut::subscription().map(|()| Message::Shortcut) },
+            if self.mode_widgets || preview().is_some() { Subscription::none() } else { agent::subscription().map(Message::Secret) },
+            if self.mode_widgets || preview().is_some() { Subscription::none() } else { crate::shortcut::subscription().map(|()| Message::Shortcut) },
+            if self.mode_widgets { widgets::subscription().map(Message::WidgetIpc) } else { Subscription::none() },
             desktop::a11y().map(Message::A11y),
             desktop::screen_reader().map(Message::Reader),
             workspaces::subscription().map(Message::Workspaces),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             // Seconds on the panel: drawn oftener than they turn, or a tick
             // landing by a second's edge shows one twice and skips the next.
-            if self.prefs.clock && self.prefs.clock_seconds {
+            if !self.mode_widgets && self.prefs.clock && self.prefs.clock_seconds {
                 iced::time::every(Duration::from_millis(250)).map(|_| Message::Frame)
             } else {
                 Subscription::none()
@@ -5208,14 +5688,18 @@ impl cosmic::Application for App {
                 match event {
                     iced::Event::PlatformSpecific(iced::event::PlatformSpecific::Wayland(Wayland::Output(
                         OutputEvent::Created(Some(info)) | OutputEvent::InfoUpdate(info),
-                        _,
+                        wl_output,
                     ))) => Some(Message::Screen(
                         info.name.clone().unwrap_or_default(),
                         info.logical_size.map(|(w, h)| (w as u32, h as u32)),
+                        info.logical_position.unwrap_or(info.location),
+                        wl_output,
                     )),
-                    iced::Event::PlatformSpecific(iced::event::PlatformSpecific::Wayland(Wayland::Output(OutputEvent::Removed, _))) => {
-                        Some(Message::OutputGone)
-                    }
+                    iced::Event::PlatformSpecific(iced::event::PlatformSpecific::Wayland(Wayland::Output(
+                        OutputEvent::Removed,
+                        wl_output,
+                    ))) => Some(Message::OutputGone(wl_output)),
+                    iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(window, size)),
                     // Over the panel's button (taken here: mouse_area finds no cursor there).
                     iced::Event::Mouse(iced::mouse::Event::WheelScrolled { delta }) if status == iced::event::Status::Ignored => {
                         Some(Message::Wheel(window, delta))
@@ -5267,7 +5751,10 @@ impl cosmic::Application for App {
             subs.push(desktop::answers().map(Message::NoteAnswer));
         }
         // KDE Connect's news, only while its card is in sight.
-        if self.popup.is_some() && self.prefs.sections.contains(&Section::Phone) && !private() {
+        if ((self.popup.is_some() && self.prefs.sections.contains(&Section::Phone))
+            || (self.mode_widgets && self.prefs.is_pinned(Section::Phone)))
+            && !private()
+        {
             subs.push(phone::changes().map(|()| Message::PhoneChanged));
         }
         if self.weather_wanted() {
@@ -5281,9 +5768,13 @@ impl cosmic::Application for App {
             subs.push(iced::time::every(Duration::from_secs(300)).map(|_| Message::ReadToday));
         }
         // Updates: hourly; the system's updater refreshes the package lists.
-        subs.push(iced::time::every(Duration::from_secs(3600)).map(|_| Message::CheckUpdates));
+        if !self.mode_widgets || self.prefs.is_pinned(Section::Status) {
+            subs.push(iced::time::every(Duration::from_secs(3600)).map(|_| Message::CheckUpdates));
+        }
         // ponytail: polls /proc for cameras every 3 s; inotify on /dev/video* if that costs.
-        subs.push(iced::time::every(Duration::from_secs(3)).map(|_| Message::CheckCamera));
+        if !self.mode_widgets || self.prefs.is_pinned(Section::Island) {
+            subs.push(iced::time::every(Duration::from_secs(3)).map(|_| Message::CheckCamera));
+        }
         if let Some(every) = self.frame_rate() {
             subs.push(iced::time::every(every).map(|_| Message::Frame));
         }
@@ -5291,6 +5782,9 @@ impl cosmic::Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        if self.mode_widgets {
+            return text::body("").into();
+        }
         let applet = &self.core.applet;
         let size = applet.suggested_size(true).0;
         let horizontal = applet.is_horizontal();
@@ -5309,7 +5803,7 @@ impl cosmic::Application for App {
         // The last of the steady ones: the meters, the weather and the clock.
         let mut readouts: Vec<Element<'_, Message>> = Vec::new();
         // Do not disturb: no bell either; they still wait in the center.
-        if !self.notifications.is_empty() && !self.dnd {
+        if !self.notifications.is_empty() && !self.dnd && !self.prefs.hidden_on_panel(Section::Notifications) {
             let text = format!("{}: {}", T.notifications, self.notifications.len());
             // Ringing for a moment when one comes.
             let ring = match self.notified {
@@ -5328,7 +5822,10 @@ impl cosmic::Application for App {
                 .into();
             icons.push(tip(bell, text));
         }
-        if let Some((event, minutes)) = self.prefs.meeting_panel.then(|| self.next_meeting()).flatten() {
+        if let Some((event, minutes)) = (self.prefs.meeting_panel && !self.prefs.hidden_on_panel(Section::Calendar))
+            .then(|| self.next_meeting())
+            .flatten()
+        {
             let glyph = status_icon(named("x-office-calendar-symbolic"), size, Shade::Plain);
             // Upright panels: the icon only, as there's no room for words.
             let shown: Element<'static, Message> = if horizontal {
@@ -5355,7 +5852,7 @@ impl cosmic::Application for App {
                 .push(applet.text(time.clone()));
             icons.push(tip(shown.into(), format!("{} · {time}", T.screen_recording)));
         }
-        if self.prefs.pomodoro_panel && self.pomodoro.started() {
+        if self.prefs.pomodoro_panel && !self.prefs.hidden_on_panel(Section::Controls) && self.pomodoro.started() {
             let left = pomodoro::clock(self.pomodoro.remaining(Instant::now()));
             icons.push(tip(applet.text(left.clone()).into(), format!("{} · {left}", self.phase_name())));
         }
@@ -5372,7 +5869,7 @@ impl cosmic::Application for App {
             .collect();
         // Headphones with a battery: their charge, in place of the Bluetooth icon.
         let headphones = self.bt.devices.iter().filter(|d| d.connected && d.headphones).find_map(|d| d.battery);
-        match headphones.filter(|_| self.prefs.bt_battery_panel) {
+        match headphones.filter(|_| self.prefs.bt_battery_panel && !self.prefs.hidden_on_panel(Section::Status)) {
             Some(b) => {
                 let shown = widget::Row::new()
                     .spacing(4)
@@ -5397,7 +5894,7 @@ impl cosmic::Application for App {
         });
         // The network's speed: each figure in a box as wide as the widest
         // it may be, so nothing beside it moves as it changes.
-        if self.prefs.net_panel {
+        if self.prefs.net_panel && !self.prefs.hidden_on_panel(Section::System) {
             let figure = |arrow: &str, speed: f64| -> Element<'static, Message> {
                 let widest = applet.text(format!("{arrow}000M")).class(theme::Text::Color(Color::TRANSPARENT));
                 let shown = applet.text(format!("{arrow}{}", system::short_rate(speed))).wrapping(iced::widget::text::Wrapping::None);
@@ -5422,20 +5919,22 @@ impl cosmic::Application for App {
         // All of them stay where they are; only the ones on come and go, so
         // they end the first group.
         let held = if self.prefs.panel_icons == PanelIcons::All { &mut steady } else { &mut icons };
-        for tile in self.prefs.tiles.iter().filter(|t| !t.has_status_icon() && self.available(**t)) {
-            // A recording has its own dot.
-            if *tile == Tile::Record {
-                continue;
+        if !self.prefs.hidden_on_panel(Section::Controls) {
+            for tile in self.prefs.tiles.iter().filter(|t| !t.has_status_icon() && self.available(**t)) {
+                // A recording has its own dot.
+                if *tile == Tile::Record {
+                    continue;
+                }
+                let view = self.tile(*tile);
+                let shortcut = matches!(tile, Tile::Screenshot | Tile::Workspaces | Tile::ColorPicker);
+                let shade = match self.prefs.panel_icons {
+                    PanelIcons::Active if view.on => Shade::Plain,
+                    PanelIcons::All if !shortcut => if view.on { Shade::Plain } else { Shade::Faint },
+                    _ => continue,
+                };
+                let text = if view.subtitle.is_empty() { view.title.clone() } else { format!("{} · {}", view.title, view.subtitle) };
+                held.push(tip(status_icon(view.icon, size, shade), text));
             }
-            let view = self.tile(*tile);
-            let shortcut = matches!(tile, Tile::Screenshot | Tile::Workspaces | Tile::ColorPicker);
-            let shade = match self.prefs.panel_icons {
-                PanelIcons::Active if view.on => Shade::Plain,
-                PanelIcons::All if !shortcut => if view.on { Shade::Plain } else { Shade::Faint },
-                _ => continue,
-            };
-            let text = if view.subtitle.is_empty() { view.title.clone() } else { format!("{} · {}", view.title, view.subtitle) };
-            held.push(tip(status_icon(view.icon, size, shade), text));
         }
         if let Some(b) = &self.battery {
             // Just plugged in: the fill sweeps up to where it is, a bolt flashing over it.
@@ -5452,7 +5951,7 @@ impl cosmic::Application for App {
                 shown = iced::widget::stack![shown, bolt].into();
             }
             // The time left (or until full) beside it, while UPower knows it.
-            if let Some(d) = b.left.filter(|_| self.prefs.battery_time_panel) {
+            if let Some(d) = b.left.filter(|_| self.prefs.battery_time_panel && !self.prefs.hidden_on_panel(Section::Status)) {
                 let time = applet.text(hours_minutes(d));
                 shown = if horizontal {
                     widget::Row::new().spacing(4).align_y(Alignment::Center).push(shown).push(time).into()
@@ -5470,7 +5969,7 @@ impl cosmic::Application for App {
             // Only the assistant nearest a limit.
             read = read.into_iter().max_by(|a, b| a.fullest().total_cmp(&b.fullest())).into_iter().collect();
         }
-        if self.usage_wanted() && self.prefs.usage_panel && !read.is_empty() {
+        if self.usage_wanted() && self.prefs.usage_panel && !self.prefs.hidden_on_panel(Section::Usage) && !read.is_empty() {
             let meters = read.iter().fold(widget::Row::new().spacing(gap), |row, p| {
                 let severe = p.limits.iter().any(|l| l.severe);
                 let (first, second) = p.pair();
@@ -5486,7 +5985,7 @@ impl cosmic::Application for App {
             });
             readouts.push(tip(meters.into(), self.usage_summary()));
         }
-        if let Some(w) = self.weather.as_ref().filter(|_| self.prefs.weather_panel) {
+        if let Some(w) = self.weather.as_ref().filter(|_| self.prefs.weather_panel && !self.prefs.hidden_on_panel(Section::Weather)) {
             let shown = widget::Row::new()
                 .spacing(4)
                 .align_y(Alignment::Center)
@@ -5509,7 +6008,7 @@ impl cosmic::Application for App {
                 };
                 // "14:30 · 08:30 EST": the second time zone's after ours (no
                 // seconds again: they're the same).
-                let time = match &self.zone {
+                let time = match self.zone.as_ref().filter(|_| !self.prefs.hidden_on_panel(Section::Clocks)) {
                     Some(zone) => {
                         let there = self.now.with_time_zone(zone.clone());
                         format!("{time} · {} {}", i18n::clock(there.time()), there.strftime("%Z"))
@@ -5549,6 +6048,12 @@ impl cosmic::Application for App {
     }
 
     fn view_window(&self, id: window::Id) -> Element<'_, Message> {
+        if self.grid_overlay == Some(id) {
+            return self.grid_overlay_view();
+        }
+        if let Some(&stack_id) = self.widget_surfaces.get(&id) {
+            return self.desktop_stack_view(stack_id);
+        }
         if let Some((which, menu)) = self.header_menu.filter(|(_, menu)| *menu == id) {
             return self.menu_view(which, menu);
         }
@@ -5559,7 +6064,12 @@ impl cosmic::Application for App {
         let main = self.page == Page::Main;
         let width = if main { self.main_width() } else { WIDTH };
         let content = if main {
-                self.main_page()
+            // All the cards rising as one; in a side panel they come in with it.
+            let rise = match (self.prefs.entrance, layout.side()) {
+                (Entrance::Whole, None) if self.prefs.animate => (1.0 - sky::ease(self.opened.elapsed().as_secs_f32(), ENTER)) * 24.0,
+                _ => 0.0,
+            };
+            if rise > 0.1 { shift(self.main_page(), rise).into() } else { self.main_page() }
         } else {
             // Sliding in from the side it's gone to.
             let slide = if self.prefs.animate { (1.0 - sky::ease(self.paged.elapsed().as_secs_f32(), 0.25)) * 36.0 } else { 0.0 };
@@ -5582,7 +6092,7 @@ impl cosmic::Application for App {
             // One surface, outside the scrolling, so a side panel runs the
             // screen's full height.
             let surface = panel(swipe(scroll(content)).into(), width);
-            frost::pane(if layout == Layout::Side { surface.height(Length::Fill) } else { surface }).into()
+            frost::pane(if layout.side().is_some() { surface.height(Length::Fill) } else { surface }).into()
         };
         // Full screen keeps libcosmic's blur of the whole popup.
         let body: Element<'_, Message> =
@@ -5610,15 +6120,21 @@ impl cosmic::Application for App {
                     .limits(Limits::NONE.width(width).min_height(1.0).max_height(tallest))
                     .into()
             }
-            Layout::Side => {
-                let t = (self.opened.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.0);
-                let shift = (1.0 - t).powi(3) * (width + 40.0);
-                container(body)
-                    .align_right(Length::Fill)
-                    .padding(iced::Padding { left: 20.0 + shift, right: 20.0 - shift.min(20.0), top: 0.0, bottom: 0.0 })
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
+            Layout::Side | Layout::SideLeft => {
+                let t = if self.prefs.entrance == Entrance::None { 1.0 } else { (self.opened.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.0) };
+                let away = (1.0 - t).powi(3) * (width + 40.0);
+                if layout == Layout::Side {
+                    container(body)
+                        .align_right(Length::Fill)
+                        .padding(iced::Padding { left: 20.0 + away, right: 20.0 - away.min(20.0), top: 0.0, bottom: 0.0 })
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .into()
+                } else {
+                    // Padding only pushes right and down: to the left, moved where drawn.
+                    let panel = container(body).align_left(Length::Fill).padding([0, 20]).width(Length::Fill).height(Length::Fill);
+                    if away > 0.1 { moved(panel, Vector::new(-away, 0.0)).into() } else { panel.into() }
+                }
             }
             Layout::Fullscreen => {
                 let card = widget::mouse_area(container(body).max_height(self.screen.1 as f32 * 0.9)).on_press(Message::None);

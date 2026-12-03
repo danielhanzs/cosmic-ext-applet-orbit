@@ -11,14 +11,32 @@ pub struct Display {
     pub model: String,
     pub enabled: bool,
     pub scale: f32,
+    pub position: (i32, i32),
     /// The current mode: width, height, refresh in mHz.
     pub mode: Option<(u32, u32, u32)>,
+    /// Turned on its side (90° or 270°): the mode's width is its height.
+    pub rotated: bool,
     /// The display it shows the picture of, while it mirrors one.
     pub mirroring: Option<String>,
 }
 
+/// Picks the primary enabled display (origin `(0, 0)`, or the top-left-most enabled display).
+pub fn primary(displays: &[Display]) -> Option<&Display> {
+    displays
+        .iter()
+        .filter(|d| d.enabled)
+        .min_by_key(|d| (d.position != (0, 0), d.position.0, d.position.1, d.name.as_str()))
+}
+
 impl Display {
     /// A laptop's own screen, by its connector.
+    /// Its size as the desktop lays it out: the mode by the scale, turned with it.
+    pub fn logical_size(&self) -> Option<(u32, u32)> {
+        let (w, h, _) = self.mode?;
+        let by_scale = |v: u32| (v as f32 / self.scale.max(0.5)).round() as u32;
+        Some(if self.rotated { (by_scale(h), by_scale(w)) } else { (by_scale(w), by_scale(h)) })
+    }
+
     pub fn builtin(&self) -> bool {
         ["eDP", "LVDS", "DSI"].iter().any(|p| self.name.starts_with(p))
     }
@@ -73,7 +91,9 @@ fn parse(kdl: &str) -> Vec<Display> {
                 model: String::new(),
                 enabled: rest.contains("enabled=#true"),
                 scale: 1.0,
+                position: (0, 0),
                 mode: None,
+                rotated: false,
                 mirroring: None,
             });
             continue;
@@ -84,6 +104,13 @@ fn parse(kdl: &str) -> Vec<Display> {
             display.model = parts.join(" ");
         } else if let Some(from) = line.strip_prefix("mirroring ") {
             display.mirroring = Some(from.trim().trim_matches('"').to_string()).filter(|f| !f.is_empty());
+        } else if let Some(pos) = line.strip_prefix("position ") {
+            let coords: Vec<i32> = pos.split_whitespace().take(2).filter_map(|v| v.parse().ok()).collect();
+            if let [x, y] = coords[..] {
+                display.position = (x, y);
+            }
+        } else if let Some(transform) = line.strip_prefix("transform ") {
+            display.rotated = transform.contains("90") || transform.contains("270");
         } else if let Some(scale) = line.strip_prefix("scale ") {
             display.scale = scale.trim().parse().unwrap_or(1.0);
         } else if line.starts_with("mode ") && line.contains("current=#true") {
@@ -105,6 +132,7 @@ mod tests {
         let kdl = r#"output "eDP-1" enabled=#true {
   description model=""
   scale 1.25
+  transform "rotate90"
   modes {
     mode 2560 1600 165001 current=#true preferred=#true
     mode 2560 1600 60000
@@ -120,6 +148,9 @@ output "DP-3" enabled=#true {
         assert_eq!(d.len(), 2);
         assert_eq!((d[0].name.as_str(), d[0].model.as_str(), d[0].enabled, d[0].scale), ("eDP-1", "", true, 1.25));
         assert_eq!(d[0].mode, Some((2560, 1600, 165001)));
+        // On its side: the height by the scale first.
+        assert_eq!((d[0].rotated, d[0].logical_size()), (true, Some((1280, 2048))));
+        assert_eq!((d[1].rotated, d[1].logical_size()), (false, None));
         assert_eq!((d[1].model.as_str(), d[1].enabled, d[1].mode), ("Dell Inc. DELL P2416D", true, None));
         assert_eq!((d[0].mirroring.as_deref(), d[1].mirroring.as_deref()), (None, Some("eDP-1")));
     }
