@@ -17,12 +17,13 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
+# Two jobs, as deploy-pages looks the artifact up the moment it starts and
+# doesn't look twice: in the same job as the upload, a large one (the demos)
+# wasn't listed yet, and re-running that job uploaded a second one, which it
+# refuses too. Apart, the deploy starts seconds later and re-runs alone.
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Put the site together
@@ -36,5 +37,13 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
