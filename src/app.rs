@@ -4544,8 +4544,10 @@ impl cosmic::Application for App {
                     }
                 }
                 // The machine's load every two seconds, while it shows.
+                // Its demo's before the popup opens: there from the first frame.
                 let system_visible = (self.popup.is_some() && self.prefs.sections.contains(&Section::System))
-                    || (self.mode_widgets && self.prefs.is_pinned(Section::System));
+                    || (self.mode_widgets && self.prefs.is_pinned(Section::System))
+                    || demo::card() == Some(Section::System);
                 if system_visible
                     && !self.sampling
                     && self.sample.is_none_or(|s| s.at.elapsed() >= Duration::from_millis(1900))

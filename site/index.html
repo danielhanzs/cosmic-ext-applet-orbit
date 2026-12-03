@@ -155,8 +155,10 @@
   figcaption { text-align: center; color: var(--muted); font-size: 14px; margin-top: 10px; }
   .wide { margin: 28px auto 0; max-width: 820px; }
   @media (max-width: 760px) { .shots { grid-template-columns: 1fr; } .shots img { max-height: 520px; } }
-  .demo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; align-items: start; }
-  .demo-card { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+  /* The clips are as tall as their card gets, each its own height: packed
+     in columns, not a grid's rows. */
+  .demo-grid { columns: 3 300px; column-gap: 20px; }
+  .demo-card { break-inside: avoid; margin: 0 0 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
   .demo-card img { display: block; width: 100%; height: auto; border-radius: 12px; box-shadow: var(--shadow); }
   .demo-card figcaption { margin-top: 12px; text-align: left; }
   .demo-card figcaption strong { display: block; color: var(--text); font-size: 15px; }
@@ -165,8 +167,10 @@
   section { padding: 56px 0; }
   h2 { font-size: clamp(26px, 3.4vw, 34px); margin: 0 0 8px; letter-spacing: -.01em; }
   .sub { color: var(--muted); margin: 0 0 28px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  /* Packed in columns, each card as tall as its own text: in a grid's rows
+     the short ones were stretched to the longest, mostly empty. */
+  .grid { columns: 4 240px; column-gap: 16px; }
+  .card { break-inside: avoid; margin-bottom: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
   .card h3 { margin: 0 0 6px; font-size: 17px; }
   .card p { margin: 0; color: var(--muted); font-size: 15px; }
   .card .icon {
@@ -253,6 +257,7 @@
 <nav>
   <div class="wrap">
     <a class="brand" href="#top"><img src="icon.svg" width="28" height="28" alt="">Orbit</a>
+    <a class="link optional" href="#demos">Cards</a>
     <a class="link optional" href="#features">Features</a>
     <a class="link" href="#install">Install</a>
     <a class="link optional" href="#privacy">Privacy</a>
@@ -324,44 +329,36 @@
       <p class="sub">Each card on its own, doing what a click on it does.</p>
       <div class="demo-grid">
         <figure class="demo-card reveal">
-          <img src="demos/controls.webp" alt="Quick tiles & sliders: Do not disturb and keep awake switched on and off." loading="lazy">
-          <figcaption><strong>Quick tiles & sliders</strong><span>Do not disturb and keep awake switched on and off.</span></figcaption>
+          <img src="demos/calendar.webp" alt="Calendar: Unfolding to the month, turning months, a day&#x27;s events." loading="lazy">
+          <figcaption><strong>Calendar</strong><span>Unfolding to the month, turning months, a day&#x27;s events.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
-          <img src="demos/calendar.webp" alt="Calendar: Unfolding to the month, turning months, a day's events." loading="lazy">
-          <figcaption><strong>Calendar</strong><span>Unfolding to the month, turning months, a day's events.</span></figcaption>
+          <img src="demos/weather.webp" alt="Weather &amp; air quality: Unfolding to hours and days, and on to other places." loading="lazy">
+          <figcaption><strong>Weather &amp; air quality</strong><span>Unfolding to hours and days, and on to other places.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
-          <img src="demos/weather.webp" alt="Weather & air quality: Unfolding to hours and days, and on to other places." loading="lazy">
-          <figcaption><strong>Weather & air quality</strong><span>Unfolding to hours and days, and on to other places.</span></figcaption>
-        </figure>
-        <figure class="demo-card reveal">
-          <img src="demos/notifications.webp" alt="Notifications: Arriving, grouped by app, a group opened, an app's dismissed." loading="lazy">
-          <figcaption><strong>Notifications</strong><span>Arriving, grouped by app, a group opened, an app's dismissed.</span></figcaption>
-        </figure>
-        <figure class="demo-card reveal">
-          <img src="demos/island.webp" alt="Now playing: Paused, played, the next track." loading="lazy">
-          <figcaption><strong>Now playing</strong><span>Paused, played, the next track.</span></figcaption>
-        </figure>
-        <figure class="demo-card reveal">
-          <img src="demos/audio.webp" alt="Sound & mixer: Output, input and each app's own volume." loading="lazy">
-          <figcaption><strong>Sound & mixer</strong><span>Output, input and each app's own volume.</span></figcaption>
-        </figure>
-        <figure class="demo-card reveal">
-          <img src="demos/system.webp" alt="System monitor: Live processor and network curves, the busiest by CPU or RAM." loading="lazy">
-          <figcaption><strong>System monitor</strong><span>Live processor and network curves, the busiest by CPU or RAM.</span></figcaption>
+          <img src="demos/notifications.webp" alt="Notifications: Arriving, grouped by app, a group opened, an app&#x27;s dismissed." loading="lazy">
+          <figcaption><strong>Notifications</strong><span>Arriving, grouped by app, a group opened, an app&#x27;s dismissed.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
           <img src="demos/tasks.webp" alt="Tasks: A to-do added, two ticked off." loading="lazy">
           <figcaption><strong>Tasks</strong><span>A to-do added, two ticked off.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
-          <img src="demos/clocks.webp" alt="Timers & alarms: Two timers started from what's typed." loading="lazy">
-          <figcaption><strong>Timers & alarms</strong><span>Two timers started from what's typed.</span></figcaption>
+          <img src="demos/clocks.webp" alt="Timers &amp; alarms: Two timers started from what&#x27;s typed." loading="lazy">
+          <figcaption><strong>Timers &amp; alarms</strong><span>Two timers started from what&#x27;s typed.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
           <img src="demos/notes.webp" alt="Quick note: A checklist typed, its lines ticked under the note." loading="lazy">
           <figcaption><strong>Quick note</strong><span>A checklist typed, its lines ticked under the note.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/controls.webp" alt="Quick tiles &amp; sliders: Do not disturb and keep awake switched on and off." loading="lazy">
+          <figcaption><strong>Quick tiles &amp; sliders</strong><span>Do not disturb and keep awake switched on and off.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/audio.webp" alt="Sound &amp; mixer: Output, input and each app&#x27;s own volume." loading="lazy">
+          <figcaption><strong>Sound &amp; mixer</strong><span>Output, input and each app&#x27;s own volume.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
           <img src="demos/docker.webp" alt="Docker Compose: Stacks opened to their containers and folded." loading="lazy">
@@ -372,16 +369,24 @@
           <figcaption><strong>systemd services</strong><span>One searched for and pinned beside the failed.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
+          <img src="demos/system.webp" alt="System monitor: Live processor and network curves, the busiest by CPU or RAM." loading="lazy">
+          <figcaption><strong>System monitor</strong><span>Live processor and network curves, the busiest by CPU or RAM.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
           <img src="demos/usage.webp" alt="AI assistant usage: Session and weekly limits, their pace and the last day." loading="lazy">
           <figcaption><strong>AI assistant usage</strong><span>Session and weekly limits, their pace and the last day.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
-          <img src="demos/ssh.webp" alt="SSH hosts: The config's hosts, narrowed as typed." loading="lazy">
-          <figcaption><strong>SSH hosts</strong><span>The config's hosts, narrowed as typed.</span></figcaption>
+          <img src="demos/ssh.webp" alt="SSH hosts: The config&#x27;s hosts, narrowed as typed." loading="lazy">
+          <figcaption><strong>SSH hosts</strong><span>The config&#x27;s hosts, narrowed as typed.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
           <img src="demos/ports.webp" alt="Open ports: What listens, narrowed as typed." loading="lazy">
           <figcaption><strong>Open ports</strong><span>What listens, narrowed as typed.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/island.webp" alt="Now playing: Paused, played, the next track." loading="lazy">
+          <figcaption><strong>Now playing</strong><span>Paused, played, the next track.</span></figcaption>
         </figure>
         <figure class="demo-card reveal">
           <img src="demos/phone.webp" alt="Phone (KDE Connect): Battery, ring, ping and sharing." loading="lazy">

@@ -51,89 +51,66 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 </div>
 
 <!-- DEMOS:START -->
+### The cards at work
+
+Each card on its own, doing what a click on it does.
+
+<div align="center">
+<table>
+<tr>
+<td align="center" valign="top" width="50%">
+<img src="data/demos/calendar.gif" width="380" alt="Calendar: Unfolding to the month, turning months, a day&#x27;s events.">
+<br><b>Calendar</b><br><sub>Unfolding to the month, turning months, a day&#x27;s events.</sub><br><br>
+<img src="data/demos/tasks.gif" width="380" alt="Tasks: A to-do added, two ticked off.">
+<br><b>Tasks</b><br><sub>A to-do added, two ticked off.</sub><br><br>
+</td>
+<td align="center" valign="top" width="50%">
+<img src="data/demos/weather.gif" width="380" alt="Weather &amp; air quality: Unfolding to hours and days, and on to other places.">
+<br><b>Weather &amp; air quality</b><br><sub>Unfolding to hours and days, and on to other places.</sub><br><br>
+<img src="data/demos/notifications.gif" width="380" alt="Notifications: Arriving, grouped by app, a group opened, an app&#x27;s dismissed.">
+<br><b>Notifications</b><br><sub>Arriving, grouped by app, a group opened, an app&#x27;s dismissed.</sub><br><br>
+</td>
+</tr>
+</table>
 <details>
-<summary><b>The cards at work (GIF)</b></summary>
+<summary><b>12 more cards at work</b></summary>
+<br>
 
 <table>
 <tr>
-<td align="center">
-<img src="data/demos/controls.gif" width="260" alt="Quick tiles & sliders: Do not disturb and keep awake switched on and off.">
-<br><sub><b>Quick tiles & sliders</b></sub>
+<td align="center" valign="top" width="50%">
+<img src="data/demos/clocks.gif" width="380" alt="Timers &amp; alarms: Two timers started from what&#x27;s typed.">
+<br><b>Timers &amp; alarms</b><br><sub>Two timers started from what&#x27;s typed.</sub><br><br>
+<img src="data/demos/audio.gif" width="380" alt="Sound &amp; mixer: Output, input and each app&#x27;s own volume.">
+<br><b>Sound &amp; mixer</b><br><sub>Output, input and each app&#x27;s own volume.</sub><br><br>
+<img src="data/demos/services.gif" width="380" alt="systemd services: One searched for and pinned beside the failed.">
+<br><b>systemd services</b><br><sub>One searched for and pinned beside the failed.</sub><br><br>
+<img src="data/demos/usage.gif" width="380" alt="AI assistant usage: Session and weekly limits, their pace and the last day.">
+<br><b>AI assistant usage</b><br><sub>Session and weekly limits, their pace and the last day.</sub><br><br>
+<img src="data/demos/ssh.gif" width="380" alt="SSH hosts: The config&#x27;s hosts, narrowed as typed.">
+<br><b>SSH hosts</b><br><sub>The config&#x27;s hosts, narrowed as typed.</sub><br><br>
+<img src="data/demos/phone.gif" width="380" alt="Phone (KDE Connect): Battery, ring, ping and sharing.">
+<br><b>Phone (KDE Connect)</b><br><sub>Battery, ring, ping and sharing.</sub><br><br>
 </td>
-<td align="center">
-<img src="data/demos/calendar.gif" width="260" alt="Calendar: Unfolding to the month, turning months, a day's events.">
-<br><sub><b>Calendar</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/weather.gif" width="260" alt="Weather & air quality: Unfolding to hours and days, and on to other places.">
-<br><sub><b>Weather & air quality</b></sub>
-</td>
-</tr>
-<tr>
-<td align="center">
-<img src="data/demos/notifications.gif" width="260" alt="Notifications: Arriving, grouped by app, a group opened, an app's dismissed.">
-<br><sub><b>Notifications</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/island.gif" width="260" alt="Now playing: Paused, played, the next track.">
-<br><sub><b>Now playing</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/audio.gif" width="260" alt="Sound & mixer: Output, input and each app's own volume.">
-<br><sub><b>Sound & mixer</b></sub>
-</td>
-</tr>
-<tr>
-<td align="center">
-<img src="data/demos/system.gif" width="260" alt="System monitor: Live processor and network curves, the busiest by CPU or RAM.">
-<br><sub><b>System monitor</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/tasks.gif" width="260" alt="Tasks: A to-do added, two ticked off.">
-<br><sub><b>Tasks</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/clocks.gif" width="260" alt="Timers & alarms: Two timers started from what's typed.">
-<br><sub><b>Timers & alarms</b></sub>
-</td>
-</tr>
-<tr>
-<td align="center">
-<img src="data/demos/notes.gif" width="260" alt="Quick note: A checklist typed, its lines ticked under the note.">
-<br><sub><b>Quick note</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/docker.gif" width="260" alt="Docker Compose: Stacks opened to their containers and folded.">
-<br><sub><b>Docker Compose</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/services.gif" width="260" alt="systemd services: One searched for and pinned beside the failed.">
-<br><sub><b>systemd services</b></sub>
-</td>
-</tr>
-<tr>
-<td align="center">
-<img src="data/demos/usage.gif" width="260" alt="AI assistant usage: Session and weekly limits, their pace and the last day.">
-<br><sub><b>AI assistant usage</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/ssh.gif" width="260" alt="SSH hosts: The config's hosts, narrowed as typed.">
-<br><sub><b>SSH hosts</b></sub>
-</td>
-<td align="center">
-<img src="data/demos/ports.gif" width="260" alt="Open ports: What listens, narrowed as typed.">
-<br><sub><b>Open ports</b></sub>
-</td>
-</tr>
-<tr>
-<td align="center">
-<img src="data/demos/phone.gif" width="260" alt="Phone (KDE Connect): Battery, ring, ping and sharing.">
-<br><sub><b>Phone (KDE Connect)</b></sub>
+<td align="center" valign="top" width="50%">
+<img src="data/demos/notes.gif" width="380" alt="Quick note: A checklist typed, its lines ticked under the note.">
+<br><b>Quick note</b><br><sub>A checklist typed, its lines ticked under the note.</sub><br><br>
+<img src="data/demos/controls.gif" width="380" alt="Quick tiles &amp; sliders: Do not disturb and keep awake switched on and off.">
+<br><b>Quick tiles &amp; sliders</b><br><sub>Do not disturb and keep awake switched on and off.</sub><br><br>
+<img src="data/demos/docker.gif" width="380" alt="Docker Compose: Stacks opened to their containers and folded.">
+<br><b>Docker Compose</b><br><sub>Stacks opened to their containers and folded.</sub><br><br>
+<img src="data/demos/system.gif" width="380" alt="System monitor: Live processor and network curves, the busiest by CPU or RAM.">
+<br><b>System monitor</b><br><sub>Live processor and network curves, the busiest by CPU or RAM.</sub><br><br>
+<img src="data/demos/ports.gif" width="380" alt="Open ports: What listens, narrowed as typed.">
+<br><b>Open ports</b><br><sub>What listens, narrowed as typed.</sub><br><br>
+<img src="data/demos/island.gif" width="380" alt="Now playing: Paused, played, the next track.">
+<br><b>Now playing</b><br><sub>Paused, played, the next track.</sub><br><br>
 </td>
 </tr>
 </table>
 
 </details>
+</div>
 <!-- DEMOS:END -->
 
 ## Install

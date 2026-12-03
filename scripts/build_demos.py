@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -35,29 +37,32 @@ class CardSpec:
 
 
 # "demo:<card>" shows that card alone and plays a hand's moves on it (see
-# src/app/demo.rs); the captions say what the clip shows.
+# src/app/demo.rs); the captions say what the clip shows. The most telling
+# first: the README shows the first few, the rest folded away.
 CARDS: list[CardSpec] = [
-    CardSpec("controls", "Quick tiles & sliders", "Do not disturb and keep awake switched on and off.", "dropdown,islands,demo:controls"),
     CardSpec("calendar", "Calendar", "Unfolding to the month, turning months, a day's events.", "dropdown,islands,weeks,weekends,demo:calendar"),
     CardSpec("weather", "Weather & air quality", "Unfolding to hours and days, and on to other places.", "dropdown,islands,demo:weather"),
     CardSpec("notifications", "Notifications", "Arriving, grouped by app, a group opened, an app's dismissed.", "dropdown,islands,demo:notifications"),
-    CardSpec("island", "Now playing", "Paused, played, the next track.", "dropdown,islands,demo:island"),
-    CardSpec("audio", "Sound & mixer", "Output, input and each app's own volume.", "dropdown,islands,demo:audio"),
-    CardSpec("system", "System monitor", "Live processor and network curves, the busiest by CPU or RAM.", "dropdown,islands,demo:system"),
     CardSpec("tasks", "Tasks", "A to-do added, two ticked off.", "dropdown,islands,demo:tasks"),
     CardSpec("clocks", "Timers & alarms", "Two timers started from what's typed.", "dropdown,islands,demo:clocks"),
     CardSpec("notes", "Quick note", "A checklist typed, its lines ticked under the note.", "dropdown,islands,demo:notes"),
+    CardSpec("controls", "Quick tiles & sliders", "Do not disturb and keep awake switched on and off.", "dropdown,islands,demo:controls"),
+    CardSpec("audio", "Sound & mixer", "Output, input and each app's own volume.", "dropdown,islands,demo:audio"),
     CardSpec("docker", "Docker Compose", "Stacks opened to their containers and folded.", "dropdown,islands,demo:docker"),
     CardSpec("services", "systemd services", "One searched for and pinned beside the failed.", "dropdown,islands,demo:services"),
+    CardSpec("system", "System monitor", "Live processor and network curves, the busiest by CPU or RAM.", "dropdown,islands,demo:system"),
     CardSpec("usage", "AI assistant usage", "Session and weekly limits, their pace and the last day.", "dropdown,islands,history,demo:usage"),
     CardSpec("ssh", "SSH hosts", "The config's hosts, narrowed as typed.", "dropdown,islands,demo:ssh"),
     CardSpec("ports", "Open ports", "What listens, narrowed as typed.", "dropdown,islands,demo:ports"),
+    CardSpec("island", "Now playing", "Paused, played, the next track.", "dropdown,islands,demo:island"),
     CardSpec("phone", "Phone (KDE Connect)", "Battery, ring, ping and sharing.", "dropdown,islands,demo:phone"),
     CardSpec("desktop_stacks", "Desktop widget stacks", "Auto-height masonry stacks, drag & drop & overlap layers.", None),
 ]
 
 # How long a demo's clip is: its moves are over by then (the last at 5.8 s).
 CLIP_SECONDS = 7.0
+# How many clips the README shows before the rest fold away.
+README_SHOWN = 4
 # The background left around the card, in pixels.
 MARGIN = 12
 # Screenshots a second for `capture`: as many as cosmic-screenshot keeps up with.
@@ -397,20 +402,35 @@ def cmd_sync_docs(_args: argparse.Namespace) -> None:
     gifs = [c for c in CARDS if (DEMOS_DIR / f"{c.name}.gif").is_file()]
     webps = [c for c in CARDS if (DEMOS_DIR / f"{c.name}.webp").is_file()]
 
-    # README.md: collapsible 3-column GIF gallery.
+    # README.md: the clips near their own size (a card's text stays readable),
+    # each with what it shows, as a masonry: GitHub takes no CSS, so a table of
+    # one row whose two cells each stack their clips, a clip going to the
+    # shorter stack. Past the first few, folded away.
+    def tall(c: CardSpec) -> int:
+        # A GIF's size is in its header; the caption's two lines under it.
+        _, height = struct.unpack("<HH", (DEMOS_DIR / f"{c.name}.gif").read_bytes()[6:10])
+        return height + 60
+
+    def rows_of(cards: list[CardSpec]) -> list[str]:
+        stacks: list[list[CardSpec]] = [[], []]
+        for c in cards:
+            min(stacks, key=lambda stack: sum(map(tall, stack))).append(c)
+        rows = ["<table>", "<tr>"]
+        for stack in stacks:
+            rows.append('<td align="center" valign="top" width="50%">')
+            for c in stack:
+                title, caption = html.escape(c.title), html.escape(c.caption)
+                rows.append(f'<img src="data/demos/{c.name}.gif" width="380" alt="{title}: {caption}">')
+                rows.append(f"<br><b>{title}</b><br><sub>{caption}</sub><br><br>")
+            rows.append("</td>")
+        rows.extend(["</tr>", "</table>"])
+        return rows
+
     if gifs:
-        rows: list[str] = ["<details>", "<summary><b>The cards at work (GIF)</b></summary>", "", "<table>"]
-        for i in range(0, len(gifs), 3):
-            rows.append("<tr>")
-            for c in gifs[i : i + 3]:
-                rows.append(
-                    f'<td align="center">\n'
-                    f'<img src="data/demos/{c.name}.gif" width="260" alt="{c.title}: {c.caption}">\n'
-                    f"<br><sub><b>{c.title}</b></sub>\n"
-                    f"</td>"
-                )
-            rows.append("</tr>")
-        rows.extend(["</table>", "", "</details>", ""])
+        rows = ["### The cards at work", "", "Each card on its own, doing what a click on it does.", "", '<div align="center">', *rows_of(gifs[:README_SHOWN])]
+        if rest := gifs[README_SHOWN:]:
+            rows.extend(["<details>", f"<summary><b>{len(rest)} more cards at work</b></summary>", "<br>", "", *rows_of(rest), "", "</details>"])
+        rows.extend(["</div>", ""])
         readme_block = "\n".join(rows)
     else:
         readme_block = ""
@@ -420,8 +440,8 @@ def cmd_sync_docs(_args: argparse.Namespace) -> None:
     if webps:
         cards_html = "\n".join(
             f'        <figure class="demo-card reveal">\n'
-            f'          <img src="demos/{c.name}.webp" alt="{c.title}: {c.caption}" loading="lazy">\n'
-            f"          <figcaption><strong>{c.title}</strong><span>{c.caption}</span></figcaption>\n"
+            f'          <img src="demos/{c.name}.webp" alt="{html.escape(c.title)}: {html.escape(c.caption)}" loading="lazy">\n'
+            f"          <figcaption><strong>{html.escape(c.title)}</strong><span>{html.escape(c.caption)}</span></figcaption>\n"
             f"        </figure>"
             for c in webps
         )
