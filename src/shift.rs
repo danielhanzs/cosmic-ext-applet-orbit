@@ -149,3 +149,48 @@ impl<'a, Message: 'a, Theme: 'a, Renderer: renderer::Renderer + 'a> From<Shift<'
         Self::new(shift)
     }
 }
+
+/// Content's room in the layout and nothing else: not drawn, not pressed.
+/// What's being read stands in a card the size of the one before it, so
+/// the cards below don't jump up and back.
+pub struct Room<'a, Message, Theme, Renderer>(cosmic::iced::Element<'a, Message, Theme, Renderer>);
+
+pub fn room<'a, Message, Theme, Renderer>(
+    content: impl Into<cosmic::iced::Element<'a, Message, Theme, Renderer>>,
+) -> Room<'a, Message, Theme, Renderer> {
+    Room(content.into())
+}
+
+impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Room<'_, Message, Theme, Renderer> {
+    fn size(&self) -> Size<Length> {
+        self.0.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.0.as_widget().size_hint()
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        self.0.as_widget_mut().layout(tree, renderer, limits)
+    }
+
+    fn draw(&self, _: &Tree, _: &mut Renderer, _: &Theme, _: &renderer::Style, _: Layout<'_>, _: mouse::Cursor, _: &Rectangle) {}
+
+    fn tag(&self) -> tree::Tag {
+        self.0.as_widget().tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.0.as_widget().state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.0.as_widget().children()
+    }
+
+    fn diff(&mut self, tree: &mut Tree) {
+        self.0.as_widget_mut().diff(tree);
+    }
+}
+
+crate::frost::element!(Room);

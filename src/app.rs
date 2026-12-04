@@ -24,7 +24,7 @@ use crate::{
     icons,
     desktop,
     style,
-    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::{moved, shift}, swipe::{swipe, wheel}, system, tasks, widgets, workspaces,
+    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::{moved, room, shift}, swipe::{swipe, wheel}, system, tasks, widgets, workspaces,
     i18n::{self, T},
     media::{self, Media},
     notifications::{self, Notification},
@@ -566,6 +566,10 @@ pub struct App {
     weather_index: usize,
     /// The other places' weather, by `weather::key`, and when it was read.
     weather_others: HashMap<(i64, i64), (Instant, Weather)>,
+    /// The other places being read now: a spinner on the card meanwhile.
+    weather_reading: HashSet<(i64, i64)>,
+    /// The place shown before one not read yet: its card's size is kept.
+    weather_before: usize,
     /// The card last wheeled to another place: once a turn (see MonthWheel).
     weather_turned: Option<Instant>,
     /// The card last opened or closed, and when: it folds over a moment.
@@ -3501,6 +3505,8 @@ impl cosmic::Application for App {
             weather_shown: Instant::now(),
             weather_index: 0,
             weather_others: HashMap::new(),
+            weather_reading: HashSet::new(),
+            weather_before: 0,
             weather_turned: None,
             toggled: None,
             spun: None,
@@ -4875,6 +4881,9 @@ impl cosmic::Application for App {
                 }
             }
             Message::WeatherPlace(index) => {
+                if self.weather_at(self.weather_index).is_some() {
+                    self.weather_before = self.weather_index;
+                }
                 self.weather_index = index;
                 self.weather_shown = Instant::now();
                 let Some(place) = index.checked_sub(1).and_then(|i| self.prefs.weather_places.get(i)).cloned() else {
@@ -4885,10 +4894,12 @@ impl cosmic::Application for App {
                 if self.weather_others.get(&key).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30 * 60)) {
                     return Task::none();
                 }
+                self.weather_reading.insert(key);
                 let (language, fahrenheit, air) = (i18n::language(), self.units(), self.air_wanted());
                 return run(async move { Message::OtherWeather(key, weather::read(Some(place), language, fahrenheit, air).await) });
             }
             Message::OtherWeather(key, weather) => {
+                self.weather_reading.remove(&key);
                 // Not one asked for in the units as they were a moment ago.
                 let (fahrenheit, ms) = self.units();
                 if let Some(w) = weather.filter(|w| (w.fahrenheit, w.ms) == (fahrenheit, ms && !fahrenheit)) {

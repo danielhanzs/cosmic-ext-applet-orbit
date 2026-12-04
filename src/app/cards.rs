@@ -41,11 +41,10 @@ impl App {
             names = names.push(widget::container(text::caption(head)).center_x(Length::Fill));
         }
         grid = grid.push(names);
+        // Six weeks whatever the month takes (four to six): the card stays
+        // as tall from one month to the next.
         for week in 0..6 {
             let monday = start.saturating_add(jiff::Span::new().days(week * 7));
-            if week > 0 && monday.month() != first.month() {
-                break;
-            }
             let week = i18n::week_number(monday);
             // A button: the whole week's events under the month, its number
             // lit while they show.
@@ -658,15 +657,19 @@ impl App {
         if self.prefs.weather_decimals { format!("{:.1}°", (t * 10.0).round() / 10.0 + 0.0) } else { format!("{:.0}°", t.round() + 0.0) }
     }
 
+    /// The weather read for the place at `index` (0 the main one), and when.
+    pub(super) fn weather_at(&self, index: usize) -> Option<(&Weather, Option<Instant>)> {
+        let Some(other) = index.checked_sub(1) else { return self.weather.as_ref().map(|w| (w, self.weather_read)) };
+        let (at, w) = self.weather_others.get(&weather::key(self.prefs.weather_places.get(other)?))?;
+        Some((w, Some(*at)))
+    }
+
     pub(super) fn weather_view(&self) -> Element<'_, Message> {
         let count = self.prefs.weather_places.len() + 1;
         // Places removed meanwhile: the main one.
         let index = if self.weather_index < count { self.weather_index } else { 0 };
-        let Some(other) = index.checked_sub(1).map(|i| &self.prefs.weather_places[i]) else {
-            return self.weather_card(self.weather.as_ref(), self.weather_read, None, index, count);
-        };
-        let (w, read) = self.weather_others.get(&weather::key(other)).map_or((None, None), |(at, w)| (Some(w), Some(*at)));
-        self.weather_card(w, read, Some(other), index, count)
+        let (w, read) = self.weather_at(index).unzip();
+        self.weather_card(w, read.flatten(), index.checked_sub(1).map(|i| &self.prefs.weather_places[i]), index, count)
     }
 
     /// The weather card at one of `count` places; with more than one, a
@@ -689,20 +692,32 @@ impl App {
         let shown = self.openness("weather", self.prefs.weather_open);
         let Some(w) = w else {
             // Not yet read, offline, or no place found. Another place's: its name while it's read.
-            let (said, again) = match other {
-                Some(place) => (place.label(), Message::WeatherPlace(index)),
-                None => (T.weather_unavailable.to_string(), Message::CheckWeather),
+            let (said, again, reading) = match other {
+                Some(place) => (place.label(), Message::WeatherPlace(index), self.weather_reading.contains(&weather::key(place))),
+                None => (T.weather_unavailable.to_string(), Message::CheckWeather, false),
             };
-            let row = container(
-                widget::Row::new()
-                    .spacing(12)
-                    .align_y(Alignment::Center)
-                    .push(icon::from_name("weather-overcast-symbolic").size(24))
-                    .push(text::caption(said).width(Length::Fill))
-                    .push(button::icon(icon::from_name("view-refresh-symbolic")).padding(4).on_press(again)),
-            )
-            .padding(12);
-            return carousel(widget::Column::new().push(row).push_maybe(dots()).into());
+            // A spinner while it's read; read again by hand once that failed.
+            let mut row = widget::Row::new().spacing(12).align_y(Alignment::Center);
+            row = if reading && self.prefs.animate {
+                row.push(container(widget::progress_bar::indeterminate_circular().size(18.0)).center_x(Length::Fixed(24.0)))
+            } else {
+                row.push(icon::from_name("weather-overcast-symbolic").size(24))
+            };
+            row = row.push(text::caption(said).width(Length::Fill));
+            if !reading {
+                row = row.push(button::icon(icon::from_name("view-refresh-symbolic")).padding(4).on_press(again));
+            }
+            let row = container(row).padding(12);
+            // In a card the size of the one turned from, open or closed, so
+            // nothing jumps up and back while it's read.
+            let card: Element<'a, Message> = match self.weather_at(self.weather_before).filter(|_| self.weather_before != index) {
+                Some((before, read)) => iced::widget::Stack::new()
+                    .push(room(self.weather_card(Some(before), read, None, self.weather_before, 1)))
+                    .push(if shown <= 0.0 { row.center_y(Length::Fill) } else { row })
+                    .into(),
+                None => row.into(),
+            };
+            return carousel(widget::Column::new().push(card).push_maybe(dots()).into());
         };
         let wind = w.wind_unit();
         let mut line = vec![w.place.clone()];
