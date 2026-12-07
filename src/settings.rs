@@ -58,6 +58,7 @@ impl app::CosmicFlags for Flags {
 enum Page {
     Popup,
     Desktop,
+    Profiles,
     Panel,
     About,
 }
@@ -66,7 +67,8 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::Popup => T.popup,
-            Page::Desktop => "Desktop",
+            Page::Desktop => T.desktop,
+            Page::Profiles => T.profiles,
             Page::Panel => T.panel,
             Page::About => T.about,
         }
@@ -79,8 +81,12 @@ impl Page {
 pub enum Sub {
     /// A card's own settings.
     Card(Section),
-    /// The cards not on the popup, to put there.
-    AddCards,
+    /// Popup style, animations, sounds, and column widths.
+    Appearance,
+    /// User-defined script cards.
+    Scripts,
+    /// Under the weather card's: hourly/daily charts, colors, precision, animations.
+    WeatherStyle,
     /// Under the controls card's: the tiles not on it, to put there.
     AddTiles,
     /// Under the controls card's: how its tiles show they're on.
@@ -95,7 +101,9 @@ impl Sub {
     fn title(self) -> &'static str {
         match self {
             Sub::Card(section) => section_name(section),
-            Sub::AddCards => T.add_cards,
+            Sub::Appearance => T.popup_appearance,
+            Sub::Scripts => T.script_cards,
+            Sub::WeatherStyle => T.weather_charts,
             Sub::AddTiles => T.add_tiles,
             Sub::TileStyle => T.tile_style,
             Sub::YourTiles => T.your_tiles,
@@ -106,6 +114,7 @@ impl Sub {
     /// The page above: back goes to it, not to the side's.
     fn up(self) -> Option<Sub> {
         match self {
+            Sub::WeatherStyle => Some(Sub::Card(Section::Weather)),
             Sub::AddTiles | Sub::TileStyle | Sub::YourTiles | Sub::Scenes => Some(Sub::Card(Section::Controls)),
             _ => None,
         }
@@ -229,9 +238,15 @@ pub enum Message {
     Keep(Kept),
     UptimeAdd,
     UptimeRemove(usize),
-    WidgetProfileSave,
     WidgetProfileApply(String),
     WidgetProfileDelete(String),
+    PopupStarterApply(crate::profiles::StarterKind),
+    PopupLayoutSave,
+    PopupLayoutApply(String),
+    PopupLayoutDelete(String),
+    PopupLayoutRestore,
+    ProfileScopePopup(bool),
+    ProfileScopeDesktop(bool),
     /// The calendars there are, for the calendar card's page.
     Calendars(Vec<crate::calendar::Listed>),
     /// A calendar shown on the card (true) or not, by its uid.
@@ -264,6 +279,11 @@ pub enum Message {
     /// settings only; or not at all.
     ImportConfirm(bool),
     ImportCancel,
+    /// Which category tab and filter text are active in the Popup / Desktop card pickers.
+    CardCategory(CardCategory),
+    CardFilter(String),
+    DesktopCardCategory(CardCategory),
+    DesktopCardFilter(String),
     /// What's typed in the header's search field; a setting found picked,
     /// by its place in `INDEX`.
     Search(String),
@@ -395,7 +415,10 @@ pub struct Settings {
     ha_url_input: String,
     ha_token_input: String,
     ha_entities_input: String,
-    widget_profile_input: String,
+    popup_layout_input: String,
+    previous_popup_layout: Option<crate::profiles::PopupLayout>,
+    profile_save_popup: bool,
+    profile_save_desktop: bool,
     /// The calendars there are (read as the calendar's page opens).
     calendars: Vec<crate::calendar::Listed>,
     /// A scene being made or changed.
@@ -414,6 +437,11 @@ pub struct Settings {
     search: String,
     search_id: widget::Id,
     found: Vec<usize>,
+    /// Active category filter and query in the Popup and Desktop card pickers.
+    card_category: CardCategory,
+    card_filter: String,
+    desktop_card_category: CardCategory,
+    desktop_card_filter: String,
     /// What was copied last, and when: its button shows a check mark.
     copied: Option<(String, std::time::Instant)>,
     /// Whether COSMIC's bare Super key is bound to toggle Orbit (off by default).
@@ -529,9 +557,9 @@ impl Settings {
 
     /// To a card's page, by its name ("weather").
     fn open_card(&mut self, name: &str) {
-        if let Some(page) = ["desktop", "panel"]
+        if let Some(page) = ["desktop", "profiles", "panel"]
             .into_iter()
-            .zip([Page::Desktop, Page::Panel])
+            .zip([Page::Desktop, Page::Profiles, Page::Panel])
             .find_map(|(k, p)| name.eq_ignore_ascii_case(k).then_some(p))
         {
             let found = self.nav.iter().find(|id| self.nav.data::<Page>(*id) == Some(&page));
@@ -551,17 +579,140 @@ impl Settings {
         self.sub = has_settings(section).then_some(Sub::Card(section));
     }
 
-    /// The cards that are not on the popup: those to add.
-    fn hidden(&self) -> Vec<Section> {
-        Section::ALL
-            .into_iter()
-            .filter(|s| !self.prefs.sections.contains(s) && (*s != Section::Phone || self.kdeconnect))
-            .collect()
+    /// Card-centric Popup page: live active-card layout at the top, categorized
+    /// filterable card picker right below, and links to Script cards and
+    /// Appearance & behavior.
+    fn popup(&self) -> Element<'_, Message> {
+        let p = &self.prefs;
+        let layout = settings::section()
+            .title(T.cards)
+            .add(settings::item::builder(T.columns).description(T.columns_hint).control(segments(
+                vec![(1u8, "1"), (2, "2"), (3, "3")],
+                p.columns() as u8,
+                |p, v| p.columns = Some(v),
+            )))
+            .add(settings::item(T.islands, switch(p.islands, |p, on| p.islands = on)));
+        let drag_hint = if p.columns() > 1 { T.cards_drag_hint } else { T.cards_drag_hint_one };
+
+        let layout_name = match p.layout {
+            Layout::Dropdown => T.dropdown,
+            Layout::SideLeft => T.side_left,
+            Layout::Side => T.side,
+            Layout::Fullscreen => T.fullscreen,
+        };
+        let anim_name = match (p.animate, p.calm) {
+            (false, _) => T.off,
+            (true, true) => T.animations_calm,
+            (true, false) => T.animations_full,
+        };
+        let appearance_summary = format!("{layout_name} · {anim_name}");
+
+        let scripts_summary = if self.scripts.is_empty() {
+            T.script_cards_hint.to_string()
+        } else {
+            let mut names: Vec<&str> = self.scripts.iter().take(3).map(|s| s.name.as_str()).collect();
+            if self.scripts.len() > 3 {
+                names.push("…");
+            }
+            names.join(", ")
+        };
+
+        let more = settings::section()
+            .add(go_next(T.script_cards, Some(scripts_summary), "utilities-terminal-symbolic", Sub::Scripts))
+            .add(go_next(T.popup_appearance, Some(appearance_summary), "preferences-appearance-symbolic", Sub::Appearance));
+
+        settings::view_column(vec![
+            layout.into(),
+            text::caption(drag_hint).into(),
+            self.layout_preview(),
+            self.card_picker(),
+            more.into(),
+        ])
+        .into()
     }
 
-    /// How the popup opens, the cards on it and how they're laid out; the
-    /// cards to add and each card's own settings, on pages under it.
-    fn popup(&self) -> Element<'_, Message> {
+    /// Categorized, filterable picker for toggling cards directly in the Popup.
+    fn card_picker(&self) -> Element<'_, Message> {
+        let p = &self.prefs;
+        let searching = !self.card_filter.trim().is_empty();
+        let tabs: Vec<Element<'_, Message>> = [
+            (CardCategory::Everyday, T.cards_everyday),
+            (CardCategory::Focus, T.cards_focus),
+            (CardCategory::System, T.cards_system),
+            (CardCategory::All, T.cards_all),
+        ]
+        .into_iter()
+        .map(|(cat, label)| {
+            let active = !searching && self.card_category == cat;
+            let btn = if active { button::suggested(label) } else { button::standard(label) };
+            btn.on_press(Message::CardCategory(cat)).into()
+        })
+        .collect();
+        let tabs = widget::flex_row(tabs).row_spacing(6).column_spacing(6);
+        let filter = widget::search_input(T.cards_filter, self.card_filter.as_str())
+            .width(Length::Fill)
+            .on_input(Message::CardFilter)
+            .on_clear(Message::CardFilter(String::new()));
+        let controls = widget::Column::new().spacing(8).push(tabs).push(filter);
+
+        let mut section = settings::section().title(T.cards_choose).add(controls);
+        let cards = matching_cards(self.card_category, &self.card_filter, self.kdeconnect, &p.sections);
+        let scripts: Vec<&ScriptCard> = self
+            .scripts
+            .iter()
+            .filter(|sc| script_matches(sc, self.card_category, &self.card_filter))
+            .collect();
+
+        if cards.is_empty() && scripts.is_empty() {
+            section = section.add(text::caption(T.no_matches));
+            return section.into();
+        }
+
+        for card in cards {
+            let shown = p.sections.contains(&card);
+            let mut row_controls = widget::Row::new().spacing(8).align_y(Alignment::Center);
+            if has_settings(card) {
+                row_controls = row_controls.push(tip(
+                    button::icon(icon::from_name("preferences-system-symbolic"))
+                        .on_press(Message::Sub(Some(Sub::Card(card)))),
+                    T.card_settings,
+                    widget::tooltip::Position::Top,
+                ));
+            }
+            row_controls = row_controls.push(widget::toggler(shown).on_toggle(move |on| show(card, on)));
+            section = section.add(
+                settings::item::builder(section_name(card))
+                    .description(section_hint(card))
+                    .icon(icon::icon(section_icon_handle(card)).size(20))
+                    .control(row_controls),
+            );
+        }
+
+        for sc in scripts {
+            let id = sc.id;
+            let shown = p.sections.contains(&Section::Script(id));
+            let row_controls = widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(tip(
+                    button::icon(icon::from_name("edit-symbolic")).on_press(Message::EditScript(Some(id))),
+                    T.card_settings,
+                    widget::tooltip::Position::Top,
+                ))
+                .push(widget::toggler(shown).on_toggle(move |on| show(Section::Script(id), on)));
+            section = section.add(
+                settings::item::builder(sc.name.as_str())
+                    .description(sc.command.as_str())
+                    .icon(icon::from_name("utilities-terminal-symbolic").size(20))
+                    .control(row_controls),
+            );
+        }
+
+        section.into()
+    }
+
+    /// Popup style, column widths, animations, entrance, sounds, and spacing.
+    fn appearance(&self) -> Vec<Element<'_, Message>> {
         let p = &self.prefs;
         let opens = settings::section()
             .add(widget::Column::new().spacing(10).push(text::body(T.layout)).push(self.layout_cards()))
@@ -586,14 +737,8 @@ impl Settings {
                     .control(switch(p.remember_open, |p, on| p.remember_open = on)),
             )
             .add(settings::item::builder(T.dense).description(T.dense_hint).control(switch(p.dense, |p, on| p.dense = on)));
-        // What these do is in sight just below: the layout, as it would be.
-        let mut layout = settings::section()
-            .title(T.cards)
-            .add(settings::item::builder(T.columns).description(T.columns_hint).control(segments(
-                vec![(1u8, "1"), (2, "2"), (3, "3")],
-                p.columns() as u8,
-                |p, v| p.columns = Some(v),
-            )));
+
+        let mut sizing = settings::section().title(T.column_width);
         let col_count = p.columns();
         for c in 0..col_count {
             let title = if col_count == 1 {
@@ -610,35 +755,21 @@ impl Settings {
                 |p, v| p.set_column_slots(1, v),
                 |p, v| p.set_column_slots(2, v),
             ];
-            layout = layout.add(item.control(segments(
+            sizing = sizing.add(item.flex_control(segments(
                 vec![(1u8, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5")],
                 p.column_slots(c),
                 setters[c],
             )));
         }
-        layout = layout.add(settings::item(T.islands, switch(p.islands, |p, on| p.islands = on)));
-        // One column only: with more, every card has room.
-        if p.columns() == 1 {
-            layout = layout.add(
+        if col_count == 1 {
+            sizing = sizing.add(
                 settings::item::builder(T.compact_popup)
                     .description(T.compact_popup_hint)
                     .control(switch(p.compact, |p, on| p.compact = on)),
             );
         }
-        let drag_hint = if p.columns() > 1 { T.cards_drag_hint } else { T.cards_drag_hint_one };
-        let mut page = vec![opens.into(), layout.into(), text::caption(drag_hint).into(), self.layout_preview()];
-        // The hidden ones by name, the first few: what the page has to add.
-        // Always there: script cards are made on it.
-        let hidden = self.hidden();
-        let mut names: Vec<&str> = hidden.iter().take(3).map(|s| section_name(*s)).collect();
-        if hidden.len() > 3 {
-            names.push("…");
-        }
-        if names.is_empty() {
-            names.push(T.script_cards);
-        }
-        page.push(settings::section().add(go_next(T.add_cards, Some(names.join(", ")), "list-add-symbolic", Sub::AddCards)).into());
-        settings::view_column(page).into()
+
+        vec![text::caption(T.popup_appearance_hint).into(), opens.into(), sizing.into()]
     }
 
     /// The three ways the popup opens, each drawn on a little screen; what
@@ -669,6 +800,187 @@ impl Settings {
             );
         }
         row.into()
+    }
+
+    /// Unified Profiles page: built-in Popup starter layouts plus saved profiles
+    /// that store Popup layout, Desktop widget stacks, or both.
+    fn profiles(&self) -> Element<'_, Message> {
+        use crate::profiles::{self, StarterKind};
+        let p = &self.prefs;
+        let starter_name = |kind: StarterKind| match kind {
+            StarterKind::Minimal => T.popup_layout_minimal,
+            StarterKind::Everyday => T.popup_layout_everyday,
+            StarterKind::Focus => T.focus,
+            StarterKind::Dashboard => T.popup_layout_dashboard,
+        };
+        let starter_cards: Vec<Element<'_, Message>> = StarterKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let preset = profiles::starter(kind);
+                let active = profiles::matches(p, &preset);
+                let visible_cards: Vec<&str> = preset
+                    .sections
+                    .iter()
+                    .filter(|&&s| s != Section::Status)
+                    .map(|&s| section_name(s))
+                    .collect();
+                let card_list = visible_cards.join(", ");
+                let preview = if visible_cards.len() > 2 {
+                    format!("{}, {} +{}", visible_cards[0], visible_cards[1], visible_cards.len() - 2)
+                } else {
+                    card_list.clone()
+                };
+                let body = widget::Column::new()
+                    .spacing(4)
+                    .align_x(Alignment::Center)
+                    .width(Length::Fill)
+                    .push(text::body(starter_name(kind)).font(cosmic::font::bold()).align_x(iced::alignment::Horizontal::Center))
+                    .push(text::caption(preview).align_x(iced::alignment::Horizontal::Center));
+                let card = button::custom(body)
+                    .class(crate::style::style_card(active))
+                    .padding(10)
+                    .width(Length::Fixed(164.0))
+                    .on_press(Message::PopupStarterApply(kind));
+                tip(card, card_list, widget::tooltip::Position::Bottom)
+            })
+            .collect();
+        let starter_row = widget::flex_row(starter_cards).row_spacing(10).column_spacing(10);
+
+        let mut starters = settings::section()
+            .title(T.popup_layouts)
+            .add(
+                widget::Column::new()
+                    .spacing(8)
+                    .push(text::caption(T.popup_layouts_hint))
+                    .push(starter_row),
+            );
+
+        if self.previous_popup_layout.is_some() {
+            starters = starters.add(
+                widget::Row::new()
+                    .align_y(Alignment::Center)
+                    .push(widget::space().width(Length::Fill))
+                    .push(
+                        button::standard(T.popup_layout_restore)
+                            .leading_icon(icon::from_name("edit-undo-symbolic"))
+                            .on_press(Message::PopupLayoutRestore),
+                    ),
+            );
+        }
+
+        let mut saved_sec = settings::section().title(T.profiles_saved);
+        if p.popup_layouts.is_empty() && p.widget_profiles.is_empty() {
+            saved_sec = saved_sec.add(text::caption(T.profiles_empty));
+        }
+        for saved in &p.popup_layouts {
+            let apply_name = saved.name.clone();
+            let delete_name = saved.name.clone();
+            let is_active = profiles::matches(p, saved);
+            let apply_btn = if is_active {
+                button::suggested(T.profile_active)
+                    .leading_icon(icon::from_name("object-select-symbolic"))
+                    .on_press_maybe(None)
+            } else {
+                button::standard(T.profile_apply).on_press(Message::PopupLayoutApply(apply_name))
+            };
+            let scope = match (saved.has_popup, saved.desktop_stacks.is_some()) {
+                (true, true) => format!("{} + {}", T.popup, T.desktop),
+                (true, false) => T.popup.to_string(),
+                (false, true) => T.desktop.to_string(),
+                (false, false) => String::new(),
+            };
+            let mut card_names: Vec<String> = Vec::new();
+            if saved.has_popup {
+                card_names.extend(saved.sections.iter().filter(|&&s| s != Section::Status).map(|&s| self.card_name(s)));
+            }
+            if let Some(stacks) = &saved.desktop_stacks {
+                for card in stacks.iter().flat_map(|s| s.cards.iter()) {
+                    let cname = self.card_name(*card);
+                    if !card_names.contains(&cname) {
+                        card_names.push(cname);
+                    }
+                }
+            }
+            let desc = if card_names.is_empty() {
+                scope
+            } else {
+                format!("{scope} · {}", card_names.join(", "))
+            };
+            saved_sec = saved_sec.add(
+                settings::item::builder(saved.name.as_str()).description(desc).control(
+                    widget::Row::new()
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .push(apply_btn)
+                        .push(
+                            button::icon(icon::from_name("edit-delete-symbolic"))
+                                .on_press(Message::PopupLayoutDelete(delete_name)),
+                        ),
+                ),
+            );
+        }
+
+        // Legacy Desktop-only widget_profiles remain visible, applicable, and deletable here.
+        for prof in &p.widget_profiles {
+            let pname = prof.name.clone();
+            let pname_del = prof.name.clone();
+            let is_active = prof.stacks == p.desktop_stacks;
+            let apply_btn = if is_active {
+                button::suggested(T.profile_active)
+                    .leading_icon(icon::from_name("object-select-symbolic"))
+                    .on_press_maybe(None)
+            } else {
+                button::standard(T.profile_apply).on_press(Message::WidgetProfileApply(pname))
+            };
+            let cards = prof.stacks.iter().flat_map(|s| s.cards.iter()).map(|card| self.card_name(*card)).collect::<Vec<_>>().join(", ");
+            let desc = if cards.is_empty() {
+                T.desktop.to_string()
+            } else {
+                format!("{} · {cards}", T.desktop)
+            };
+            saved_sec = saved_sec.add(
+                settings::item::builder(prof.name.as_str()).description(desc).control(
+                    widget::Row::new()
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .push(apply_btn)
+                        .push(
+                            button::icon(icon::from_name("edit-delete-symbolic"))
+                                .on_press(Message::WidgetProfileDelete(pname_del)),
+                        ),
+                ),
+            );
+        }
+
+        let can_uncheck_popup = !self.profile_save_popup || self.profile_save_desktop;
+        let can_uncheck_desktop = !self.profile_save_desktop || self.profile_save_popup;
+        let scope_row = widget::Row::new()
+            .spacing(16)
+            .align_y(Alignment::Center)
+            .push(
+                widget::checkbox(self.profile_save_popup)
+                    .label(T.popup)
+                    .on_toggle_maybe(can_uncheck_popup.then_some(Message::ProfileScopePopup)),
+            )
+            .push(
+                widget::checkbox(self.profile_save_desktop)
+                    .label(T.desktop)
+                    .on_toggle_maybe(can_uncheck_desktop.then_some(Message::ProfileScopeDesktop)),
+            );
+        let ready = !self.popup_layout_input.trim().is_empty();
+        let save_row = widget::Row::new()
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .push(
+                widget::text_input(T.widget_profile_name, self.popup_layout_input.as_str())
+                    .width(Length::Fill)
+                    .on_input(|text| Message::Draft(|s| &mut s.popup_layout_input, text))
+                    .on_submit_maybe(ready.then_some(|_| Message::PopupLayoutSave)),
+            )
+            .push(button::suggested(T.widget_profile_save).on_press_maybe(ready.then_some(Message::PopupLayoutSave)));
+        saved_sec = saved_sec.add(widget::Column::new().spacing(8).push(scope_row).push(save_row));
+
+        settings::view_column(vec![starters.into(), saved_sec.into()]).into()
     }
 
     /// The ways the cards come in, each drawn: the cards, and arrows from
@@ -770,7 +1082,7 @@ impl Settings {
         row.into()
     }
 
-    /// Desktop widget stacks, auto-height masonry spacing, overlap layer, and popup/desktop splitting.
+    /// Desktop widget stacks, auto-height masonry spacing, overlap layer, and categorized card pinning.
     fn desktop(&self) -> Element<'_, Message> {
         let p = &self.prefs;
 
@@ -787,88 +1099,44 @@ impl Settings {
         };
 
         let overview = settings::section()
-            .title("Desktop Widget Stacks")
+            .title(T.desktop_stacks)
             .add(
-                settings::item::builder("Interactive Layout Editor")
-                    .description("Drag stacks to screen edges, resize widths, reorder cards, or drop a card onto empty desktop to split it into a new stack.")
-                    .control(button::suggested("Open Layout Editor").on_press(Message::OpenDesktopGrid)),
+                settings::item::builder(T.desktop_editor)
+                    .description(T.desktop_editor_hint)
+                    .control(button::suggested(T.desktop_open_editor).on_press(Message::OpenDesktopGrid)),
             )
             .add(
-                settings::item::builder("Default overlap layer")
-                    .description("Background stays behind all windows; Top floats above windows; Overlay floats above everything including fullscreen apps.")
+                settings::item::builder(T.desktop_layer)
+                    .description(T.desktop_layer_hint)
                     .flex_control(segments(
                         vec![
-                            (WidgetLayer::Bottom, "Background"),
-                            (WidgetLayer::Top, "Top"),
-                            (WidgetLayer::Overlay, "Overlay"),
+                            (WidgetLayer::Bottom, T.desktop_layer_bg),
+                            (WidgetLayer::Top, T.desktop_layer_top),
+                            (WidgetLayer::Overlay, T.desktop_layer_overlay),
                         ],
                         p.desktop_layer,
                         |p, v| p.desktop_layer = v,
                     )),
             )
             .add(
-                settings::item::builder("Card & edge spacing (px)")
-                    .description("Gap between stacked cards and minimum inset from screen edges.")
+                settings::item::builder(T.desktop_spacing)
+                    .description(T.desktop_spacing_hint)
                     .control(stepper(
-                        format!("{}px", p.desktop_gap),
+                        format!("{} px", p.desktop_gap),
                         gap_step(-2),
                         gap_step(2),
                     )),
-            )
-            .add(
-                settings::item::builder("Hide panel bar info for Desktop-only cards")
-                    .description("Hide mini indicators on the top panel for cards pinned only to the desktop. Cards shown in both Desktop and Popup still appear on the panel.")
-                    .control(switch(p.desktop_hide_panel_info, |p, on| p.set_desktop_hide_panel_info(on))),
             );
 
         let mut sections: Vec<Element<'_, Message>> = vec![overview.into()];
 
-        // Widget layout profiles (e.g. "Work", "Home")
-        let mut prof_sec = settings::section().title(T.widget_profiles);
-        for prof in &p.widget_profiles {
-            let pname = prof.name.clone();
-            let pname_del = prof.name.clone();
-            let is_active = prof.stacks == p.desktop_stacks;
-            let apply_btn = if is_active {
-                button::suggested(T.on).on_press(Message::WidgetProfileApply(pname))
-            } else {
-                button::standard(T.run).on_press(Message::WidgetProfileApply(pname))
-            };
-            prof_sec = prof_sec.add(
-                settings::item::builder(prof.name.as_str())
-                    .description(prof.stacks.iter().flat_map(|s| s.cards.iter()).map(|card| self.card_name(*card)).collect::<Vec<_>>().join(", "))
-                    .control(
-                        widget::Row::new()
-                            .spacing(6)
-                            .align_y(Alignment::Center)
-                            .push(apply_btn)
-                            .push(
-                                button::icon(icon::from_name("edit-delete-symbolic"))
-                                    .on_press(Message::WidgetProfileDelete(pname_del)),
-                            ),
-                    ),
-            );
-        }
-        prof_sec = prof_sec.add(
-            widget::Row::new()
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .push(
-                    widget::text_input(T.widget_profile_name, self.widget_profile_input.as_str())
-                        .on_input(|text| Message::Draft(|s| &mut s.widget_profile_input, text))
-                        .on_submit(|_| Message::WidgetProfileSave),
-                )
-                .push(button::standard(T.widget_profile_save).on_press(Message::WidgetProfileSave)),
-        );
-        sections.push(prof_sec.into());
-
         if p.desktop_stacks.is_empty() {
             sections.push(
                 settings::section()
-                    .title("Pinned Stacks")
+                    .title(T.desktop_pinned_stacks)
                     .add(
-                        settings::item::builder("No pinned cards yet")
-                            .description("Pin any card below to create your first auto-height stack on the desktop.")
+                        settings::item::builder(T.desktop_no_pinned)
+                            .description(T.desktop_no_pinned_hint)
                             .control(widget::space()),
                     )
                     .into(),
@@ -878,43 +1146,20 @@ impl Settings {
                 let sid = s.id;
                 let width = s.width;
                 let eff = p.stack_layer(s);
-                let layer_label = match s.layer {
-                    None => match eff {
-                        WidgetLayer::Bottom => "Layer: Default (BG)",
-                        WidgetLayer::Top => "Layer: Default (Top)",
-                        WidgetLayer::Overlay => "Layer: Default (Overlay)",
-                    },
-                    Some(WidgetLayer::Bottom) => "Layer: Background",
-                    Some(WidgetLayer::Top) => "Layer: Top",
-                    Some(WidgetLayer::Overlay) => "Layer: Overlay",
-                };
                 let (cur_scr, cur_insets) = self.monitor_info(s.output.as_deref());
-                let stack_controls = widget::Row::new()
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .push(stepper(
-                        format!("{width}px"),
-                        set(move |p| p.resize_stack(sid, width.saturating_sub(20), cur_scr, cur_insets)),
-                        set(move |p| p.resize_stack(sid, width + 20, cur_scr, cur_insets)),
-                    ))
-                    .push(button::standard(layer_label).on_press(set(move |p| {
-                        if let Some(item) = p.desktop_stacks.iter_mut().find(|x| x.id == sid) {
-                            item.layer = match item.layer {
-                                None => Some(WidgetLayer::Bottom),
-                                Some(WidgetLayer::Bottom) => Some(WidgetLayer::Top),
-                                Some(WidgetLayer::Top) => Some(WidgetLayer::Overlay),
-                                Some(WidgetLayer::Overlay) => None,
-                            };
-                        }
-                    })))
-                    .push_maybe((eff != WidgetLayer::Bottom).then(|| {
-                        button::standard(if s.click_through { "Click-through: ON" } else { "Click-through: OFF" })
-                            .on_press(set(move |p| {
-                                if let Some(item) = p.desktop_stacks.iter_mut().find(|x| x.id == sid) {
-                                    item.click_through = !item.click_through;
-                                }
-                            }))
-                    }));
+                let layer_choices: Vec<Option<WidgetLayer>> = vec![
+                    None,
+                    Some(WidgetLayer::Bottom),
+                    Some(WidgetLayer::Top),
+                    Some(WidgetLayer::Overlay),
+                ];
+                let layer_labels: Vec<&'static str> = vec![
+                    T.desktop_layer_default,
+                    T.desktop_layer_bg,
+                    T.desktop_layer_top,
+                    T.desktop_layer_overlay,
+                ];
+                let chosen_layer = layer_choices.iter().position(|c| *c == s.layer).unwrap_or(0);
 
                 let primary_name = crate::displays::primary(&self.displays).map(|d| d.name.as_str());
                 let resolved_mon = s.output.as_deref().or(primary_name);
@@ -933,7 +1178,7 @@ impl Settings {
                     && !monitor_choices.iter().any(|c| c == cur)
                 {
                     monitor_choices.push(cur.to_string());
-                    monitor_labels.push(format!("{cur} (disconnected)"));
+                    monitor_labels.push(format!("{cur} ({})", T.off));
                 }
                 let chosen_mon = resolved_mon
                     .and_then(|cur| monitor_choices.iter().position(|c| c == cur))
@@ -941,61 +1186,86 @@ impl Settings {
                 let monitor_geoms: Vec<((u32, u32), widgets::SafeInsets)> =
                     monitor_choices.iter().map(|c| self.monitor_info(Some(c.as_str()))).collect();
 
-                let mon_name = resolved_mon.unwrap_or("Primary");
                 let mut stack_sec = settings::section()
-                    .title(format!("Stack #{sid}"))
+                    .title(format!("{} #{sid}", T.desktop_stack))
                     .add(
-                        settings::item::builder("Stack appearance & overlap")
-                            .description(format!("Monitor: {mon_name} · Position ({}, {}) · Auto height", s.x, s.y))
-                            .control(stack_controls),
+                        settings::item::builder(T.desktop_width).control(stepper(
+                            format!("{width} px"),
+                            set(move |p| p.resize_stack(sid, width.saturating_sub(20), cur_scr, cur_insets)),
+                            set(move |p| p.resize_stack(sid, width + 20, cur_scr, cur_insets)),
+                        )),
                     )
+                    .add(
+                        settings::item::builder(T.desktop_layer).control(widget::dropdown(layer_labels, Some(chosen_layer), move |idx| {
+                            let chosen = layer_choices.get(idx).copied().flatten();
+                            set(move |p| {
+                                if let Some(item) = p.desktop_stacks.iter_mut().find(|x| x.id == sid) {
+                                    item.layer = chosen;
+                                }
+                            })
+                        })),
+                    )
+                    .add_maybe((eff != WidgetLayer::Bottom).then(|| {
+                        settings::item::builder(T.desktop_click_through).control(widget::toggler(s.click_through).on_toggle(move |on| {
+                            set(move |p| {
+                                if let Some(item) = p.desktop_stacks.iter_mut().find(|x| x.id == sid) {
+                                    item.click_through = on;
+                                }
+                            })
+                        }))
+                    }))
                     .add_maybe((!monitor_labels.is_empty()).then(|| {
-                        settings::item::builder("Target monitor")
-                            .description("Choose which display holds this widget stack.")
-                            .control(widget::dropdown(monitor_labels, Some(chosen_mon), move |idx| {
-                                let chosen = monitor_choices.get(idx).cloned();
-                                let (scr, insets) = monitor_geoms.get(idx).copied().unwrap_or(((1920, 1080), widgets::SafeInsets::default()));
-                                set(move |p| p.set_stack_output(sid, chosen.clone(), scr, insets))
-                            }))
+                        settings::item::builder(T.desktop_monitor).control(widget::dropdown(monitor_labels, Some(chosen_mon), move |idx| {
+                            let chosen = monitor_choices.get(idx).cloned();
+                            let (scr, insets) = monitor_geoms.get(idx).copied().unwrap_or(((1920, 1080), widgets::SafeInsets::default()));
+                            set(move |p| p.set_stack_output(sid, chosen.clone(), scr, insets))
+                        }))
                     }));
 
                 for &sec in &s.cards {
                     let title = match sec {
-                        Section::Script(id) => self.scripts.iter().find(|sc| sc.id == id).map(|sc| sc.name.as_str()).unwrap_or("Script"),
+                        Section::Script(id) => self.scripts.iter().find(|sc| sc.id == id).map(|sc| sc.name.as_str()).unwrap_or(T.script_card),
                         other => section_name(other),
                     };
-                    let controls = widget::Row::new()
-                        .spacing(8)
-                        .align_y(Alignment::Center)
+                    let mut controls = widget::Row::new().spacing(8).align_y(Alignment::Center);
+                    if let Some(open) = card_opens(sec) {
+                        controls = controls.push(tip(
+                            button::icon(icon::from_name("preferences-system-symbolic")).on_press(open),
+                            T.card_settings,
+                            widget::tooltip::Position::Top,
+                        ));
+                    }
+                    controls = controls
                         .push(tip(
                             widget::toggler(p.hidden_in_popup(sec))
-                                .label("Desktop only".to_string())
+                                .label(T.desktop_only.to_string())
                                 .on_toggle(move |_| set(move |p| p.toggle_popup_also(sec))),
-                            "Hide from click-to-open popup when pinned on desktop",
+                            T.desktop_only_hint,
                             widget::tooltip::Position::Top,
                         ))
                         .push_maybe((p.hidden_in_popup(sec) && sec.has_panel_info()).then(|| {
-                            tip(
-                                widget::toggler(!p.hidden_on_panel(sec))
-                                    .label("Panel info".to_string())
-                                    .on_toggle(move |_| set(move |p| p.toggle_desktop_panel_info(sec))),
-                                "Show this card's mini info on the panel bar while Desktop-only",
-                                widget::tooltip::Position::Top,
-                            )
+                            widget::toggler(!p.hidden_on_panel(sec))
+                                .label(T.desktop_panel_info.to_string())
+                                .on_toggle(move |_| set(move |p| p.toggle_desktop_panel_info(sec)))
                         }))
-                        .push(button::destructive("Unpin").on_press(set(move |p| p.unpin_card_from_stack(sid, sec))));
+                        .push(tip(
+                            button::icon(icon::from_name("list-remove-symbolic"))
+                                .on_press(set(move |p| p.unpin_card_from_stack(sid, sec))),
+                            T.unpin,
+                            widget::tooltip::Position::Top,
+                        ));
 
                     stack_sec = stack_sec.add(
                         settings::item::builder(title)
                             .icon(icon::icon(section_icon_handle(sec)).size(20))
-                            .control(controls),
+                            .flex_control(controls),
                     );
                 }
                 sections.push(stack_sec.into());
             }
         }
 
-        let mut add_sec = settings::section().title("Pin Cards to Desktop");
+        let mut add_sec = settings::section().title(T.desktop_pin_cards);
         let primary_name = crate::displays::primary(&self.displays).map(|d| d.name.as_str());
         let enabled_displays: Vec<&crate::displays::Display> = self.displays.iter().filter(|d| d.enabled).collect();
         let target_out = self.pin_target_output.as_deref().or(primary_name);
@@ -1014,36 +1284,90 @@ impl Settings {
                 .and_then(|t| choices.iter().position(|c| c == t))
                 .unwrap_or(0);
             add_sec = add_sec.add(
-                settings::item::builder("Pin to monitor")
-                    .description("Choose which display receives newly pinned cards below (the same card can be pinned on multiple monitors).")
-                    .control(widget::dropdown(labels, Some(selected), move |idx| {
-                        Message::SetPinTarget(choices.get(idx).cloned())
-                    })),
+                settings::item::builder(T.desktop_pin_monitor).control(widget::dropdown(labels, Some(selected), move |idx| {
+                    Message::SetPinTarget(choices.get(idx).cloned())
+                })),
             );
         }
-        let mut unpinned: Vec<Section> = Section::ALL
+
+        let searching = !self.desktop_card_filter.trim().is_empty();
+        let tabs: Vec<Element<'_, Message>> = [
+            (CardCategory::Everyday, T.cards_everyday),
+            (CardCategory::Focus, T.cards_focus),
+            (CardCategory::System, T.cards_system),
+            (CardCategory::All, T.cards_all),
+        ]
+        .into_iter()
+        .map(|(cat, label)| {
+            let active = !searching && self.desktop_card_category == cat;
+            let btn = if active { button::suggested(label) } else { button::standard(label) };
+            btn.on_press(Message::DesktopCardCategory(cat)).into()
+        })
+        .collect();
+        let tabs = widget::flex_row(tabs).row_spacing(6).column_spacing(6);
+        let filter = widget::search_input(T.cards_filter, self.desktop_card_filter.as_str())
+            .width(Length::Fill)
+            .on_input(Message::DesktopCardFilter)
+            .on_clear(Message::DesktopCardFilter(String::new()));
+        add_sec = add_sec.add(widget::Column::new().spacing(8).push(tabs).push(filter));
+
+        let unpinned: Vec<Section> = matching_desktop_cards(self.desktop_card_category, &self.desktop_card_filter, self.kdeconnect, &p.sections)
             .into_iter()
             .filter(|s| !p.is_pinned_on_resolved(*s, target_out, primary_name))
             .collect();
-        for sc in &self.scripts {
-            let s = Section::Script(sc.id);
-            if !p.is_pinned_on_resolved(s, target_out, primary_name) {
-                unpinned.push(s);
-            }
-        }
-        if unpinned.is_empty() {
-            add_sec = add_sec.add(settings::item("All available cards are pinned on this monitor", widget::space()));
+        let unpinned_scripts: Vec<&ScriptCard> = self
+            .scripts
+            .iter()
+            .filter(|sc| {
+                script_matches(sc, self.desktop_card_category, &self.desktop_card_filter)
+                    && !p.is_pinned_on_resolved(Section::Script(sc.id), target_out, primary_name)
+            })
+            .collect();
+
+        if unpinned.is_empty() && unpinned_scripts.is_empty() {
+            add_sec = add_sec.add(text::caption(if searching { T.no_matches } else { T.desktop_all_pinned }));
         } else {
             for sec in unpinned {
-                let title = match sec {
-                    Section::Script(id) => self.scripts.iter().find(|s| s.id == id).map(|s| s.name.as_str()).unwrap_or("Script"),
-                    other => section_name(other),
-                };
+                let mut row_controls = widget::Row::new().spacing(8).align_y(Alignment::Center);
+                if let Some(open) = card_opens(sec) {
+                    row_controls = row_controls.push(tip(
+                        button::icon(icon::from_name("preferences-system-symbolic")).on_press(open),
+                        T.card_settings,
+                        widget::tooltip::Position::Top,
+                    ));
+                }
+                row_controls = row_controls.push(
+                    button::standard(T.desktop_pin)
+                        .leading_icon(icon::from_name("list-add-symbolic"))
+                        .on_press(Message::PinDesktop(sec)),
+                );
                 add_sec = add_sec.add(
-                    settings::item::builder(title)
+                    settings::item::builder(section_name(sec))
                         .icon(icon::icon(section_icon_handle(sec)).size(20))
                         .description(section_hint(sec))
-                        .control(button::standard("Pin to desktop").on_press(Message::PinDesktop(sec))),
+                        .control(row_controls),
+                );
+            }
+            for sc in unpinned_scripts {
+                let sec = Section::Script(sc.id);
+                let row_controls = widget::Row::new()
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .push(tip(
+                        button::icon(icon::from_name("edit-symbolic")).on_press(Message::EditScript(Some(sc.id))),
+                        T.card_settings,
+                        widget::tooltip::Position::Top,
+                    ))
+                    .push(
+                        button::standard(T.desktop_pin)
+                            .leading_icon(icon::from_name("list-add-symbolic"))
+                            .on_press(Message::PinDesktop(sec)),
+                    );
+                add_sec = add_sec.add(
+                    settings::item::builder(sc.name.as_str())
+                        .icon(icon::from_name("utilities-terminal-symbolic").size(20))
+                        .description(sc.command.as_str())
+                        .control(row_controls),
                 );
             }
         }
@@ -1073,12 +1397,21 @@ impl Settings {
                 T.card_settings,
                 widget::tooltip::Position::Top,
             ))
-            .push(switch(p.sections.contains(&Section::Usage) && p.usage_panel, |p, on| {
+            .push(switch((p.sections.contains(&Section::Usage) || p.is_pinned(Section::Usage)) && p.usage_panel, |p, on| {
                 p.usage_panel = on;
-                if on && !p.sections.contains(&Section::Usage) {
+                if on && !p.sections.contains(&Section::Usage) && !p.is_pinned(Section::Usage) {
                     p.sections.push(Section::Usage);
                 }
             }));
+        let meeting_controls = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(tip(
+                button::icon(icon::from_name("preferences-system-symbolic")).on_press(Message::Sub(Some(Sub::Card(Section::Calendar)))),
+                T.card_settings,
+                widget::tooltip::Position::Top,
+            ))
+            .push(switch(p.meeting_panel, |p, on| p.meeting_panel = on));
         let mut alerts = settings::section()
             .title(T.panel_alerts)
             .add(
@@ -1089,12 +1422,7 @@ impl Settings {
             .add(settings::item::builder(T.wifi_dropped).description(T.wifi_dropped_hint).control(switch(
                 p.wifi_badge != WifiBadge::Off,
                 |p, on| p.wifi_badge = if on { WifiBadge::Back } else { WifiBadge::Off },
-            )))
-            .add(
-                settings::item::builder(T.meeting_notify)
-                    .description(T.meeting_notify_hint)
-                    .control(switch(p.meeting_notify, |p, on| p.meeting_notify = on)),
-            );
+            )));
         if p.wifi_badge != WifiBadge::Off {
             alerts = alerts.add(settings::item(
                 T.shown_for,
@@ -1110,29 +1438,42 @@ impl Settings {
                 ),
             ));
         }
-        let clock = settings::section()
+        alerts = alerts.add(
+            settings::item::builder(T.meeting_notify)
+                .description(T.meeting_notify_hint)
+                .control(switch(p.meeting_notify, |p, on| p.meeting_notify = on)),
+        );
+        let mut clock = settings::section()
             .title(T.clock)
-            .add(settings::item(T.clock_date, switch(p.clock_date, |p, on| p.clock_date = on)))
-            .add(settings::item(T.clock_seconds, switch(p.clock_seconds, |p, on| p.clock_seconds = on)))
-            .add(settings::item(T.calendar_week, switch(p.clock_week, |p, on| p.clock_week = on)))
-            .add(if p.clocks.is_empty() {
-                settings::item::builder(T.clock_zone).description(T.clock_zone_hint).control(widget::space())
-            } else {
-                // Named by their city, as on the Clocks card.
-                let cities = p.clocks.iter().map(|zone| zone.rsplit('/').next().unwrap_or(zone).replace('_', " "));
-                let names: Vec<String> = std::iter::once(T.off.to_string()).chain(cities).collect();
-                let zones = p.clocks.clone();
-                let chosen = p.clock_zone.as_ref().and_then(|zone| zones.iter().position(|z| z == zone)).map_or(0, |i| i + 1);
-                settings::item::builder(T.clock_zone).control(widget::dropdown(names, Some(chosen), move |i| {
-                    let zone = i.checked_sub(1).and_then(|i| zones.get(i).cloned());
-                    set(move |p| p.clock_zone = zone.clone())
-                }))
-            });
+            .add(settings::item(T.clock, switch(p.clock, |p, on| p.clock = on)));
+        if p.clock {
+            clock = clock
+                .add(settings::item(T.clock_date, switch(p.clock_date, |p, on| p.clock_date = on)))
+                .add(settings::item(T.clock_seconds, switch(p.clock_seconds, |p, on| p.clock_seconds = on)))
+                .add(settings::item(T.calendar_week, switch(p.clock_week, |p, on| p.clock_week = on)))
+                .add(if p.clocks.is_empty() {
+                    settings::item::builder(T.clock_zone).description(T.clock_zone_hint).control(tip(
+                        button::icon(icon::from_name("preferences-system-symbolic"))
+                            .on_press(Message::Sub(Some(Sub::Card(Section::Clocks)))),
+                        T.card_settings,
+                        widget::tooltip::Position::Top,
+                    ))
+                } else {
+                    // Named by their city, as on the Clocks card.
+                    let cities = p.clocks.iter().map(|zone| zone.rsplit('/').next().unwrap_or(zone).replace('_', " "));
+                    let names: Vec<String> = std::iter::once(T.off.to_string()).chain(cities).collect();
+                    let zones = p.clocks.clone();
+                    let chosen = p.clock_zone.as_ref().and_then(|zone| zones.iter().position(|z| z == zone)).map_or(0, |i| i + 1);
+                    settings::item::builder(T.clock_zone).control(widget::dropdown(names, Some(chosen), move |i| {
+                        let zone = i.checked_sub(1).and_then(|i| zones.get(i).cloned());
+                        set(move |p| p.clock_zone = zone.clone())
+                    }))
+                });
+        }
         settings::view_column(vec![
             self.panel_preview(),
             settings::section()
                 .title(T.show_on_panel)
-                .add(settings::item(T.clock, switch(p.clock, |p, on| p.clock = on)))
                 .add(settings::item(T.net_panel, switch(p.net_panel, |p, on| p.net_panel = on)))
                 .add(settings::item(T.battery_time_panel, switch(p.battery_time_panel, |p, on| p.battery_time_panel = on)))
                 .add(settings::item::builder(T.weather).description(T.weather_panel_hint).control(weather_controls))
@@ -1154,7 +1495,7 @@ impl Settings {
                 .add(
                     settings::item::builder(T.next_meeting)
                         .description(T.next_meeting_hint)
-                        .control(switch(p.meeting_panel, |p, on| p.meeting_panel = on)),
+                        .control(meeting_controls),
                 )
                 .add_maybe(p.meeting_panel.then(|| {
                     settings::item(
@@ -1163,8 +1504,8 @@ impl Settings {
                     )
                 }))
                 .add_maybe((!p.desktop_stacks.is_empty()).then(|| {
-                    settings::item::builder("Hide Desktop-only card info")
-                        .description("Hide panel bar indicators for cards pinned to Desktop only (cards in both Desktop and Popup still appear)")
+                    settings::item::builder(T.desktop_hide_panel_info)
+                        .description(T.desktop_hide_panel_info_hint)
                         .control(switch(p.desktop_hide_panel_info, |p, on| p.set_desktop_hide_panel_info(on)))
                 }))
                 .into(),
@@ -1266,7 +1607,7 @@ impl Settings {
             items.push(glyph(crate::icons::battery(64.0, false, false), false));
         }
         groups.push(std::mem::take(&mut items));
-        if p.sections.contains(&Section::Usage) && p.usage_panel && !p.hidden_on_panel(Section::Usage) {
+        if (p.sections.contains(&Section::Usage) || p.is_pinned(Section::Usage)) && p.usage_panel && !p.hidden_on_panel(Section::Usage) {
             items.push(with_text(crate::icons::meter(42.0, 18.0), "42%".into()));
         }
         if p.weather_panel && !p.hidden_on_panel(Section::Weather) {
@@ -1274,10 +1615,19 @@ impl Settings {
         }
         if p.clock {
             let now = jiff::ZonedDateTime::now();
-            let mut clock = i18n::short_date_time(now.datetime(), false);
+            let mut clock = match (p.clock_date, p.clock_seconds) {
+                (true, _) => i18n::short_date_time(now.datetime(), p.clock_seconds),
+                (false, true) => i18n::clock_seconds(now.time()),
+                (false, false) => i18n::clock(now.time()),
+            };
             // The second time zone after it, as on the panel.
-            if let Some(there) = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| now.in_tz(zone).ok()) {
+            if !p.hidden_on_panel(Section::Clocks)
+                && let Some(there) = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| now.in_tz(zone).ok())
+            {
                 clock = format!("{clock} · {} {}", i18n::clock(there.time()), there.strftime("%Z"));
+            }
+            if p.clock_week {
+                clock = format!("{}  {clock}", i18n::week(now.date()));
             }
             items.push(text::body(clock).into());
         }
@@ -1318,46 +1668,6 @@ impl Settings {
 
     /// The cards not on the popup, general and system ones apart, each with
     /// what it shows written out (no hovering to find out) and its Add.
-    fn add_cards(&self) -> Vec<Element<'_, Message>> {
-        let is_system = |s: Section| {
-            matches!(
-                s,
-                Section::System
-                    | Section::Docker
-                    | Section::Services
-                    | Section::Usage
-                    | Section::Ssh
-                    | Section::Ports
-                    | Section::Vms
-                    | Section::Tailscale
-                    | Section::Git
-                    | Section::Uptime
-                    | Section::Backups
-                    | Section::HomeAssistant
-            )
-        };
-        let hidden = self.hidden();
-        let mut sections = Vec::new();
-        for (title, system) in [(T.cards_general, false), (T.cards_system, true)] {
-            let mut group = settings::section().title(title);
-            let mut any = false;
-            for &section in hidden.iter().filter(|s| is_system(**s) == system) {
-                any = true;
-                group = group.add(
-                    settings::item::builder(section_name(section))
-                        .description(section_hint(section))
-                        .icon(icon::icon(section_icon_handle(section)).size(20))
-                        .control(button::standard(T.add).leading_icon(icon::from_name("list-add-symbolic")).on_press(show(section, true))),
-                );
-            }
-            if any {
-                sections.push(group.into());
-            }
-        }
-        sections.push(self.script_cards());
-        sections
-    }
-
     /// The user's script cards: each to change or (hidden) to add, a new
     /// one, and what their commands may print.
     fn script_cards(&self) -> Element<'_, Message> {
@@ -1369,8 +1679,7 @@ impl Settings {
                  "command": "rm -rf ~/.cache/thumbnails" } ] }"#;
         let mut section = settings::section()
             .title(T.script_cards)
-            .add(text::caption(T.script_cards_hint))
-            .add(text::caption(example).font(cosmic::font::mono()));
+            .add(text::caption(T.script_cards_hint));
         if let Some(form) = &self.script_form {
             let field = |label: &'static str, hint: &'static str, value: String, on_input: Box<dyn Fn(String) -> Message>| {
                 widget::Column::new().spacing(4).push(text::body(label)).push(widget::text_input(hint, value).on_input(on_input))
@@ -1388,6 +1697,7 @@ impl Settings {
                 .add(field(T.command, "~/bin/disk-card.sh", form.command.clone(), Box::new(|v| Message::ScriptForm(|c| &mut c.command, v))))
                 .add(field(T.script_interval, "60", form.interval_secs.to_string(), Box::new(Message::ScriptInterval)))
                 .add(buttons)
+                .add(text::caption(example).font(cosmic::font::mono()))
                 .into();
         }
         for c in &self.scripts {
@@ -1415,6 +1725,7 @@ impl Settings {
         }
         section
             .add(button::standard(T.new_script_card).leading_icon(icon::from_name("list-add-symbolic")).on_press(Message::EditScript(None)))
+            .add(text::caption(example).font(cosmic::font::mono()))
             .into()
     }
 
@@ -1552,33 +1863,44 @@ impl Settings {
         match sub {
             Sub::Card(Section::Weather) => {
                 column.push(text::caption(T.weather_hint).into());
-                column.push(scenery(self.prefs.weather_scenery, |p, v| p.weather_scenery = v));
                 column.extend(self.weather());
+            }
+            Sub::WeatherStyle => {
+                column.push(text::caption(T.weather_charts_hint).into());
+                column.extend(self.weather_style());
             }
             Sub::Card(Section::Calendar) => {
                 column.push(text::caption(T.card_calendar_hint).into());
                 column.push(
                     settings::section()
-                        .add(settings::item(
-                            T.calendar_layout,
-                            segments(vec![(false, T.month_view), (true, T.agenda)], self.prefs.calendar_agenda, |p, v| p.calendar_agenda = v),
-                        ))
+                        .add(settings::item::builder(T.calendar_layout).flex_control(segments(
+                            vec![(false, T.month_view), (true, T.agenda)],
+                            self.prefs.calendar_agenda,
+                            |p, v| p.calendar_agenda = v,
+                        )))
                         .into(),
                 );
-                column.push(
+                let view_opts = if self.prefs.calendar_agenda {
                     settings::section()
+                        .title(T.agenda)
+                        .add(settings::item::builder(T.agenda_days).flex_control(segments(
+                            vec![(7u8, "7"), (14, "14"), (30, "30")],
+                            self.prefs.agenda_days,
+                            |p, v| p.agenda_days = v,
+                        )))
+                        .add(settings::item(T.calendar_week, switch(self.prefs.calendar_week, |p, on| p.calendar_week = on)))
+                        .add(settings::item(T.calendar_year_day, switch(self.prefs.calendar_year_day, |p, on| p.calendar_year_day = on)))
+                } else {
+                    settings::section()
+                        .title(T.month_view)
                         .add(settings::item(T.calendar_week, switch(self.prefs.calendar_week, |p, on| p.calendar_week = on)))
                         .add(settings::item(T.calendar_year_day, switch(self.prefs.calendar_year_day, |p, on| p.calendar_year_day = on)))
                         .add(settings::item(T.calendar_week_column, switch(self.prefs.calendar_week_column, |p, on| p.calendar_week_column = on)))
                         .add(settings::item(T.calendar_weekends, switch(self.prefs.calendar_weekends, |p, on| p.calendar_weekends = on)))
                         .add(settings::item(T.calendar_holidays, switch(self.prefs.calendar_holidays, |p, on| p.calendar_holidays = on)))
                         .add(settings::item::builder(T.week_start).flex_control(segments(week_starts(), self.prefs.week_start, |p, v| p.week_start = v)))
-                        .add(settings::item(
-                            T.agenda_days,
-                            segments(vec![(7u8, "7"), (14, "14"), (30, "30")], self.prefs.agenda_days, |p, v| p.agenda_days = v),
-                        ))
-                        .into(),
-                );
+                };
+                column.push(view_opts.into());
                 column.push(self.calendar_list());
                 column.push(scenery(self.prefs.calendar_scenery, |p, v| p.calendar_scenery = v));
             }
@@ -1629,13 +1951,15 @@ impl Settings {
                 let add_row = widget::Row::new()
                     .spacing(6)
                     .align_y(Alignment::Center)
-                    .push(widget::text_input(T.name, self.uptime_name_input.as_str()).on_input(|text| Message::Draft(|s| &mut s.uptime_name_input, text)))
+                    .push(widget::text_input(T.name, self.uptime_name_input.as_str()).width(Length::FillPortion(1)).on_input(|text| Message::Draft(|s| &mut s.uptime_name_input, text)))
                     .push(
                         widget::text_input(T.uptime_target, self.uptime_target_input.as_str())
+                            .width(Length::FillPortion(2))
                             .on_input(|text| Message::Draft(|s| &mut s.uptime_target_input, text))
                             .on_submit(|_| Message::UptimeAdd),
                     )
-                    .push(button::suggested(T.uptime_add).on_press(Message::UptimeAdd));
+                    .push(button::suggested(T.uptime_add).on_press(Message::UptimeAdd))
+                    .wrap();
                 sec = sec.add(add_row);
                 column.push(sec.into());
             }
@@ -1670,8 +1994,27 @@ impl Settings {
                         .into(),
                 );
             }
+            Sub::Card(Section::RecentFiles) => {
+                let rf = &self.prefs.recent_files;
+                column.push(text::caption(T.card_recent_files_hint).into());
+                column.push(
+                    settings::section()
+                        .add(settings::item(T.recent_files_used, switch(rf.recently_used, |p, on| p.recent_files.recently_used = on)))
+                        .add(settings::item(T.recent_files_downloads, switch(rf.downloads, |p, on| p.recent_files.downloads = on)))
+                        .add(settings::item(T.recent_files_pictures, switch(rf.pictures, |p, on| p.recent_files.pictures = on)))
+                        .add(settings::item(T.recent_files_documents, switch(rf.documents, |p, on| p.recent_files.documents = on)))
+                        .add(settings::item(T.recent_files_desktop, switch(rf.desktop, |p, on| p.recent_files.desktop = on)))
+                        .add(settings::item::builder(T.recent_files_limit).flex_control(segments(
+                            vec![(5u8, "5"), (8, "8"), (12, "12")],
+                            rf.limit,
+                            |p, v| p.recent_files.limit = v,
+                        )))
+                        .into(),
+                );
+            }
             Sub::Card(_) => {}
-            Sub::AddCards => column.extend(self.add_cards()),
+            Sub::Appearance => column.extend(self.appearance()),
+            Sub::Scripts => column.push(self.script_cards()),
             Sub::AddTiles => column.push(self.add_tiles()),
             Sub::TileStyle => column.push(settings::section().add(self.tile_style_cards()).into()),
             Sub::YourTiles => {
@@ -2108,12 +2451,13 @@ impl Settings {
         if self.city_status.0 == more { self.city_status.1 } else { CityStatus::Idle }
     }
 
-    /// The weather card's: where, what its line says, the hours and the days.
+    /// The weather card's main settings: location, units, panel/alerts, what to show,
+    /// and a subpage link for granular chart & display options.
     fn weather(&self) -> Vec<Element<'_, Message>> {
         use crate::config::Units;
         let p = &self.prefs;
         let spinning = self.city_status(false) == CityStatus::Spinning;
-        let mut place = settings::section().title(T.city).add(searching(
+        let mut place = settings::section().title(T.weather_location).add(searching(
             widget::text_input(T.city_auto, self.city_input.as_str())
                 .on_input(Message::City)
                 .on_submit(|_| Message::CitySubmit),
@@ -2156,10 +2500,39 @@ impl Settings {
                 more = more.add(note);
             }
         }
-        let mut details = settings::section().title(T.weather_details);
+        let units = settings::section()
+            .title(T.units)
+            .add(settings::item::builder(T.units).flex_control(segments(
+                vec![(Units::Auto, T.automatic), (Units::Metric, "°C"), (Units::Imperial, "°F")],
+                p.units,
+                |p, v| p.units = v,
+            )))
+            .add(settings::item(T.wind_ms, switch(p.wind_ms, |p, on| p.wind_ms = on)));
+
+        let mut panel_alerts = settings::section()
+            .title(T.weather_alerts_section)
+            .add(settings::item(T.show_on_panel, switch(p.weather_panel, |p, on| p.weather_panel = on)))
+            .add(settings::item(T.weather_alerts, switch(p.weather_alerts, |p, on| p.weather_alerts = on)))
+            .add(settings::item(T.pollen_alerts, switch(p.pollen_alerts, |p, on| p.pollen_alerts = on)));
+        if p.pollen_alerts {
+            use crate::air::Level;
+            panel_alerts = panel_alerts.add(settings::item(
+                T.pollen_alert_from,
+                pick(vec![(Level::Moderate, T.pollen_moderate), (Level::High, T.pollen_high)], p.pollen_alert_level, |p, v| {
+                    p.pollen_alert_level = v
+                }),
+            ));
+        }
+
+        let mut show = settings::section()
+            .title(T.weather_details_section)
+            .add(settings::item(T.hourly, switch(p.weather_hourly, |p, on| p.weather_hourly = on)))
+            .add(settings::item(T.days, pick(vec![(3u8, "3"), (5, "5"), (7, "7")], p.weather_days, |p, v| p.weather_days = v)))
+            .add(settings::item(T.air_quality, switch(p.weather_air, |p, on| p.weather_air = on)))
+            .add(settings::item(T.pollen, switch(p.weather_pollen, |p, on| p.weather_pollen = on)));
         for detail in Detail::ALL {
             let on = p.weather_details.contains(&detail);
-            details = details.add(settings::item(
+            show = show.add(settings::item(
                 detail_name(detail),
                 widget::toggler(on).on_toggle(move |on| {
                     set(move |p| {
@@ -2171,10 +2544,24 @@ impl Settings {
                 }),
             ));
         }
-        let mut hours = settings::section()
-            .add(settings::item(T.hourly, switch(p.weather_hourly, |p, on| p.weather_hourly = on)));
+
+        let charts_link = settings::section().add(go_next(
+            T.weather_charts,
+            Some(T.weather_charts_hint.to_string()),
+            "preferences-appearance-symbolic",
+            Sub::WeatherStyle,
+        ));
+
+        vec![place.into(), more.into(), units.into(), panel_alerts.into(), show.into(), charts_link.into()]
+    }
+
+    /// Weather chart styles, bar metrics, colors, precision, and animations (`Sub::WeatherStyle`).
+    fn weather_style(&self) -> Vec<Element<'_, Message>> {
+        let p = &self.prefs;
+        let mut sections = Vec::new();
         if p.weather_hourly {
-            hours = hours
+            let mut hours = settings::section()
+                .title(T.hourly)
                 .add(settings::item(
                     T.hours_look,
                     pick(vec![(HourStyle::Bar, T.style_bar), (HourStyle::Strip, T.style_strip)], p.weather_style, |p, v| p.weather_style = v),
@@ -2212,21 +2599,24 @@ impl Settings {
                     ))
                     .add(settings::item(T.bar_temperatures, switch(p.weather_bar_temperatures, |p, on| p.weather_bar_temperatures = on))),
             };
+            sections.push(hours.into());
         }
-        let mut days = settings::section()
-            .add(settings::item(T.days, pick(vec![(3u8, "3"), (5, "5"), (7, "7")], p.weather_days, |p, v| p.weather_days = v)))
-            .add(settings::item(
-                T.day_measure,
-                pick(
-                    measures(&[Measure::Temperature, Measure::Chance, Measure::Amount, Measure::Wind, Measure::Uv]),
-                    p.weather_day_measure,
-                    |p, v| p.weather_day_measure = v,
-                ),
-            ));
+
+        let mut days = settings::section().title(T.days).add(settings::item(
+            T.day_measure,
+            pick(
+                measures(&[Measure::Temperature, Measure::Chance, Measure::Amount, Measure::Wind, Measure::Uv]),
+                p.weather_day_measure,
+                |p, v| p.weather_day_measure = v,
+            ),
+        ));
         if p.weather_day_measure == Measure::Temperature {
             days = days.add(settings::item(T.now_dot, switch(p.weather_now_dot, |p, on| p.weather_now_dot = on)));
         }
+        sections.push(days.into());
+
         let look = settings::section()
+            .title(T.usage_display)
             .add(settings::item(
                 T.palette,
                 pick(
@@ -2235,29 +2625,10 @@ impl Settings {
                     |p, v| p.weather_palette = v,
                 ),
             ))
-            .add(settings::item(T.decimals, switch(p.weather_decimals, |p, on| p.weather_decimals = on)))
-            .add(settings::item(T.show_on_panel, switch(p.weather_panel, |p, on| p.weather_panel = on)))
-            .add(settings::item(T.weather_alerts, switch(p.weather_alerts, |p, on| p.weather_alerts = on)));
-        let mut air = settings::section()
-            .add(settings::item(T.air_quality, switch(p.weather_air, |p, on| p.weather_air = on)))
-            .add(settings::item(T.pollen, switch(p.weather_pollen, |p, on| p.weather_pollen = on)))
-            .add(settings::item(T.pollen_alerts, switch(p.pollen_alerts, |p, on| p.pollen_alerts = on)));
-        if p.pollen_alerts {
-            use crate::air::Level;
-            air = air.add(settings::item(
-                T.pollen_alert_from,
-                pick(vec![(Level::Moderate, T.pollen_moderate), (Level::High, T.pollen_high)], p.pollen_alert_level, |p, v| {
-                    p.pollen_alert_level = v
-                }),
-            ));
-        }
-        let units = settings::section()
-            .add(settings::item(
-                T.units,
-                segments(vec![(Units::Auto, T.automatic), (Units::Metric, "°C"), (Units::Imperial, "°F")], p.units, |p, v| p.units = v),
-            ))
-            .add(settings::item(T.wind_ms, switch(p.wind_ms, |p, on| p.wind_ms = on)));
-        vec![place.into(), more.into(), units.into(), details.into(), hours.into(), days.into(), look.into(), air.into()]
+            .add(settings::item(T.decimals, switch(p.weather_decimals, |p, on| p.weather_decimals = on)));
+        sections.push(look.into());
+        sections.push(scenery(p.weather_scenery, |p, v| p.weather_scenery = v));
+        sections
     }
 
     /// The clocks card's: other places' time zones.
@@ -2299,10 +2670,12 @@ impl Settings {
         muted.into()
     }
 
-    /// The AI usage card's: visibility, Claude Code setup, and Codex detection.
+    /// The AI usage card's: visibility, display, and assistant sources.
     fn usage_settings(&self) -> Vec<Element<'_, Message>> {
         let p = &self.prefs;
-        let show = settings::section()
+        let panel_on = (p.sections.contains(&Section::Usage) || p.is_pinned(Section::Usage)) && p.usage_panel;
+        let mut visibility = settings::section()
+            .title(T.usage_visibility)
             .add(settings::item(
                 T.usage_show_card,
                 switch(p.sections.contains(&Section::Usage), |p, on| {
@@ -2314,19 +2687,27 @@ impl Settings {
             ))
             .add(settings::item(
                 T.show_on_panel,
-                switch(p.sections.contains(&Section::Usage) && p.usage_panel, |p, on| {
+                switch(panel_on, |p, on| {
                     p.usage_panel = on;
-                    if on && !p.sections.contains(&Section::Usage) {
+                    if on && !p.sections.contains(&Section::Usage) && !p.is_pinned(Section::Usage) {
                         p.sections.push(Section::Usage);
                     }
                 }),
-            ))
-            .add(settings::item(T.usage_panel_fullest, switch(p.usage_panel_fullest, |p, on| p.usage_panel_fullest = on)))
-            .add(
-                settings::item::builder(T.usage_alerts)
-                    .description(T.usage_alerts_hint)
-                    .control(switch(p.usage_alerts, |p, on| p.usage_alerts = on)),
-            )
+            ));
+        if panel_on {
+            visibility = visibility.add(settings::item(
+                T.usage_panel_fullest,
+                switch(p.usage_panel_fullest, |p, on| p.usage_panel_fullest = on),
+            ));
+        }
+        visibility = visibility.add(
+            settings::item::builder(T.usage_alerts)
+                .description(T.usage_alerts_hint)
+                .control(switch(p.usage_alerts, |p, on| p.usage_alerts = on)),
+        );
+
+        let display = settings::section()
+            .title(T.usage_display)
             .add(settings::item(T.usage_pairs, switch(p.usage_pairs, |p, on| p.usage_pairs = on)))
             .add(settings::item(T.usage_left, switch(p.usage_left, |p, on| p.usage_left = on)))
             .add(
@@ -2381,10 +2762,10 @@ impl Settings {
         }
         claude_controls = claude_controls.push(refresh()).push(shown("Claude"));
 
-        let mut sources = settings::section().add(
+        let mut sources = settings::section().title(T.usage_assistants).add(
             settings::item::builder("Claude Code")
                 .description(claude_desc)
-                .control(claude_controls),
+                .flex_control(claude_controls),
         );
         if needs_setup {
             sources = sources.add(copyable(usage::CLAUDE_SNIPPET.to_string(), self.copied.as_ref()));
@@ -2424,7 +2805,7 @@ impl Settings {
         }
         sources = sources.add(antigravity.control(controls("Antigravity")));
 
-        vec![show.into(), sources.into()]
+        vec![visibility.into(), display.into(), sources.into()]
     }
 
     /// The settings found: each by its name, the page it's on under it; a
@@ -2440,7 +2821,9 @@ impl Settings {
                 Some(Sub::Card(section)) => section_name(section),
                 // The tiles' pages: under the controls card's.
                 Some(Sub::AddTiles | Sub::TileStyle | Sub::YourTiles | Sub::Scenes) => section_name(Section::Controls),
-                Some(Sub::AddCards) => T.add_cards,
+                Some(Sub::WeatherStyle) => section_name(Section::Weather),
+                Some(Sub::Appearance) => T.popup_appearance,
+                Some(Sub::Scripts) => T.script_cards,
                 None => page.title(),
             };
             let row = settings::item::builder(label).description(place).control(icon::from_name("go-next-symbolic").size(16));
@@ -2568,6 +2951,7 @@ impl Application for Settings {
         for (page, icon_name) in [
             (Page::Popup, "view-app-grid-symbolic"),
             (Page::Desktop, "preferences-desktop-display-symbolic"),
+            (Page::Profiles, "user-bookmarks-symbolic"),
             (Page::Panel, "preferences-panel-symbolic"),
             (Page::About, "help-about-symbolic"),
         ] {
@@ -2577,6 +2961,7 @@ impl Application for Settings {
         let prefs = saved();
         // Times here (the alarms') as COSMIC's clock writes them.
         crate::i18n::set_hours(crate::config::cosmic_clock().0);
+        let has_desktop = !prefs.desktop_stacks.is_empty();
         let mut settings = Self {
             core,
             nav,
@@ -2609,6 +2994,10 @@ impl Application for Settings {
             search: String::new(),
             search_id: widget::Id::unique(),
             found: Vec::new(),
+            card_category: CardCategory::Everyday,
+            card_filter: String::new(),
+            desktop_card_category: CardCategory::Everyday,
+            desktop_card_filter: String::new(),
             copied: None,
             super_key: std::env::var_os("ORBIT_PREVIEW").is_none() && crate::shortcut::super_key_enabled(),
             super_key_failed: false,
@@ -2627,7 +3016,10 @@ impl Application for Settings {
             ha_url_input: String::new(),
             ha_token_input: String::new(),
             ha_entities_input: String::new(),
-            widget_profile_input: String::new(),
+            popup_layout_input: String::new(),
+            previous_popup_layout: None,
+            profile_save_popup: true,
+            profile_save_desktop: has_desktop,
             calendars: Vec::new(),
             scene_form: None,
             displays: Vec::new(),
@@ -2687,6 +3079,7 @@ impl Application for Settings {
         self.end_search();
         self.nav.activate(id);
         self.sub = None;
+        sync_script_form(self.sub, &mut self.script_form);
         self.drag = None;
         self.scroll_top()
     }
@@ -2697,6 +3090,7 @@ impl Application for Settings {
         if let cosmic::dbus_activation::Details::ActivateAction { action, .. } = &msg.msg {
             self.end_search();
             self.open_card(action);
+            sync_script_form(self.sub, &mut self.script_form);
             self.drag = None;
             tasks.push(self.scroll_top());
             if self.sub == Some(Sub::Card(Section::Usage)) {
@@ -2804,13 +3198,14 @@ impl Application for Settings {
                 }
             }
             Message::CancelCustom => self.custom_form = None,
-            // Opened where cards are added, from wherever.
+            // Opened on the Script cards subpage, from wherever.
             Message::EditScript(id) => {
                 self.scripts = crate::config::load_scripts();
                 self.script_form = Some(id.and_then(|id| self.scripts.iter().find(|c| c.id == id).cloned()).unwrap_or_default());
-                if self.sub != Some(Sub::AddCards) {
-                    self.sub = Some(Sub::AddCards);
+                if self.sub != Some(Sub::Scripts) {
+                    self.sub = Some(Sub::Scripts);
                     self.drag = None;
+                    return self.scroll_top();
                 }
             }
             Message::ScriptForm(field, value) => {
@@ -2845,8 +3240,9 @@ impl Application for Settings {
                         scripts.retain(|c| c.id != form.id);
                         p.sections.retain(|s| *s != Section::Script(form.id));
                         p.placement.retain(|(s, _)| *s != Section::Script(form.id));
-                        // Off the desktop too: its id may be the next script's.
+                        // Off the desktop and saved popup layouts too: its id may be the next script's.
                         p.unpin_card(Section::Script(form.id));
+                        crate::profiles::prune_script(&mut p.popup_layouts, form.id);
                     });
                 }
             }
@@ -2910,6 +3306,16 @@ impl Application for Settings {
                 }
             }
             Message::Imported(read) => self.transfer = read.err().map(Err),
+            Message::CardCategory(cat) => {
+                self.card_category = cat;
+                self.card_filter.clear();
+            }
+            Message::CardFilter(text) => self.card_filter = text,
+            Message::DesktopCardCategory(cat) => {
+                self.desktop_card_category = cat;
+                self.desktop_card_filter.clear();
+            }
+            Message::DesktopCardFilter(text) => self.desktop_card_filter = text,
             Message::Search(text) => {
                 self.found = find(&text, &INDEX);
                 self.search = text;
@@ -2925,6 +3331,7 @@ impl Application for Settings {
                 // The page under it as a click on its row opens it, with
                 // what it reads then.
                 self.sub = None;
+                sync_script_form(self.sub, &mut self.script_form);
                 self.drag = None;
                 return match sub {
                     Some(sub) => self.update(Message::Sub(Some(sub))),
@@ -2989,6 +3396,7 @@ impl Application for Settings {
             Message::Sub(sub) => {
                 if self.sub != sub {
                     self.sub = sub;
+                    sync_script_form(self.sub, &mut self.script_form);
                     self.drag = None;
                     if sub == Some(Sub::Card(Section::Usage)) {
                         return Task::batch([self.scroll_top(), self.probe_usage()]);
@@ -3201,16 +3609,63 @@ impl Application for Settings {
                     self.change_commands(|p| p.uptime_endpoints.retain(|ep| *ep != gone));
                 }
             }
-            // The desktop as saved now: the applet moves the stacks too.
-            Message::WidgetProfileSave => {
-                let name = std::mem::take(&mut self.widget_profile_input);
-                self.change(|p| p.save_widget_profile(&name));
-            }
+            // Legacy Desktop-only widget profiles (also accessible on Page::Profiles).
             Message::WidgetProfileApply(name) => {
+                crate::profiles::capture_previous_if_unsaved(&mut self.previous_popup_layout, &self.prefs, &self.prefs.popup_layouts);
                 let scripts = self.scripts.clone();
                 self.change(|p| _ = p.apply_widget_profile(&name, &scripts));
+                if !self.prefs.desktop_stacks.is_empty() {
+                    widgets::ensure_running(false);
+                }
             }
             Message::WidgetProfileDelete(name) => self.change(|p| p.widget_profiles.retain(|profile| profile.name != name)),
+            Message::PopupStarterApply(kind) => {
+                crate::profiles::capture_previous_if_unsaved(&mut self.previous_popup_layout, &self.prefs, &self.prefs.popup_layouts);
+                let preset = crate::profiles::starter(kind);
+                let scripts = self.scripts.clone();
+                self.change(|p| _ = crate::profiles::apply(p, &preset, &scripts));
+            }
+            Message::PopupLayoutSave => {
+                let name = std::mem::take(&mut self.popup_layout_input);
+                let (inc_popup, inc_desktop) = (self.profile_save_popup, self.profile_save_desktop);
+                self.change(|p| {
+                    let snap = p.clone();
+                    _ = crate::profiles::save_scoped(&mut p.popup_layouts, &snap, &name, inc_popup, inc_desktop);
+                });
+            }
+            Message::PopupLayoutApply(name) => {
+                let Some(profile) = self.prefs.popup_layouts.iter().find(|p| p.name.eq_ignore_ascii_case(&name)).cloned() else {
+                    return Task::none();
+                };
+                crate::profiles::capture_previous_if_unsaved(&mut self.previous_popup_layout, &self.prefs, &self.prefs.popup_layouts);
+                let scripts = self.scripts.clone();
+                self.change(|p| _ = crate::profiles::apply(p, &profile, &scripts));
+                if !self.prefs.desktop_stacks.is_empty() {
+                    widgets::ensure_running(false);
+                }
+            }
+            Message::PopupLayoutDelete(name) => {
+                self.change(|p| _ = crate::profiles::delete(&mut p.popup_layouts, &name));
+            }
+            Message::PopupLayoutRestore => {
+                if let Some(prev) = self.previous_popup_layout.take() {
+                    let scripts = self.scripts.clone();
+                    self.change(|p| _ = crate::profiles::apply(p, &prev, &scripts));
+                    if !self.prefs.desktop_stacks.is_empty() {
+                        widgets::ensure_running(false);
+                    }
+                }
+            }
+            Message::ProfileScopePopup(on) => {
+                if on || self.profile_save_desktop {
+                    self.profile_save_popup = on;
+                }
+            }
+            Message::ProfileScopeDesktop(on) => {
+                if on || self.profile_save_popup {
+                    self.profile_save_desktop = on;
+                }
+            }
             Message::SetupClaude => {
                 if !self.claude_setting_up {
                     self.claude_setting_up = true;
@@ -3268,13 +3723,6 @@ impl Application for Settings {
                 self.change(|p| p.pin_card_on(section, target.clone(), primary_name.as_deref(), scr, insets));
                 widgets::ensure_running(false);
             }
-        }
-        // The last card added (here or from the popup): nothing left to
-        // add, so back to the popup's page, where it now is.
-        if self.sub == Some(Sub::AddCards) && self.hidden().is_empty() {
-            self.sub = None;
-            self.drag = None;
-            return self.scroll_top();
         }
         // The same for the last tile: back to the tiles, where it now is.
         if self.sub == Some(Sub::AddTiles) && self.hidden_tiles().is_empty() {
@@ -3338,6 +3786,7 @@ impl Application for Settings {
                 let body = match page {
                     Page::Popup => self.popup(),
                     Page::Desktop => self.desktop(),
+                    Page::Profiles => self.profiles(),
                     Page::Panel => self.panel(),
                     Page::About => self.about(),
                 };
@@ -3406,22 +3855,36 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
     let card = |section| Some(Sub::Card(section));
     let (weather, calendar, usage) = (card(Section::Weather), card(Section::Calendar), card(Section::Usage));
     let mut index = vec![
+        // ---- Desktop
+        (T.desktop, Some(T.desktop_stacks), Page::Desktop, None),
+        (T.desktop_editor, Some(T.desktop_editor_hint), Page::Desktop, None),
+        (T.desktop_layer, Some(T.desktop_layer_hint), Page::Desktop, None),
+        (T.desktop_spacing, Some(T.desktop_spacing_hint), Page::Desktop, None),
+        (T.desktop_pin_cards, None, Page::Desktop, None),
+        // ---- Profiles
+        (T.profiles, Some(T.popup_layouts_hint), Page::Profiles, None),
+        (T.popup_layouts, Some(T.popup_layouts_hint), Page::Profiles, None),
+        (T.profiles_saved, None, Page::Profiles, None),
+        (T.widget_profiles, None, Page::Profiles, None),
         // ---- Popup
-        (T.layout, None, Page::Popup, None),
-        (T.animations, Some(T.animations_hint), Page::Popup, None),
-        (T.sounds, Some(T.sounds_hint), Page::Popup, None),
-        (T.entrance, None, Page::Popup, None),
-        (T.entrance_spring, None, Page::Popup, None),
-        (T.remember_open, Some(T.remember_open_hint), Page::Popup, None),
-        (T.dense, Some(T.dense_hint), Page::Popup, None),
         (T.columns, Some(T.columns_hint), Page::Popup, None),
-        (T.column_width, Some(T.column_width_hint), Page::Popup, None),
         (T.islands, None, Page::Popup, None),
-        (T.compact_popup, Some(T.compact_popup_hint), Page::Popup, None),
         (T.cards, Some(T.cards_drag_hint), Page::Popup, None),
-        // ---- Popup > Add cards
-        (T.add_cards, None, Page::Popup, Some(Sub::AddCards)),
-        (T.script_cards, Some(T.script_cards_hint), Page::Popup, Some(Sub::AddCards)),
+        (T.cards_choose, None, Page::Popup, None),
+        (T.add_cards, None, Page::Popup, None),
+        // ---- Popup > Appearance & behavior
+        (T.popup_appearance, Some(T.popup_appearance_hint), Page::Popup, Some(Sub::Appearance)),
+        (T.layout, None, Page::Popup, Some(Sub::Appearance)),
+        (T.animations, Some(T.animations_hint), Page::Popup, Some(Sub::Appearance)),
+        (T.sounds, Some(T.sounds_hint), Page::Popup, Some(Sub::Appearance)),
+        (T.entrance, None, Page::Popup, Some(Sub::Appearance)),
+        (T.entrance_spring, None, Page::Popup, Some(Sub::Appearance)),
+        (T.remember_open, Some(T.remember_open_hint), Page::Popup, Some(Sub::Appearance)),
+        (T.dense, Some(T.dense_hint), Page::Popup, Some(Sub::Appearance)),
+        (T.column_width, Some(T.column_width_hint), Page::Popup, Some(Sub::Appearance)),
+        (T.compact_popup, Some(T.compact_popup_hint), Page::Popup, Some(Sub::Appearance)),
+        // ---- Popup > Script cards
+        (T.script_cards, Some(T.script_cards_hint), Page::Popup, Some(Sub::Scripts)),
         // ---- Popup > Tiles and sliders
         (T.tile_style, None, Page::Popup, Some(Sub::TileStyle)),
         (T.tiles, Some(T.edit_hint), Page::Popup, card(Section::Controls)),
@@ -3436,9 +3899,10 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.section_usage, Some(T.usage_panel_hint), Page::Panel, None),
         (T.next_meeting, Some(T.next_meeting_hint), Page::Panel, None),
         (T.meeting_ahead, None, Page::Panel, None),
+        (T.desktop_hide_panel_info, Some(T.desktop_hide_panel_info_hint), Page::Panel, None),
         (T.clock_date, None, Page::Panel, None),
         (T.clock_seconds, None, Page::Panel, None),
-        (T.clock_zone, None, Page::Panel, None),
+        (T.clock_zone, Some(T.clock_zone_hint), Page::Panel, None),
         (T.net_panel, None, Page::Panel, None),
         (T.battery_time_panel, None, Page::Panel, None),
         (T.calendar_week, None, Page::Panel, None),
@@ -3462,25 +3926,26 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.humidity, None, Page::Popup, weather),
         (T.uv_index, None, Page::Popup, weather),
         (T.hourly, None, Page::Popup, weather),
-        (T.hours_look, None, Page::Popup, weather),
-        (T.hours, None, Page::Popup, weather),
-        (T.hour_measure, None, Page::Popup, weather),
-        (T.sun_times, None, Page::Popup, weather),
-        (T.bar_label, None, Page::Popup, weather),
-        (T.label_every, None, Page::Popup, weather),
-        (T.bar_temperatures, None, Page::Popup, weather),
         (T.days, None, Page::Popup, weather),
-        (T.day_measure, None, Page::Popup, weather),
-        (T.now_dot, None, Page::Popup, weather),
-        (T.palette, None, Page::Popup, weather),
-        (T.decimals, None, Page::Popup, weather),
         (T.show_on_panel, None, Page::Popup, weather),
         (T.weather_alerts, None, Page::Popup, weather),
         (T.air_quality, None, Page::Popup, weather),
         (T.pollen, None, Page::Popup, weather),
         (T.pollen_alerts, None, Page::Popup, weather),
         (T.pollen_alert_from, None, Page::Popup, weather),
-        (T.animations, Some(T.scenery_hint), Page::Popup, weather),
+        (T.weather_charts, Some(T.weather_charts_hint), Page::Popup, Some(Sub::WeatherStyle)),
+        (T.hours_look, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.hours, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.hour_measure, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.sun_times, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.bar_label, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.label_every, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.bar_temperatures, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.day_measure, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.now_dot, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.palette, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.decimals, None, Page::Popup, Some(Sub::WeatherStyle)),
+        (T.animations, Some(T.scenery_hint), Page::Popup, Some(Sub::WeatherStyle)),
         // ---- Calendar card
         (T.calendar_layout, None, Page::Popup, calendar),
         (T.calendar_week, None, Page::Popup, calendar),
@@ -3497,6 +3962,21 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         // ---- Controls card (its tiles: see Tiles)
         // ---- Notifications card
         (T.muted_apps, Some(T.muted_apps_hint), Page::Popup, card(Section::Notifications)),
+        // ---- Recent files card
+        (T.recent_files_used, None, Page::Popup, card(Section::RecentFiles)),
+        (T.recent_files_downloads, None, Page::Popup, card(Section::RecentFiles)),
+        (T.recent_files_pictures, None, Page::Popup, card(Section::RecentFiles)),
+        (T.recent_files_documents, None, Page::Popup, card(Section::RecentFiles)),
+        (T.recent_files_desktop, None, Page::Popup, card(Section::RecentFiles)),
+        (T.recent_files_limit, None, Page::Popup, card(Section::RecentFiles)),
+        // ---- Clipboard / Git / Uptime / Backups / Home Assistant
+        (T.clipboard_limit, None, Page::Popup, card(Section::Clipboard)),
+        (T.git_roots, None, Page::Popup, card(Section::Git)),
+        (T.uptime_endpoints, None, Page::Popup, card(Section::Uptime)),
+        (T.backups_warn_days, None, Page::Popup, card(Section::Backups)),
+        (T.backups_custom_cmd, None, Page::Popup, card(Section::Backups)),
+        (T.ha_url, None, Page::Popup, card(Section::HomeAssistant)),
+        (T.ha_entities, None, Page::Popup, card(Section::HomeAssistant)),
         // ---- Usage card
         (T.usage_show_card, None, Page::Popup, usage),
         (T.show_on_panel, None, Page::Popup, usage),
@@ -3969,7 +4449,7 @@ fn switch(on: bool, apply: fn(&mut Prefs, bool)) -> Element<'static, Message> {
 
 fn tip<'a>(
     content: impl Into<Element<'a, Message>>,
-    hint: &'static str,
+    hint: impl Into<std::borrow::Cow<'a, str>> + 'a,
     position: widget::tooltip::Position,
 ) -> Element<'a, Message> {
     widget::tooltip(content, text::caption(hint), position)
@@ -4138,6 +4618,109 @@ fn show(section: Section, on: bool) -> Message {
     })
 }
 
+/// Which group of cards is shown in the Popup card picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardCategory {
+    Everyday,
+    Focus,
+    System,
+    All,
+}
+
+/// Which category a toggleable built-in card belongs to (`Status` is always shown).
+fn card_category(section: Section) -> Option<CardCategory> {
+    match section {
+        Section::Status | Section::Script(_) => None,
+        Section::Controls
+        | Section::Calendar
+        | Section::Weather
+        | Section::Notifications
+        | Section::Island
+        | Section::Audio
+        | Section::RecentFiles
+        | Section::Clipboard
+        | Section::Windows
+        | Section::Phone => Some(CardCategory::Everyday),
+        Section::Tasks | Section::Notes | Section::Habits | Section::Clocks => Some(CardCategory::Focus),
+        Section::System
+        | Section::Usage
+        | Section::Docker
+        | Section::Services
+        | Section::Ssh
+        | Section::Ports
+        | Section::Vms
+        | Section::Tailscale
+        | Section::Git
+        | Section::Uptime
+        | Section::Backups
+        | Section::HomeAssistant => Some(CardCategory::System),
+    }
+}
+
+/// Toggleable built-in cards visible for the active category or search filter.
+/// A non-empty query searches across all categories by card name or description.
+fn matching_cards(category: CardCategory, query: &str, kdeconnect: bool, active: &[Section]) -> Vec<Section> {
+    let needle = query.trim().to_lowercase();
+    Section::ALL
+        .into_iter()
+        .filter(|&section| {
+            let Some(cat) = card_category(section) else { return false };
+            if section == Section::Phone && !kdeconnect && !active.contains(&Section::Phone) {
+                return false;
+            }
+            if needle.is_empty() {
+                category == CardCategory::All || cat == category
+            } else {
+                section_name(section).to_lowercase().contains(&needle)
+                    || section_hint(section).to_lowercase().contains(&needle)
+            }
+        })
+        .collect()
+}
+
+/// Built-in cards available to pin to the Desktop for the active category or search filter.
+/// Unlike Popup, `Section::Status` can be pinned to the Desktop and appears under Everyday / All.
+fn matching_desktop_cards(category: CardCategory, query: &str, kdeconnect: bool, active: &[Section]) -> Vec<Section> {
+    let needle = query.trim().to_lowercase();
+    Section::ALL
+        .into_iter()
+        .filter(|&section| {
+            let cat = if section == Section::Status {
+                CardCategory::Everyday
+            } else {
+                let Some(c) = card_category(section) else { return false };
+                c
+            };
+            if section == Section::Phone && !kdeconnect && !active.contains(&Section::Phone) {
+                return false;
+            }
+            if needle.is_empty() {
+                category == CardCategory::All || cat == category
+            } else {
+                section_name(section).to_lowercase().contains(&needle)
+                    || section_hint(section).to_lowercase().contains(&needle)
+            }
+        })
+        .collect()
+}
+
+/// Clears any in-progress script edit form when navigating away from `Sub::Scripts`.
+fn sync_script_form(sub: Option<Sub>, script_form: &mut Option<ScriptCard>) {
+    if sub != Some(Sub::Scripts) {
+        *script_form = None;
+    }
+}
+
+/// Whether a user script card appears for the active category or search filter.
+fn script_matches(script: &ScriptCard, category: CardCategory, query: &str) -> bool {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        matches!(category, CardCategory::System | CardCategory::All)
+    } else {
+        script.name.to_lowercase().contains(&needle) || script.command.to_lowercase().contains(&needle)
+    }
+}
+
 /// What a card shows, for one not on the popup yet.
 fn section_hint(section: Section) -> &'static str {
     match section {
@@ -4167,6 +4750,7 @@ fn section_hint(section: Section) -> &'static str {
         Section::HomeAssistant => T.card_ha_hint,
         Section::Habits => T.card_habits_hint,
         Section::Windows => T.card_windows_hint,
+        Section::RecentFiles => T.card_recent_files_hint,
         Section::Script(_) => T.script_cards_hint,
     }
 }
@@ -4188,7 +4772,14 @@ impl Settings {
 
         let mut sections: Vec<Element<'_, Message>> = Vec::new();
         if let Some(err) = &self.tailscale_error {
-            sections.push(text::caption(err.as_str()).into());
+            sections.push(
+                widget::container(text::caption(err.as_str()))
+                    .class(cosmic::theme::Container::custom(|theme| iced::widget::container::Style {
+                        text_color: Some(theme.cosmic().destructive_color().into()),
+                        ..Default::default()
+                    }))
+                    .into(),
+            );
         }
 
         // Tailscale
@@ -4209,7 +4800,7 @@ impl Settings {
             );
         sections.push(
             settings::section()
-                .title("Tailscale")
+                .title(section_name(Section::Tailscale))
                 .add(settings::item::builder(T.tailscale_hostname).flex_control(hostname_control))
                 .add(settings::item(T.tailscale_ssh, toggle(p.run_ssh, "--ssh")))
                 .add(settings::item(T.tailscale_shields_up, toggle(p.shields_up, "--shields-up")))
@@ -4291,6 +4882,7 @@ fn has_settings(section: Section) -> bool {
             | Section::Uptime
             | Section::Backups
             | Section::HomeAssistant
+            | Section::RecentFiles
     )
 }
 
@@ -4323,6 +4915,7 @@ pub(crate) fn section_icon(section: Section) -> &'static str {
         Section::HomeAssistant => "go-home-symbolic",
         Section::Habits => "emblem-ok-symbolic",
         Section::Windows => "focus-windows-symbolic",
+        Section::RecentFiles => "document-open-recent-symbolic",
         Section::Script(_) => "utilities-terminal-symbolic",
     }
 }
@@ -4481,5 +5074,119 @@ mod tests {
         assert_eq!(slot(&p, &drag(-500.0, 900.0)), Some((0, 2)));
         assert_eq!(slot(&p, &drag(900.0, -50.0)), Some((1, 0)));
         assert_eq!(slot(&p, &CardDrag { at: None, ..drag(0.0, 0.0) }), None);
+    }
+
+    #[test]
+    fn every_toggleable_section_has_a_card_category() {
+        assert_eq!(card_category(Section::Status), None);
+        let mut everyday = 0;
+        let mut focus = 0;
+        let mut system = 0;
+        for section in Section::ALL {
+            if section == Section::Status {
+                continue;
+            }
+            match card_category(section) {
+                Some(CardCategory::Everyday) => everyday += 1,
+                Some(CardCategory::Focus) => focus += 1,
+                Some(CardCategory::System) => system += 1,
+                other => panic!("unexpected category {other:?} for {section:?}"),
+            }
+        }
+        assert_eq!((everyday, focus, system), (10, 4, 12));
+    }
+
+    #[test]
+    fn matching_cards_respects_category_and_phone_visibility() {
+        let everyday_no_phone = matching_cards(CardCategory::Everyday, "", false, &[]);
+        assert!(everyday_no_phone.contains(&Section::Weather));
+        assert!(everyday_no_phone.contains(&Section::RecentFiles));
+        assert!(!everyday_no_phone.contains(&Section::Docker));
+        assert!(!everyday_no_phone.contains(&Section::Tasks));
+        assert!(!everyday_no_phone.contains(&Section::Phone));
+
+        // Whitespace-only query behaves identically to empty query.
+        assert_eq!(matching_cards(CardCategory::Everyday, "   \t ", false, &[]), everyday_no_phone);
+
+        // Phone appears if KDE Connect is installed OR if Phone is already active in prefs.
+        assert!(matching_cards(CardCategory::Everyday, "", true, &[]).contains(&Section::Phone));
+        assert!(matching_cards(CardCategory::Everyday, "", false, &[Section::Phone]).contains(&Section::Phone));
+
+        // Focus & All categories.
+        let focus = matching_cards(CardCategory::Focus, "", false, &[]);
+        assert_eq!(focus.len(), 4);
+        assert!(focus.contains(&Section::Tasks) && focus.contains(&Section::Notes));
+        assert_eq!(matching_cards(CardCategory::All, "", true, &[]).len(), 26);
+    }
+
+    #[test]
+    fn matching_cards_search_crosses_categories() {
+        let docker_name = section_name(Section::Docker).to_uppercase();
+        let found = matching_cards(CardCategory::Everyday, &docker_name, false, &[]);
+        assert!(found.contains(&Section::Docker));
+
+        // Matches description text too (case-insensitively).
+        let hint_word = section_hint(Section::Git).split_whitespace().next().unwrap_or("git");
+        let by_hint = matching_cards(CardCategory::Everyday, &hint_word.to_uppercase(), false, &[]);
+        assert!(by_hint.contains(&Section::Git));
+    }
+
+    #[test]
+    fn script_matches_rules() {
+        let sc = ScriptCard { id: 1, name: "Disk Space".into(), command: "df -h /".into(), interval_secs: 60 };
+        assert!(!script_matches(&sc, CardCategory::Everyday, ""));
+        assert!(!script_matches(&sc, CardCategory::Focus, "  "));
+        assert!(script_matches(&sc, CardCategory::System, ""));
+        assert!(script_matches(&sc, CardCategory::All, ""));
+        assert!(script_matches(&sc, CardCategory::Everyday, "disk"));
+        assert!(script_matches(&sc, CardCategory::Focus, "DF -H"));
+        assert!(!script_matches(&sc, CardCategory::All, "nonexistent"));
+    }
+
+    #[test]
+    fn popup_subpages_are_indexed() {
+        let has = |label: &str, page: Page, sub: Option<Sub>| {
+            INDEX.iter().any(|&(l, _, p, s)| l == label && p == page && s == sub)
+        };
+        assert!(has(T.popup_appearance, Page::Popup, Some(Sub::Appearance)));
+        assert!(has(T.animations, Page::Popup, Some(Sub::Appearance)));
+        assert!(has(T.column_width, Page::Popup, Some(Sub::Appearance)));
+        assert!(has(T.script_cards, Page::Popup, Some(Sub::Scripts)));
+        assert!(has(T.cards_choose, Page::Popup, None));
+        assert!(has(T.weather_charts, Page::Popup, Some(Sub::WeatherStyle)));
+        assert!(has(T.desktop, Page::Desktop, None));
+        assert!(has(T.desktop_editor, Page::Desktop, None));
+        assert!(has(T.desktop_hide_panel_info, Page::Panel, None));
+    }
+
+    #[test]
+    fn desktop_card_picker_includes_status_and_respects_kdeconnect() {
+        let everyday = matching_desktop_cards(CardCategory::Everyday, "", false, &[]);
+        assert!(everyday.contains(&Section::Status));
+        assert!(everyday.contains(&Section::Weather));
+        assert!(!everyday.contains(&Section::Phone));
+        assert!(!everyday.contains(&Section::Docker));
+        assert!(matching_desktop_cards(CardCategory::Everyday, "", true, &[]).contains(&Section::Phone));
+        assert!(matching_desktop_cards(CardCategory::Everyday, "docker", false, &[]).contains(&Section::Docker));
+        assert_eq!(matching_desktop_cards(CardCategory::All, "", true, &[]).len(), Section::ALL.len());
+    }
+
+    #[test]
+    fn leaving_scripts_subpage_clears_abandoned_script_form() {
+        let mut form = Some(ScriptCard { id: 1, name: "Disk".into(), command: "df".into(), interval_secs: 60 });
+        sync_script_form(Some(Sub::Scripts), &mut form);
+        assert!(form.is_some());
+        sync_script_form(None, &mut form);
+        assert!(form.is_none());
+    }
+
+    #[test]
+    fn spanish_locales_localize_new_popup_picker_keys() {
+        for locale in ["es-ES", "es-419", "es-MX"] {
+            let path = format!("{}/i18n/{locale}/cosmic_ext_applet_orbit.ftl", env!("CARGO_MANIFEST_DIR"));
+            let content = std::fs::read_to_string(&path).expect("read spanish locale");
+            assert!(content.contains("popup-appearance = Apariencia y comportamiento"), "{locale} missing Spanish popup-appearance");
+            assert!(content.contains("cards-choose = Elegir tarjetas"), "{locale} missing Spanish cards-choose");
+        }
     }
 }

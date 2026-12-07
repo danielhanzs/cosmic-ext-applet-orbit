@@ -163,6 +163,9 @@ impl App {
             Section::Backups => {
                 self.backups = crate::backups::preview();
             }
+            Section::RecentFiles => {
+                self.recent_files = crate::recent_files::preview();
+            }
             Section::HomeAssistant => {
                 prefs.ha_url = "http://homeassistant.local:8123".into();
                 prefs.ha_token = "demo".into();

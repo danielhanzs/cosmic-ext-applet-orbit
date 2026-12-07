@@ -38,7 +38,8 @@
     "https://orbit.dhanzs.dev/screenshots/islands.png",
     "https://orbit.dhanzs.dev/screenshots/columns.png",
     "https://orbit.dhanzs.dev/screenshots/settings.png",
-    "https://orbit.dhanzs.dev/screenshots/desktop-settings.png"
+    "https://orbit.dhanzs.dev/screenshots/desktop-settings.png",
+    "https://orbit.dhanzs.dev/screenshots/profiles-settings.png"
   ],
   "applicationCategory": "UtilitiesApplication",
   "applicationSubCategory": "Desktop applet",
@@ -60,6 +61,8 @@
     "Notification history and daily habits",
     "KDE Connect phone card and Home Assistant LAN control",
     "System monitor, Git projects, Uptime, Backups, Tailscale, Docker and AI assistant usage",
+    "Offline Recent files card for recent documents, downloads and screenshots",
+    "Unified Profiles page with built-in starter layouts and saved Popup/Desktop profiles",
     "Desktop widget stacks with named profiles, custom tiles and script cards"
   ]
 }
@@ -326,16 +329,20 @@
           <figcaption>Cards as separate islands</figcaption>
         </figure>
         <figure>
-          <img src="screenshots/settings.png" width="841" height="661" alt="Orbit's settings window: how the popup opens, its animations, and the ways its cards come in, each drawn with arrows" loading="lazy">
-          <figcaption>The settings window</figcaption>
+          <img src="screenshots/settings.png" width="834" height="654" alt="Orbit's Popup settings: live drag-and-drop columns and categorized card picker" loading="lazy">
+          <figcaption>Popup settings &amp; card picker</figcaption>
         </figure>
         <figure>
           <img src="screenshots/columns.png" width="1190" height="1413" alt="Orbit in three columns: calendar, weather, clocks and alarms, tasks, a note, the system card and AI usage" loading="lazy">
           <figcaption>Up to three columns of cards</figcaption>
         </figure>
         <figure>
-          <img src="screenshots/desktop-settings.png" width="840" height="660" alt="Orbit's desktop widget stack settings: interactive layout editor, Background/Top/Overlay layers, uniform spacing, Desktop-only split and panel bar visibility toggles" loading="lazy">
+          <img src="screenshots/desktop-settings.png" width="834" height="654" alt="Orbit's desktop widget stack settings: interactive layout editor, Background/Top/Overlay layers, spacing and categorized card pinning" loading="lazy">
           <figcaption>Desktop widget stacks</figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/profiles-settings.png" width="834" height="654" alt="Orbit's Profiles page: built-in Minimal, Everyday, Focus and Dashboard starter layouts plus saved Popup and Desktop profiles" loading="lazy">
+          <figcaption>Starter layouts &amp; saved profiles</figcaption>
         </figure>
       </div>
       <button class="prev" type="button" aria-label="Previous screenshot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -445,6 +452,10 @@
           <img src="demos/tailscale.webp" alt="Tailscale: Tailnet status, peers, exit nodes and one-click SSH." loading="lazy">
           <figcaption><strong>Tailscale</strong><span>Tailnet status, peers, exit nodes and one-click SSH.</span></figcaption>
         </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/recentfiles.webp" alt="Recent files: Offline quick shelf for recent documents, downloads and screenshots." loading="lazy">
+          <figcaption><strong>Recent files</strong><span>Offline quick shelf for recent documents, downloads and screenshots.</span></figcaption>
+        </figure>
       </div>
     </div>
   </section>
@@ -513,7 +524,12 @@
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2"/><path d="M9 12h6"/></svg></div>
           <h3>Make it yours</h3>
-          <p>Tiles that run your own commands, and cards drawn from what your scripts print. Dropdown, side panel or fullscreen, in 1–3 columns where each column can be 1–5 items wide (like 2 | 5 | 2 in fullscreen). Search the settings, and export or import them as a file.</p>
+          <p>Start from 4 built-in layout presets (Minimal, Everyday, Focus, Dashboard) or save and switch Popup and Desktop profiles without losing personal data. Pick cards by category with live drag-and-drop columns, add custom tiles and script cards, and search, export or import all settings.</p>
+        </div>
+        <div class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></div>
+          <h3>Recent files</h3>
+          <p>Optional, strictly offline shelf showing your latest downloads, screenshots, documents and recently used files from your home folders — click to open the file or its containing folder.</p>
         </div>
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></div>

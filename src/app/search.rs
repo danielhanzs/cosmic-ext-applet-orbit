@@ -150,7 +150,24 @@ impl App {
     /// "timer 10 tea", "alarm 7:30 wake", "todo Buy milk", "note Remember X",
     /// "ssh host", "docker restart web", "habit Read".
     fn quick_action(&self) -> Option<(String, &'static str, &'static str, Message)> {
-        let (cmd, rest) = self.query.trim().split_once(char::is_whitespace)?;
+        let trimmed = self.query.trim();
+        if !self.prefs.sections.contains(&Section::RecentFiles) && !self.prefs.is_pinned(Section::RecentFiles) {
+            let fq = fold(trimmed);
+            let section_fq = fold(T.section_recent_files);
+            if matches!(
+                fq.as_str(),
+                "recent" | "recent files" | "downloads" | "screenshots" | "legutobbi" | "letoltesek"
+            ) || (!section_fq.is_empty() && fq == section_fq)
+            {
+                return Some((
+                    T.recent_files_enable.to_string(),
+                    "document-open-recent-symbolic",
+                    T.section_recent_files,
+                    Message::EnableRecentFiles,
+                ));
+            }
+        }
+        let (cmd, rest) = trimmed.split_once(char::is_whitespace)?;
         let rest = rest.trim();
         if rest.is_empty() {
             return None;

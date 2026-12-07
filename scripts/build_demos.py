@@ -64,6 +64,7 @@ CARDS: list[CardSpec] = [
     CardSpec("backups", "Backups & snapshots", "Timeshift, Snapper and systemd backup status at a glance.", "dropdown,islands,demo:backups"),
     CardSpec("homeassistant", "Home Assistant", "Local lights, switches, scenes and sensors over LAN.", "dropdown,islands,demo:homeassistant"),
     CardSpec("tailscale", "Tailscale", "Tailnet status, peers, exit nodes and one-click SSH.", "dropdown,islands,demo:tailscale"),
+    CardSpec("recentfiles", "Recent files", "Offline quick shelf for recent documents, downloads and screenshots.", "dropdown,islands,demo:recentfiles"),
     CardSpec("desktop_stacks", "Desktop widget stacks", "Auto-height masonry stacks, drag & drop & overlap layers.", None),
 ]
 

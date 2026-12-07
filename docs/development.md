@@ -20,7 +20,9 @@ Rust 1.93 or newer is needed, as libcosmic asks.
 | `src/app/desktop_widgets.rs` | desktop widget stack surfaces, GPU `StackBoard` layout editor and layer reconciliation |
 | `src/app/pages.rs` | the pages behind the tiles' arrows, the password prompt |
 | `src/app/search.rs` | popup search, accented folding, and settings hits |
-| `src/settings.rs` | the settings window: its pages, tiles, cards, desktop widgets, scenes and export/import |
+| `src/settings.rs` | the settings window: its pages, categorized card picker, profiles, desktop widgets, scenes and export/import |
+| `src/profiles.rs` | built-in starter layouts and saved Popup/Desktop profiles |
+| `src/recent_files.rs` | strictly offline recent user files scanner (XDG user dirs and `recently-used.xbel`) |
 | `src/widgets.rs` | `--widgets` desktop daemon entrypoint, D-Bus IPC, COSMIC panel/dock safe insets and edge snapping |
 | `src/calc.rs` | inline calculator, base conversion, and unit converter in popup search |
 | `src/autoscene.rs` | automatic scene trigger evaluation (time, camera, meetings, battery, Wi-Fi) |

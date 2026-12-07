@@ -134,5 +134,7 @@ pub fn run() {
                 Ok(layouts.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", "))
             },
         );
+        let prefs = crate::config::Prefs::load_shared();
+        line("Recent files", crate::recent_files::check_status(&prefs.recent_files).await);
     });
 }

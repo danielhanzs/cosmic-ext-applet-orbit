@@ -446,6 +446,10 @@ pub struct App {
     uptime_statuses: Vec<crate::uptime::Status>,
     /// Local backup & snapshot sources.
     backups: Vec<crate::backups::Source>,
+    /// Offline Recent Files card items, in-flight guard, and last scan time.
+    recent_files: Vec<crate::recent_files::RecentFile>,
+    recent_files_scanning: bool,
+    recent_files_at: Option<Instant>,
     /// Local Home Assistant entities & last error.
     ha_entities: Vec<crate::homeassistant::Entity>,
     ha_error: Option<String>,
@@ -877,6 +881,11 @@ pub enum Message {
     UptimeRefresh,
     Backups(Vec<crate::backups::Source>),
     BackupsRefresh,
+    RecentFiles(Vec<crate::recent_files::RecentFile>),
+    RecentFilesRefresh,
+    RecentFileOpen(String),
+    RecentFileFolder(String),
+    EnableRecentFiles,
     HaEntities(Result<Vec<crate::homeassistant::Entity>, String>),
     HaRefresh,
     HaToggle(String),
@@ -1871,6 +1880,19 @@ impl App {
         run(async move { Message::Backups(if private() { Vec::new() } else { crate::backups::scan(command).await }) })
     }
 
+    fn read_recent_files(&mut self) -> app::Task<Message> {
+        if private() {
+            return run(async { Message::RecentFiles(crate::recent_files::preview()) });
+        }
+        if self.recent_files_scanning {
+            return Task::none();
+        }
+        self.recent_files_scanning = true;
+        self.recent_files_at = Some(Instant::now());
+        let prefs = self.prefs.recent_files.clone();
+        run(async move { Message::RecentFiles(crate::recent_files::scan(prefs).await) })
+    }
+
     fn read_shown(&mut self) -> Vec<app::Task<Message>> {
         let (sections, tiles) = (self.prefs.sections.clone(), self.prefs.tiles.clone());
         let desktop_stacks = self.prefs.desktop_stacks.clone();
@@ -1943,6 +1965,9 @@ impl App {
         }
         if shows(Section::Windows) {
             self.capture_windows(false);
+        }
+        if shows(Section::RecentFiles) {
+            tasks.push(self.read_recent_files());
         }
         // Not in a preview: its search finds none of the user's apps. Again
         // now and then: one installed since is found without a restart.
@@ -2235,6 +2260,7 @@ impl App {
     }
 
     fn sliders(&self) -> Element<'_, Message> {
+        let has_arrow = !self.prefs.sections.contains(&Section::Audio);
         let line = |name: &'static str, mute: Option<Message>, slider: Element<'static, Message>, level: f32, page: Option<Page>| {
             let mut row = widget::Row::new()
                 .spacing(8)
@@ -2256,6 +2282,8 @@ impl App {
                 .push(percent(level));
             if let Some(page) = page {
                 row = row.push(button::icon(icon::from_name("go-next-symbolic")).padding(6).on_press(Message::Page(page)));
+            } else if has_arrow {
+                row = row.push(widget::space().width(Length::Fixed(28.0)));
             }
             row
         };
@@ -2273,13 +2301,22 @@ impl App {
             let slider = wheeled(slider.into(), level, 0.05, 0.02, Message::SetBrightness);
             column = column.push(line(brightness_icon(level), None, slider, level, None));
         }
+        let multi_monitors = self.monitors.len() > 1;
         for m in &self.monitors {
             let level = m.level as f32 / m.max as f32;
             let display = m.bus;
             let slider = widget::slider(0.0..=1.0, level, move |v| Message::MonitorLevel(display, v)).step(0.01_f32).on_release(Message::Released);
             let slider = wheeled(slider.into(), level, 0.0, 0.02, move |v| Message::MonitorLevel(display, v));
             let row = line("video-display-symbolic", None, slider, level, None);
-            column = column.push(widget::tooltip(row, text::caption(m.name.clone()), widget::tooltip::Position::Top));
+            if multi_monitors && !m.name.is_empty() {
+                let labeled = widget::Column::new()
+                    .spacing(2)
+                    .push(container(text::caption(m.name.clone()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                    .push(row);
+                column = column.push(labeled);
+            } else {
+                column = column.push(widget::tooltip(row, text::caption(m.name.clone()), widget::tooltip::Position::Top));
+            }
         }
         if let Some((_, level, max)) = &self.keyboard_light {
             let step = 1.0 / *max as f32;
@@ -2346,7 +2383,9 @@ impl App {
         let content: Element<'_, Message> = if small {
             widget::container(glyph(view.icon.clone())).center(Length::Fill).into()
         } else {
-            let mut label = widget::Column::new().push(text::body(view.title.clone()).font(cosmic::font::bold()));
+            let mut label = widget::Column::new().push(
+                text::body(view.title.clone()).font(cosmic::font::bold()).wrapping(iced::widget::text::Wrapping::None),
+            );
             if !view.subtitle.is_empty() {
                 label = label.push(text::caption(view.subtitle).wrapping(iced::widget::text::Wrapping::None));
             }
@@ -2395,6 +2434,12 @@ impl App {
     pub(super) fn section_slots(&self, section: Section) -> usize {
         let col = self.prefs.column(section).min(self.columns().saturating_sub(1));
         self.prefs.column_slots(col) as usize
+    }
+
+    /// Rendered width of the column holding `section` (for charts/bars inside cards).
+    pub(super) fn section_width(&self, section: Section) -> f32 {
+        let col = self.prefs.column(section).min(self.columns().saturating_sub(1));
+        self.column_widths().get(col).copied().unwrap_or(WIDTH)
     }
 
     fn tiles_of(&self, shown: &[Tile], picked: Option<Tile>) -> Element<'_, Message> {
@@ -2449,6 +2494,7 @@ impl App {
             Section::HomeAssistant => (self.homeassistant_view(), Look::Padded),
             Section::Habits => (self.habits_view(), Look::Padded),
             Section::Windows => (self.windows_view(self.section_slots(Section::Windows)), Look::Padded),
+            Section::RecentFiles => (self.recent_files_view(), Look::Padded),
             Section::Script(id) => (self.script_view(id)?, Look::Padded),
             Section::Notes => (self.note_view(), Look::Padded),
         })
@@ -3732,6 +3778,7 @@ pub(crate) fn section_name(section: Section) -> &'static str {
         Section::HomeAssistant => T.section_homeassistant,
         Section::Habits => T.section_habits,
         Section::Windows => T.section_windows,
+        Section::RecentFiles => T.section_recent_files,
         // Its own name is in the user's list (see `settings`).
         Section::Script(_) => T.script_card,
     }
@@ -3861,6 +3908,9 @@ impl cosmic::Application for App {
             git_repos: Vec::new(),
             uptime_statuses: Vec::new(),
             backups: Vec::new(),
+            recent_files: Vec::new(),
+            recent_files_scanning: false,
+            recent_files_at: None,
             ha_entities: Vec::new(),
             ha_error: None,
             habits: if private() { crate::habits::sample(ZonedDateTime::now().date()) } else { crate::habits::load() },
@@ -4416,6 +4466,9 @@ impl cosmic::Application for App {
                 if asked(&old) != asked(&self.prefs) {
                     self.slow_at = None;
                 }
+                if old.sections != self.prefs.sections || old.tiles != self.prefs.tiles {
+                    self.read_on_open = None;
+                }
                 self.pomodoro.configure(
                     self.prefs.pomodoro_focus,
                     self.prefs.pomodoro_break,
@@ -4465,9 +4518,18 @@ impl cosmic::Application for App {
                     self.track_usage();
                 }
                 // Open: again, in its new shape.
-                if self.popup.is_some() && (old.layout != self.prefs.layout || old.columns() != self.prefs.columns()) {
+                if self.popup.is_some()
+                    && (old.layout != self.prefs.layout
+                        || old.columns() != self.prefs.columns()
+                        || old.column_slots != self.prefs.column_slots)
+                {
                     let close = self.close();
                     tasks.push(Task::batch([close, self.show()]));
+                }
+                if old.recent_files != self.prefs.recent_files
+                    && (self.prefs.sections.contains(&Section::RecentFiles) || self.prefs.is_pinned(Section::RecentFiles))
+                {
+                    tasks.push(self.read_recent_files());
                 }
                 if self.mode_widgets {
                     if old.desktop_stacks != self.prefs.desktop_stacks
@@ -4674,6 +4736,40 @@ impl cosmic::Application for App {
             Message::BackupsRefresh => {
                 self.spun = Some(("backups", Instant::now()));
                 return self.read_backups();
+            }
+            Message::RecentFiles(items) => {
+                self.recent_files_scanning = false;
+                self.recent_files = if private() { crate::recent_files::preview() } else { items };
+            }
+            Message::RecentFilesRefresh => {
+                self.spun = Some(("recent_files", Instant::now()));
+                return self.read_recent_files();
+            }
+            Message::RecentFileOpen(path) => {
+                if private() {
+                    return Task::none();
+                }
+                if !crate::recent_files::open_file(&path) {
+                    return self.read_recent_files();
+                }
+                return self.close();
+            }
+            Message::RecentFileFolder(path) => {
+                if private() {
+                    return Task::none();
+                }
+                if !crate::recent_files::open_folder(&path) {
+                    return self.read_recent_files();
+                }
+                return self.close();
+            }
+            Message::EnableRecentFiles => {
+                self.query.clear();
+                self.search_selected = 0;
+                if !self.prefs.sections.contains(&Section::RecentFiles) {
+                    self.pref(|p| p.sections.push(Section::RecentFiles));
+                }
+                return self.read_recent_files();
             }
             Message::HaEntities(_) if private() => self.ha_entities = crate::homeassistant::preview(),
             Message::HaEntities(Ok(list)) => {
@@ -5231,6 +5327,12 @@ impl cosmic::Application for App {
                 if self.mode_widgets && self.slow_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) {
                     let pinned: Vec<Section> = self.prefs.desktop_stacks.iter().flat_map(|stack| stack.cards.iter().copied()).collect();
                     tasks.extend(self.read_slow(|section| pinned.contains(&section)));
+                }
+                if self.mode_widgets
+                    && self.prefs.is_pinned(Section::RecentFiles)
+                    && self.recent_files_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
+                {
+                    tasks.push(self.read_recent_files());
                 }
                 // The AI assistants' limits every five minutes, for the panel.
                 if self.usage_wanted() && self.usage_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) {

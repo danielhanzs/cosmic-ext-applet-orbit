@@ -37,12 +37,18 @@ This is an unofficial community project. It isn't made or endorsed by System76.
 </tr>
 <tr>
 <td align="center">
-<img src="data/screenshots/settings.png" height="320" alt="Orbit's settings window: how the popup opens, its animations, and the ways its cards come in, each drawn with arrows">
-<br><sub>The settings window</sub>
+<img src="data/screenshots/settings.png" height="320" alt="Orbit's Popup settings: columns, islands, live drag-and-drop card layout preview and categorized card picker">
+<br><sub>Popup settings &amp; card picker</sub>
 </td>
 <td align="center">
-<img src="data/screenshots/desktop-settings.png" height="320" alt="Orbit's desktop widget stack settings: interactive layout editor, Background/Top/Overlay layers, spacing, Desktop-only split and panel bar visibility toggles">
+<img src="data/screenshots/desktop-settings.png" height="320" alt="Orbit's Desktop settings: interactive layout editor, Background/Top/Overlay layers, spacing and categorized card pinning">
 <br><sub>Desktop widget stacks</sub>
+</td>
+</tr>
+<tr>
+<td align="center" colspan="2">
+<img src="data/screenshots/profiles-settings.png" height="320" alt="Orbit's Profiles page: built-in Minimal, Everyday, Focus and Dashboard starter layouts plus saved Popup and Desktop profiles">
+<br><sub>Starter layouts &amp; saved profiles</sub>
 </td>
 </tr>
 </table>
@@ -73,7 +79,7 @@ Each card on its own, doing what a click on it does.
 </tr>
 </table>
 <details>
-<summary><b>20 more cards at work</b></summary>
+<summary><b>21 more cards at work</b></summary>
 <br>
 
 <table>
@@ -99,6 +105,8 @@ Each card on its own, doing what a click on it does.
 <br><b>Uptime &amp; ping</b><br><sub>HTTP status codes and latency for your servers and sites.</sub><br><br>
 <img src="data/demos/homeassistant.gif" width="380" alt="Home Assistant: Local lights, switches, scenes and sensors over LAN.">
 <br><b>Home Assistant</b><br><sub>Local lights, switches, scenes and sensors over LAN.</sub><br><br>
+<img src="data/demos/recentfiles.gif" width="380" alt="Recent files: Offline quick shelf for recent documents, downloads and screenshots.">
+<br><b>Recent files</b><br><sub>Offline quick shelf for recent documents, downloads and screenshots.</sub><br><br>
 </td>
 <td align="center" valign="top" width="50%">
 <img src="data/demos/notes.gif" width="380" alt="Quick note: A checklist typed, its lines ticked under the note.">
@@ -234,6 +242,10 @@ shortcut in COSMIC Settings that runs `cosmic-ext-applet-orbit --toggle`
 
 **Cards:**
 
+- **Recent files** (opt-in, strictly offline): quick shelf of recently used
+  and recently modified files from your user folders (Recently used, Downloads,
+  Pictures & screenshots, Documents, Desktop) — click to open the file or its
+  containing folder, with no extra Flatpak permissions
 - **Open windows** with live preview thumbnails in **1–5 items per row**
   (following each column's configured width), click to focus or `×` to close
 - **Clipboard history** (collapsible, search auto-expands) for both text and
@@ -286,9 +298,14 @@ appear in **Desktop + Popup**, and you can toggle globally or per card whether
 Desktop-only cards keep their mini-indicators on the panel bar.
 
 Click Orbit's icon with the pencil in the popup for its settings window:
-tiles, cards, columns and each card's own settings. You can search the
-settings by name, and export them to a file to import on another computer
-(a file's commands are shown before any of it is taken).
+a card-first **Popup** page with live drag-and-drop columns and a categorized,
+filterable card picker (`Everyday`, `Focus`, `System & developer`, `All`), a
+unified **Profiles** page with 4 built-in starter layouts (**Minimal**,
+**Everyday**, **Focus**, **Dashboard**) plus saved Popup and/or Desktop
+profiles with one-click restore, and clean subpages for appearance, script
+cards and each card's own settings. You can search all settings by name, and
+export them to a file to import on another computer (a file's commands are
+shown before any of it is taken).
 
 VPN and Wi-Fi passwords work without COSMIC Settings open. Orbit finds them in
 your keyring or asks you.
@@ -329,7 +346,7 @@ notification when a limit is nearly used up.
 <summary><b>Script cards</b></summary>
 
 A script card shows what your own command prints, like waybar's custom
-modules or Argos. Make one under **Add cards** in the settings window: a name,
+modules or Argos. Make one under **Popup → Script cards** in the settings window: a name,
 a command (run with `sh -c`, on the host, 5 seconds at most) and how often
 to run it (every 60 seconds by default, at least 5). It runs only while the
 popup is open.

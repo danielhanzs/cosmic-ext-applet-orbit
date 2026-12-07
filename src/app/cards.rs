@@ -136,7 +136,7 @@ impl App {
             (None, None, _) => T.no_calendar.to_string(),
         };
         let shown = self.openness("calendar", self.prefs.calendar_open);
-        let head = button::custom(
+        let toggle = button::custom(
             widget::Row::new()
                 .spacing(12)
                 .align_y(Alignment::Center)
@@ -158,13 +158,17 @@ impl App {
                         )
                         .width(Length::Fill),
                 )
-                .push_maybe(self.meeting().and_then(|m| self.join_button(m)))
                 .push(self.chevron(shown)),
         )
         .class(style::flat())
         .padding(12)
         .width(Length::Fill)
         .on_press(Message::ToggleCalendar);
+        let head = widget::Row::new()
+            .spacing(2)
+            .align_y(Alignment::Center)
+            .push(toggle)
+            .push_maybe(self.meeting().and_then(|m| self.join_button(m)).map(|btn| container(btn).padding([0, 8, 0, 0])));
         let whole = self.prefs.calendar_scenery == Scenery::Card;
         let head: Element<'_, Message> = if whole { head.into() } else { self.snowing(head.into()) };
         if shown <= 0.0 {
@@ -421,9 +425,9 @@ impl App {
             info = info.push(text::caption(event.location.as_str()));
         }
         widget::Row::new()
-            .spacing(12)
+            .spacing(10)
             .align_y(Alignment::Center)
-            .push(text::caption(when).width(Length::Fixed(90.0)))
+            .push(container(text::caption(when).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fixed(108.0)).clip(true))
             .push(container(info).width(Length::Fill))
             .push_maybe(event.birthday.then(|| self.cake(day, false, 16.0, 16.0)))
             .push_maybe(self.join_button(event))
@@ -697,13 +701,19 @@ impl App {
                 None => (T.weather_unavailable.to_string(), Message::CheckWeather, false),
             };
             // A spinner while it's read; read again by hand once that failed.
-            let mut row = widget::Row::new().spacing(12).align_y(Alignment::Center);
+            let mut row = widget::Row::new().spacing(8).align_y(Alignment::Center);
             row = if reading && self.prefs.animate {
                 row.push(container(widget::progress_bar::indeterminate_circular().size(18.0)).center_x(Length::Fixed(24.0)))
             } else {
-                row.push(icon::from_name("weather-overcast-symbolic").size(24))
+                row.push(icon::from_name("weather-overcast-symbolic").size(20))
             };
-            row = row.push(text::caption(said).width(Length::Fill));
+            row = row.push(
+                widget::Column::new()
+                    .spacing(2)
+                    .push(text::heading(T.weather))
+                    .push(text::caption(said))
+                    .width(Length::Fill),
+            );
             if !reading {
                 row = row.push(button::icon(icon::from_name("view-refresh-symbolic")).padding(4).on_press(again));
             }
@@ -719,10 +729,11 @@ impl App {
             };
             return carousel(widget::Column::new().push(card).push_maybe(dots()).into());
         };
+        let place_now = self.place_now(w, read);
         let wind = w.wind_unit();
         let mut line = vec![w.place.clone()];
         // Near sunrise or sunset, how long till it.
-        if let Some((rising, minutes)) = weather::countdown(self.place_now(w, read), &w.days) {
+        if let Some((rising, minutes)) = weather::countdown(place_now, &w.days) {
             line.push(format!("{} {}", if rising { T.sunrise_in } else { T.sunset_in }, crate::pomodoro::hours_minutes(minutes)));
         }
         for detail in Detail::ALL.into_iter().filter(|d| self.prefs.weather_details.contains(d)) {
@@ -766,8 +777,8 @@ impl App {
             let card = widget::Column::new().push(head).push_maybe(dots()).into();
             return carousel(if whole { self.backdrop(w, read, card) } else { card });
         }
-        // The card's inside: the popup's width, less the one surface's padding and its own.
-        let inside = WIDTH - if self.prefs.islands { 0.0 } else { 28.0 } - 24.0;
+        // The card's inside: the column's real width, less outer/inner padding.
+        let inside = (self.section_width(Section::Weather) - if self.prefs.islands { 0.0 } else { 28.0 } - 24.0).max(120.0);
         let hours = &w.hours[..w.hours.len().min(self.prefs.weather_hours as usize)];
         let mut column = widget::Column::new();
         if let Some(air) = self.air_row(w) {
@@ -775,8 +786,8 @@ impl App {
         }
         if self.prefs.weather_hourly && !hours.is_empty() {
             let hours = match self.prefs.weather_style {
-                HourStyle::Strip => self.hour_strip(w, hours, inside),
-                HourStyle::Bar => self.hour_bar(w, hours, inside),
+                HourStyle::Strip => self.hour_strip(w, hours, place_now, inside),
+                HourStyle::Bar => self.hour_bar(w, hours, place_now, inside),
             };
             column = column.push(container(hours).padding([0, 12, 8, 12])).push(widget::divider::horizontal::light());
         }
@@ -843,7 +854,7 @@ impl App {
 
     /// The hours in columns, clock-weather-card's strip: now first, sunrises
     /// and sunsets between, five at a time, scrolled sideways.
-    fn hour_strip<'a>(&'a self, w: &'a Weather, hours: &'a [weather::Hour], inside: f32) -> Element<'a, Message> {
+    fn hour_strip<'a>(&'a self, w: &'a Weather, hours: &'a [weather::Hour], place_now: civil::DateTime, inside: f32) -> Element<'a, Message> {
         let cell = (inside - 4.0 * 4.0) / 5.0;
         let measure = self.prefs.weather_hour_measure;
         let pulse = self.pulse();
@@ -872,7 +883,7 @@ impl App {
                 }))
                 .into()
         };
-        let now = self.now.datetime();
+        let now = place_now;
         let suns: Vec<(civil::DateTime, bool)> = if self.prefs.weather_sun {
             w.days.iter().flat_map(|d| [d.sunrise.map(|t| (t, true)), d.sunset.map(|t| (t, false))]).flatten().collect()
         } else {
@@ -902,7 +913,7 @@ impl App {
 
     /// The hours as one bar colored by the weather, lovelace-hourly-weather's,
     /// labeled under it every few hours.
-    fn hour_bar<'a>(&'a self, w: &'a Weather, hours: &'a [weather::Hour], inside: f32) -> Element<'a, Message> {
+    fn hour_bar<'a>(&'a self, w: &'a Weather, hours: &'a [weather::Hour], place_now: civil::DateTime, inside: f32) -> Element<'a, Message> {
         use weather::Condition;
         let n = hours.len();
         // Stretches of one weather; night only changes a clear or partly cloudy sky.
@@ -978,8 +989,8 @@ impl App {
                 ..Default::default()
             })),
         ));
-        // Now, a line glowing with the beat, as far into this hour as it is.
-        let into = (self.now.datetime() - hours[0].at).get_minutes() as f32 + (self.now.datetime() - hours[0].at).get_hours() as f32 * 60.0;
+        // Now, a line glowing with the beat, as far into this hour as it is (in the place's local time).
+        let into = (place_now - hours[0].at).get_minutes() as f32 + (place_now - hours[0].at).get_hours() as f32 * 60.0;
         let at = ((into / 60.0).clamp(0.0, 1.0) * 100.0) as u16;
         let pulse = self.pulse().unwrap_or(0.5);
         let line = container(widget::space()).width(Length::Fixed(3.0)).height(Length::Fill).class(theme::Container::custom(move |theme| container::Style {
@@ -1057,16 +1068,16 @@ impl App {
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .height(Length::Fixed(28.0))
-                .push(text::body(name).width(Length::Fixed(40.0)).wrapping(iced::widget::text::Wrapping::None))
+                .push(container(text::body(name).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fixed(48.0)).clip(true))
                 .push(self.weather_icon(d.condition, true, 22.0, None, i as f32 * 0.6));
             if temperature {
                 let (from, to, fahrenheit) = (d.low, d.high, w.fahrenheit);
                 let fill = move |theme: &cosmic::Theme| style::temperatures(from, to, (low, high), fahrenheit, palette, theme);
                 let dot = (self.prefs.weather_now_dot && d.date == today).then(|| portion(w.temperature));
                 row = row
-                    .push(text::body(self.degrees(d.low)).width(Length::Fixed(36.0)).align_x(Alignment::End))
+                    .push(text::body(self.degrees(d.low)).wrapping(iced::widget::text::Wrapping::None).width(Length::Fixed(42.0)).align_x(Alignment::End))
                     .push(track(portion(d.low), portion(d.high), fill, dot.map(|at| (at, pulse)), grow))
-                    .push(text::body(self.degrees(d.high)).width(Length::Fixed(36.0)));
+                    .push(text::body(self.degrees(d.high)).wrapping(iced::widget::text::Wrapping::None).width(Length::Fixed(42.0)));
             } else {
                 let v = value(d);
                 row = row
@@ -1087,31 +1098,35 @@ impl App {
     pub(super) fn notifications_view(&self) -> Element<'_, Message> {
         let shown = self.openness("notifications", self.prefs.notifications_open);
         let count = self.notifications.len();
-        let mut head_row = widget::Row::new()
-            .spacing(8)
+        let toggle = button::custom(
+            widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push({
+                    // With something to read, the bell rings as the popup opens.
+                    let p = (self.opened.elapsed().as_secs_f32() - 0.3) / 0.9;
+                    let ring = if count > 0 && self.prefs.animate && (0.0..1.0).contains(&p) { (p * std::f32::consts::PI * 6.0).sin() * 0.4 * (1.0 - p) } else { 0.0 };
+                    icon::icon(icon::from_name(if count > 0 { "notification-new-symbolic" } else { "notification-symbolic" }).size(18).handle())
+                        .size(18)
+                        .rotation(iced::Rotation::Floating(iced::Radians(ring)))
+                })
+                .push(text::heading(T.notifications))
+                .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill))
+                .push(self.chevron(shown)),
+        )
+        .class(style::flat())
+        .padding(12)
+        .width(Length::Fill)
+        .on_press(Message::ToggleNotifications);
+        let head = widget::Row::new()
+            .spacing(2)
             .align_y(Alignment::Center)
-            .push({
-                // With something to read, the bell rings as the popup opens.
-                let p = (self.opened.elapsed().as_secs_f32() - 0.3) / 0.9;
-                let ring = if count > 0 && self.prefs.animate && (0.0..1.0).contains(&p) { (p * std::f32::consts::PI * 6.0).sin() * 0.4 * (1.0 - p) } else { 0.0 };
-                icon::icon(icon::from_name(if count > 0 { "notification-new-symbolic" } else { "notification-symbolic" }).size(18).handle())
-                    .size(18)
-                    .rotation(iced::Rotation::Floating(iced::Radians(ring)))
-            })
-            .push(text::heading(T.notifications))
-            .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill));
-        if count > 0 && self.prefs.notifications_open {
-            head_row = head_row.push(button::text(T.clear_all).on_press(Message::NotificationsClear));
-        }
-        let head = button::custom(head_row.push(self.chevron(shown)))
-            .class(style::flat())
-            .padding(12)
-            .width(Length::Fill)
-            .on_press(Message::ToggleNotifications);
+            .push(toggle)
+            .push_maybe((count > 0 && self.prefs.notifications_open).then(|| container(button::text(T.clear_all).on_press(Message::NotificationsClear)).padding([0, 8, 0, 0])));
         if shown <= 0.0 {
             return head.into();
         }
-        let mut list = widget::Column::new().spacing(4).padding([0, 8, 8, 8]);
+        let mut list = widget::Column::new().spacing(4).padding([0, 12, 12, 12]);
         if count == 0 {
             // A check mark drawing itself in as the popup opens.
             let done = if self.prefs.animate { sky::ease(self.opened.elapsed().as_secs_f32() - 0.3, 0.6) } else { 1.0 };
@@ -1179,30 +1194,34 @@ impl App {
         head = head
             .push(text::caption(n.app.as_str()).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None))
             .push(text::caption(when));
-        let mut info = widget::Column::new().push(text::body(n.summary.as_str()).width(Length::Fill));
+        let mut info = widget::Column::new().spacing(2).push(text::body(n.summary.as_str()).width(Length::Fill));
         if !n.body.is_empty() {
             info = info.push(text::caption(n.body.as_str()).width(Length::Fill));
         }
         // Its app's own actions; a kept one's are the daemon's no more.
-        let mut actions = n
+        let mut actions: Vec<Element<'_, Message>> = n
             .actions
             .iter()
             .filter(|(key, label)| !n.restored && key != "default" && key != "inline-reply" && !label.is_empty())
             .take(3)
-            .fold(widget::Row::new().spacing(4), |row, (key, label)| {
-                row.push(button::text(label.as_str()).height(24).padding([0, 6]).on_press(Message::NotificationAction(n.key, key.clone())))
-            });
+            .map(|(key, label)| {
+                button::text(label.as_str()).height(24).padding([0, 6]).on_press(Message::NotificationAction(n.key, key.clone())).into()
+            })
+            .collect();
         if let Some(code) = notifications::otp_code(&n.summary, &n.body) {
             let icon_name = flourish::copy_icon(self.copied.as_ref(), &code);
-            actions = actions.push(
+            actions.push(
                 button::text(format!("{} · {code}", T.copy_code))
                     .leading_icon(icon::from_name(icon_name))
                     .height(24)
                     .padding([0, 6])
-                    .on_press(Message::CopyCode(code)),
+                    .on_press(Message::CopyCode(code))
+                    .into(),
             );
         }
-        info = info.push(actions);
+        if !actions.is_empty() {
+            info = info.push(widget::flex_row(actions).row_spacing(4).column_spacing(4));
+        }
         let mut buttons = widget::Row::new()
             .align_y(Alignment::Center)
             .push(small_button("alarm-symbolic", T.snooze_hour.to_string(), Message::NotificationSnooze(n.key)));
@@ -1229,25 +1248,26 @@ impl App {
         let device = |list: &[audio::Output], inputs: bool| {
             let current = list.iter().find(|d| d.default).map_or("", |d| d.description.as_str());
             let shown = self.openness(if inputs { "inputs" } else { "outputs" }, self.picking == Some(inputs));
+            let icon_name = if inputs { "audio-input-microphone-symbolic" } else { "audio-speakers-symbolic" };
             let mut column = widget::Column::new().push(
                 button::custom(
                     widget::Row::new()
                         .spacing(8)
                         .align_y(Alignment::Center)
-                        .push(text::caption(current.to_string()).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None))
+                        .push(icon::from_name(icon_name).size(14))
+                        .push(container(text::caption(current.to_string()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                         .push(self.chevron(shown)),
                 )
                 .class(style::flat())
-                .padding([4, 10])
+                .padding([4, 4])
                 .width(Length::Fill)
                 .on_press(Message::Picking(inputs)),
             );
             if shown > 0.0 {
-                let icon = if inputs { "audio-input-microphone-symbolic" } else { "audio-speakers-symbolic" };
                 let mut devices = widget::Column::new();
                 for d in list {
                     let pick = if inputs { Message::Input(d.name.clone()) } else { Message::Output(d.name.clone()) };
-                    devices = devices.push(self.card_item(named(icon), d.description.clone(), None, d.default, Some(pick)));
+                    devices = devices.push(self.card_item(named(icon_name), d.description.clone(), None, d.default, Some(pick)));
                 }
                 column = column.push(fold(devices.into(), shown, list.len() as f32 * 44.0));
             }
@@ -1261,8 +1281,9 @@ impl App {
                 .push(wheeled(widget::slider(0.0..=1.0, value, set).step(0.01_f32).on_release(Message::Released).into(), value, 0.0, 0.05, set))
                 .push(percent(value))
         };
-        let mut column = widget::Column::new()
-            .spacing(4)
+        let mut column = self
+            .card_head(named("audio-volume-high-symbolic"), T.section_audio, None)
+            .spacing(6)
             .push(level(volume_icon(self.audio.muted, self.audio.volume), Message::Mute, self.audio.volume, Message::Volume))
             .push(device(&self.audio.outputs, false));
         if !self.audio.inputs.is_empty() {
@@ -1281,9 +1302,12 @@ impl App {
             widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
-                .push(icon::icon(image).size(18))
-                .push(text::heading(label).width(Length::Fill))
+                .push(icon::icon(image).size(16))
+                .push(container(text::body(label).font(cosmic::font::bold()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                 .push(text::caption(value))
+        };
+        let metric = |head: widget::Row<'static, Message, cosmic::Theme>, bar: Element<'static, Message>| {
+            widget::Column::new().spacing(3).push(head).push(bar)
         };
         // The newest on the right, each second or two a bar.
         let grow = self.intro();
@@ -1300,25 +1324,32 @@ impl App {
             }
             value
         };
-        let mut column = widget::Column::new()
-            .spacing(6)
-            .push(line(icons::cpu(), "CPU".into(), busy(self.load.cpu, s.cpu_temp)))
-            .push(history)
-            .push(line(icons::memory(), "RAM".into(), system::gigabytes((used, total))))
-            .push(widget::determinate_linear(used as f32 / total.max(1) as f32 * grow).width(Length::Fill));
+        let mut column = self
+            .card_head(named("utilities-system-monitor-symbolic"), T.section_system, None)
+            .spacing(8)
+            .push(metric(line(icons::cpu(), "CPU".into(), busy(self.load.cpu, s.cpu_temp)), history.into()))
+            .push(metric(
+                line(icons::memory(), "RAM".into(), system::gigabytes((used, total))),
+                widget::determinate_linear(used as f32 / total.max(1) as f32 * grow).width(Length::Fill).into(),
+            ));
         if let Some((su, st)) = self.sample.and_then(|s| s.swap) {
-            column = column
-                .push(line(icons::memory(), "Swap".into(), system::gigabytes((su, st))))
-                .push(widget::determinate_linear(su as f32 / st.max(1) as f32 * grow).width(Length::Fill));
+            column = column.push(metric(
+                line(icons::memory(), "Swap".into(), system::gigabytes((su, st))),
+                widget::determinate_linear(su as f32 / st.max(1) as f32 * grow).width(Length::Fill).into(),
+            ));
         }
         if s.gpu_busy.is_some() || s.gpu_temp.is_some() {
             let value = match s.gpu_busy {
                 Some(b) => busy(b, s.gpu_temp),
                 None => s.gpu_temp.map(|t| system::degrees(t, fahrenheit)).unwrap_or_default(),
             };
-            column = column.push(line(named("video-display-symbolic"), "GPU".into(), value));
             if let Some(b) = s.gpu_busy {
-                column = column.push(widget::determinate_linear(b * grow).width(Length::Fill));
+                column = column.push(metric(
+                    line(named("video-display-symbolic"), "GPU".into(), value),
+                    widget::determinate_linear(b * grow).width(Length::Fill).into(),
+                ));
+            } else {
+                column = column.push(line(named("video-display-symbolic"), "GPU".into(), value));
             }
         }
         for d in &self.disks {
@@ -1331,16 +1362,16 @@ impl App {
             } else {
                 usage_text
             };
-            column = column
-                .push(
-                    widget::Row::new()
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .push(icon::icon(named("drive-harddisk-system-symbolic")).size(18))
-                        .push(text::heading(d.mount.clone()).width(Length::Fill))
-                        .push(usage_text),
-                )
-                .push(widget::determinate_linear(d.used as f32 / d.total.max(1) as f32 * grow).width(Length::Fill));
+            let head = widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(icon::icon(named("drive-harddisk-system-symbolic")).size(16))
+                .push(container(text::body(d.mount.clone()).font(cosmic::font::bold()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                .push(usage_text);
+            column = column.push(metric(
+                head,
+                widget::determinate_linear(d.used as f32 / d.total.max(1) as f32 * grow).width(Length::Fill).into(),
+            ));
         }
         // Against the busiest of the last minute, at least 10 kB/s: a
         // trickle stays low.
@@ -1355,17 +1386,16 @@ impl App {
         if let Some((l1, l5, l15)) = self.sample.and_then(|s| s.load_avg) {
             meta.push(format!("{l1:.2} {l5:.2} {l15:.2}"));
         }
-        column = column
-            .push(
-                widget::Row::new()
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .push(icon::from_name("go-down-symbolic").size(16))
-                    .push(text::caption(system::rate(self.load.down)).width(Length::Fill))
-                    .push(icon::from_name("go-up-symbolic").size(16))
-                    .push(text::caption(system::rate(self.load.up))),
-            )
-            .push(traffic);
+        column = column.push(metric(
+            widget::Row::new()
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(icon::from_name("go-down-symbolic").size(16))
+                .push(text::caption(system::rate(self.load.down)).width(Length::Fill))
+                .push(icon::from_name("go-up-symbolic").size(16))
+                .push(text::caption(system::rate(self.load.up))),
+            traffic.into(),
+        ));
         if !meta.is_empty() {
             column = column.push(text::caption(meta.join(" · ")));
         }
@@ -1375,8 +1405,8 @@ impl App {
                 widget::Row::new()
                     .spacing(4)
                     .align_y(Alignment::Center)
-                    .push(icon::from_name("system-run-symbolic").size(18))
-                    .push(text::heading(T.processes).width(Length::Fill))
+                    .push(icon::from_name("system-run-symbolic").size(16))
+                    .push(container(text::body(T.processes).font(cosmic::font::bold()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                     .push(choice("CPU", !self.processes_by_memory, Message::ProcessesBy(false)))
                     .push(choice("RAM", self.processes_by_memory, Message::ProcessesBy(true))),
             )
@@ -1390,7 +1420,7 @@ impl App {
                     widget::Row::new()
                         .spacing(6)
                         .align_y(Alignment::Center)
-                        .push(text::body(p.name.clone()).wrapping(iced::widget::text::Wrapping::None).width(Length::Fill))
+                        .push(container(text::body(p.name.clone()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                         .push(text::caption(usage))
                         .push(self.end_button(p.own.then_some(p.pid))),
                 )
@@ -1496,7 +1526,7 @@ impl App {
                     .spacing(6)
                     .align_y(Alignment::Center)
                     .push(text::body(p.port.to_string()).font(cosmic::font::bold()).width(Length::Fixed(56.0)))
-                    .push(text::caption(format!("{who}{}", p.address)).wrapping(iced::widget::text::Wrapping::None).width(Length::Fill))
+                    .push(container(text::caption(format!("{who}{}", p.address)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                     // Where it may be a web server.
                     .push(if docker::not_web(p.port) {
                         Element::from(widget::space().width(Length::Fixed(28.0)))
@@ -1620,21 +1650,30 @@ impl App {
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .push(icon::from_name("checkbox-checked-symbolic").size(18))
-                .push(text::heading(T.section_tasks))
+                .push(container(text::heading(T.section_tasks).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                 .push(text::caption(if tasks.is_empty() { String::new() } else { tasks.len().to_string() })),
         );
+        if self.tasks.is_none() {
+            return column
+                .push(text::caption(T.no_calendar))
+                .push(
+                    widget::Row::new()
+                        .align_y(Alignment::Center)
+                        .push(widget::space().width(Length::Fill))
+                        .push(button::text(T.add_accounts).on_press(Message::Spawn("gnome-online-accounts-gtk", &[]))),
+                )
+                .into();
+        }
+        column = column.push(
+            widget::text_input(T.add_task, self.task_input.as_str())
+                .on_input(Message::TaskInput)
+                .on_submit(|_| Message::AddTask),
+        );
+        if let Some(err) = &self.task_error {
+            column = column.push(error_text(err));
+        }
         if tasks.is_empty() {
             column = column.push(text::caption(T.no_tasks));
-        }
-        if self.tasks.is_some() {
-            column = column.push(
-                widget::text_input(T.add_task, self.task_input.as_str())
-                    .on_input(Message::TaskInput)
-                    .on_submit(|_| Message::AddTask),
-            );
-            if let Some(err) = &self.task_error {
-                column = column.push(error_text(err));
-            }
         }
         let today = self.now.date();
         for task in tasks.iter().take(8) {
@@ -1659,6 +1698,7 @@ impl App {
 
     /// The note; its "- [ ]" / "* [ ]" lines under it as boxes to tick.
     pub(super) fn note_view(&self) -> Element<'_, Message> {
+        let head = self.card_head(named("accessories-text-editor-symbolic"), T.section_notes, None);
         let editor = iced::widget::text_editor(&self.note)
             .placeholder(T.note_placeholder)
             .height(Length::Fixed(120.0))
@@ -1666,7 +1706,7 @@ impl App {
         let text = self.note.text();
         let items = crate::checklist::items(&text);
         if items.is_empty() {
-            return editor.into();
+            return head.push(editor).into();
         }
         let (done_count, total_count) = crate::checklist::counts(&text);
         let mut summary = widget::Row::new()
@@ -1676,7 +1716,7 @@ impl App {
         if done_count > 0 {
             summary = summary.push(button::text(T.clear_done).on_press(Message::NoteClearDone));
         }
-        items.into_iter().fold(widget::Column::new().spacing(6).push(editor).push(summary), |column, (line, done, what)| {
+        items.into_iter().fold(head.push(editor).push(summary), |column, (line, done, what)| {
             let label = iced::widget::rich_text([iced::widget::span::<(), _>(what.to_string()).strikethrough(done)]).size(14);
             // Done ones fade back, struck through.
             let label = if done {
@@ -1709,7 +1749,7 @@ impl App {
                     .spacing(4)
                     .align_y(Alignment::Center)
                     .push(icon::from_name("system-run-symbolic").size(18))
-                    .push(container(text::heading(T.section_services)).padding([0, 4]).width(Length::Fill))
+                    .push(container(text::heading(T.section_services).wrapping(iced::widget::text::Wrapping::None)).padding([0, 4]).width(Length::Fill).clip(true))
                     .push(choice(T.section_system, !self.services_user, Message::ServicesScope(false)))
                     .push(choice(T.user, self.services_user, Message::ServicesScope(true)))
                     .push(self.refresh_button("services", false, Message::ServicesScope(self.services_user))),
@@ -1842,10 +1882,13 @@ impl App {
                         .align_y(Alignment::Center)
                         .push(state_dot(c.running, false, self.pulse()))
                         .push(
-                            widget::Column::new()
-                                .push(text::body(c.service.as_str()))
-                                .push(text::caption(c.status.as_str()).wrapping(iced::widget::text::Wrapping::None))
-                                .width(Length::Fill),
+                            container(
+                                widget::Column::new()
+                                    .push(text::body(c.service.as_str()).wrapping(iced::widget::text::Wrapping::None))
+                                    .push(text::caption(c.status.as_str()).wrapping(iced::widget::text::Wrapping::None)),
+                            )
+                            .width(Length::Fill)
+                            .clip(true),
                         )
                         .push_maybe(c.web.as_ref().filter(|_| c.running).map(|url| tip_button("web-browser-symbolic", T.open_port, Some(Message::OpenUrl(url.clone())))))
                         .push(tip_button("text-x-generic-symbolic", T.logs, Some(Message::DockerLogs(c.id.clone()))))
@@ -1868,30 +1911,44 @@ impl App {
     /// expanding directly to the tailnet's clients (including this machine).
     pub(super) fn tailscale_view(&self) -> Element<'_, Message> {
         let shown = self.openness("tailscale", self.tailscale_open);
-        let head_row = widget::Row::new()
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .push(icon::from_name("network-vpn-symbolic").size(18))
-            .push(text::heading("Tailscale").width(Length::Fill))
-            .push(self.refresh_button("tailscale", false, Message::TailscaleRefresh));
+        let refresh = self.refresh_button("tailscale", false, Message::TailscaleRefresh);
         let Some(status) = &self.tailscale else {
+            let head_row = widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(icon::from_name("network-vpn-symbolic").size(18))
+                .push(container(text::heading("Tailscale").wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                .push(refresh);
             let none = container(text::caption(T.tailscale_unavailable)).padding([0, 12, 12, 12]);
             return widget::Column::new().push(container(head_row).padding(12)).push(none).into();
         };
+        let toggle = button::custom(
+            widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(icon::from_name("network-vpn-symbolic").size(18))
+                .push(container(text::heading("Tailscale").wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                .push(self.chevron(shown)),
+        )
+        .class(style::flat())
+        .padding(12)
+        .width(Length::Fill)
+        .on_press(Message::TailscalePeersToggle);
         let switch = widget::toggler(status.connected).on_toggle_maybe((!self.tailscale_busy).then_some(Message::TailscaleToggle));
-        let head = button::custom(head_row.push(switch).push(self.chevron(shown)))
-            .class(style::flat())
-            .padding(12)
-            .width(Length::Fill)
-            .on_press(Message::TailscalePeersToggle);
+        let head = widget::Row::new()
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .push(toggle)
+            .push(refresh)
+            .push(container(switch).padding([0, 10, 0, 2]));
         // What there is to tell, folded or not: a login waiting, what went wrong.
         let login = status.auth_url.as_ref().map(|url| button::suggested(T.tailscale_login).on_press(Message::OpenUrl(url.clone())));
-        let told = widget::Column::new().spacing(4).padding([0, 12]).push_maybe(login).push_maybe(self.tailscale_error.as_deref().map(text::caption));
+        let told = widget::Column::new().spacing(4).padding([0, 12]).push_maybe(login).push_maybe(self.tailscale_error.as_deref().map(error_text));
         let column = widget::Column::new().push(head).push(told);
         if shown <= 0.0 {
             return column.into();
         }
-        let mut peers = widget::Column::new().spacing(4).padding([0, 8, 8, 8]);
+        let mut peers = widget::Column::new().spacing(4).padding([0, 12, 12, 12]);
         if status.peers.is_empty() {
             peers = peers.push(container(text::caption(T.tailscale_no_peers)).padding([2, 4]));
         }
@@ -1929,18 +1986,28 @@ impl App {
         let count = self.clipboard_history.len();
         let clear = (self.clipboard_history.iter().any(|e| !e.pinned))
             .then(|| self.guarded("clipboard".into(), "edit-clear-all-symbolic", T.clipboard_clear, Some(Message::ClipboardClear), true));
-        let head_row = widget::Row::new()
-            .spacing(8)
+        let toggle = button::custom(
+            widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(icon::from_name("edit-paste-symbolic").size(18))
+                .push(text::heading(T.section_clipboard))
+                .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill))
+                .push(self.chevron(shown)),
+        )
+        .class(style::flat())
+        .padding(12)
+        .width(Length::Fill)
+        .on_press(Message::ClipboardToggle);
+        let head = widget::Row::new()
+            .spacing(2)
             .align_y(Alignment::Center)
-            .push(icon::from_name("edit-paste-symbolic").size(18))
-            .push(text::heading(T.section_clipboard))
-            .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill))
-            .push_maybe(clear)
-            .push(self.chevron(shown));
-        let head = button::custom(head_row).class(style::flat()).padding(12).width(Length::Fill).on_press(Message::ClipboardToggle);
-        let search = container(widget::text_input(T.clipboard_search, &self.clipboard_query).on_input(Message::ClipboardQuery)).padding([0, 12, 12, 12]);
+            .push(toggle)
+            .push_maybe(clear.map(|btn| container(btn).padding([0, 6, 0, 0])));
+        let show_search = count > 0 || self.clipboard_open || !self.clipboard_query.is_empty();
+        let search = show_search.then(|| container(widget::text_input(T.clipboard_search, &self.clipboard_query).on_input(Message::ClipboardQuery)).padding([0, 12, 12, 12]));
         if shown <= 0.0 {
-            return widget::Column::new().push(head).push(search).into();
+            return widget::Column::new().push(head).push_maybe(search).into();
         }
         let actions = |entry: &crate::clipboard::Entry| {
             let (star, tip) = if entry.pinned { ("starred-symbolic", T.unpin) } else { ("non-starred-symbolic", T.pin) };
@@ -1977,7 +2044,7 @@ impl App {
                     .spacing(4)
                     .align_y(Alignment::Center)
                     .push(icon::from_name(flourish::copy_icon(self.copied.as_ref(), file)).size(12))
-                    .push(text::caption(entry.size.map_or_else(|| entry.text.clone(), |(w, h)| format!("{w}×{h}"))).wrapping(iced::widget::text::Wrapping::None).width(Length::Fill))
+                    .push(container(text::caption(entry.size.map_or_else(|| entry.text.clone(), |(w, h)| format!("{w}×{h}"))).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                     .extend(actions(entry));
                 let copy = button::custom(container(thumb).width(Length::Fill).clip(true).class(style::thumb_frame()))
                     .class(style::flat())
@@ -1988,18 +2055,28 @@ impl App {
             }
             list = list.push(row.extend((images.len()..per_row).map(|_| widget::space().width(Length::Fill).into())));
         }
-        widget::Column::new().push(head).push(search).push(fold(list.into(), shown, 500.0)).into()
+        widget::Column::new().push(head).push_maybe(search).push(fold(list.into(), shown, 500.0)).into()
     }
 
     /// A card's first line, in a column for the rest: its sign, its name,
     /// and the button that reads it again (its key, and what it sends).
     fn card_head(&self, sign: icon::Handle, name: &'static str, again: Option<(&str, Message)>) -> widget::Column<'static, Message, cosmic::Theme> {
+        self.card_head_busy(sign, name, again.map(|(k, m)| (k, false, m)))
+    }
+
+    /// Unified card header: icon, clipped heading, and optional refresh button with accurate `busy` state.
+    fn card_head_busy(
+        &self,
+        sign: icon::Handle,
+        name: &'static str,
+        again: Option<(&str, bool, Message)>,
+    ) -> widget::Column<'static, Message, cosmic::Theme> {
         let head = widget::Row::new()
             .spacing(8)
             .align_y(Alignment::Center)
             .push(icon::icon(sign).size(18))
-            .push(text::heading(name).width(Length::Fill))
-            .push_maybe(again.map(|(key, message)| self.refresh_button(key, false, message)));
+            .push(container(text::heading(name).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+            .push_maybe(again.map(|(key, busy, message)| self.refresh_button(key, busy, message)));
         widget::Column::new().spacing(6).push(head)
     }
 
@@ -2007,7 +2084,7 @@ impl App {
     pub(super) fn git_view(&self) -> Element<'_, Message> {
         let mut column = self.card_head(icons::git(), T.section_git, Some(("git", Message::GitRefresh)));
         if self.git_repos.is_empty() {
-            return column.push(text::caption(T.git_empty)).into();
+            return column.push(text::caption(T.git_empty)).push(card_settings_cta(Section::Git)).into();
         }
         // ponytail: the first ten, most lately changed first; a list that scrolls, if someone has more to watch.
         for repo in self.git_repos.iter().take(10) {
@@ -2025,10 +2102,17 @@ impl App {
 
     /// Server & endpoint uptime/ping monitor.
     pub(super) fn uptime_view(&self) -> Element<'_, Message> {
-        let mut column = self.card_head(icon::from_name("network-server-symbolic").handle(), T.section_uptime, Some(("uptime", Message::UptimeRefresh)));
+        let mut column = self.card_head(
+            icon::from_name("network-server-symbolic").handle(),
+            T.section_uptime,
+            Some(("uptime", Message::UptimeRefresh)),
+        );
         // Nothing to ask after, or not answered yet.
         if self.uptime_statuses.is_empty() {
-            return column.push(text::caption(if self.prefs.uptime_endpoints.is_empty() { T.uptime_empty } else { "…" })).into();
+            if self.prefs.uptime_endpoints.is_empty() {
+                return column.push(text::caption(T.uptime_empty)).push(card_settings_cta(Section::Uptime)).into();
+            }
+            return column.push(text::caption("…")).into();
         }
         for ep in &self.uptime_statuses {
             // A web address opens; a host pinged only tells.
@@ -2041,9 +2125,13 @@ impl App {
 
     /// Local backup & snapshot status (Timeshift, Snapper, systemd timers, custom).
     pub(super) fn backups_view(&self) -> Element<'_, Message> {
-        let mut column = self.card_head(named("drive-harddisk-system-symbolic"), T.section_backups, Some(("backups", Message::BackupsRefresh)));
+        let mut column = self.card_head(
+            named("drive-harddisk-system-symbolic"),
+            T.section_backups,
+            Some(("backups", Message::BackupsRefresh)),
+        );
         if self.backups.is_empty() {
-            return column.push(text::caption(T.backups_empty)).into();
+            return column.push(text::caption(T.backups_empty)).push(card_settings_cta(Section::Backups)).into();
         }
         for src in &self.backups {
             let stale = src.is_stale(self.prefs.backup_warn_days);
@@ -2053,15 +2141,52 @@ impl App {
         column.into()
     }
 
+    /// Offline recent user files from built-in XDG home folders & recently-used.xbel.
+    pub(super) fn recent_files_view(&self) -> Element<'_, Message> {
+        let mut column = self.card_head_busy(
+            named("document-open-recent-symbolic"),
+            T.section_recent_files,
+            Some(("recent_files", self.recent_files_scanning, Message::RecentFilesRefresh)),
+        );
+        if self.recent_files.is_empty() {
+            return column.push(text::caption(T.recent_files_empty)).push(card_settings_cta(Section::RecentFiles)).into();
+        }
+        let now_sec = jiff::Timestamp::now().as_second();
+        for item in &self.recent_files {
+            let age = crate::recent_files::format_age(item.timestamp, now_sec);
+            let detail = match (item.folder.is_empty(), age.is_empty()) {
+                (false, false) => format!("{} · {age}", item.folder),
+                (false, true) => item.folder.clone(),
+                (true, false) => age,
+                (true, true) => String::new(),
+            };
+            let lead = icon::icon(named(item.icon)).size(16).into();
+            let line = flat_row(
+                Some(lead),
+                item.name.clone(),
+                (!detail.is_empty()).then_some(detail),
+                None,
+                Some(Message::RecentFileOpen(item.path.clone())),
+            );
+            let folder = tip_button("folder-open-symbolic", T.open_folder, Some(Message::RecentFileFolder(item.path.clone())));
+            column = column.push(widget::Row::new().spacing(2).align_y(Alignment::Center).push(line).push(folder));
+        }
+        column.into()
+    }
+
     /// Local Home Assistant entities (lights, switches, scenes, sensors).
     pub(super) fn homeassistant_view(&self) -> Element<'_, Message> {
-        let mut column = self.card_head(icon::from_name("go-home-symbolic").handle(), T.section_homeassistant, Some(("ha", Message::HaRefresh)));
+        let mut column = self.card_head(
+            icon::from_name("go-home-symbolic").handle(),
+            T.section_homeassistant,
+            Some(("ha", Message::HaRefresh)),
+        );
         // (A preview has entities without either: made-up ones.)
         if self.ha_entities.is_empty() && (self.prefs.ha_url.is_empty() || self.prefs.ha_token.is_empty()) {
-            return column.push(text::caption(T.ha_unconfigured)).into();
+            return column.push(text::caption(T.ha_unconfigured)).push(card_settings_cta(Section::HomeAssistant)).into();
         }
         if let Some(err) = &self.ha_error {
-            column = column.push(text::caption(err.as_str()));
+            column = column.push(error_text(err.as_str()));
         }
         for entity in &self.ha_entities {
             let id = entity.entity_id.clone();
@@ -2130,7 +2255,7 @@ impl App {
                     .spacing(6)
                     .align_y(Alignment::Center)
                     .push(icon::from_name(app_icon).size(14))
-                    .push(text::caption(crate::clipboard::one_line(&win.title, 26)).wrapping(iced::widget::text::Wrapping::None).width(Length::Fill));
+                    .push(container(text::caption(crate::clipboard::one_line(&win.title, 48)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true));
                 let framed = container(thumb).width(Length::Fill).clip(true).class(style::thumb_frame());
                 let tile = button::custom(widget::Column::new().spacing(6).push(framed).push(name))
                     .padding(6)
@@ -2152,7 +2277,9 @@ impl App {
 
     /// Other places' time, then timers: started with a click, counted down.
     pub(super) fn clocks_view(&self) -> Element<'_, Message> {
-        let mut column = widget::Column::new().spacing(8);
+        let mut column = self
+            .card_head(named("preferences-system-time-symbolic"), T.section_clocks, None)
+            .spacing(8);
         let here = self.now.offset().seconds();
         for zone in &self.prefs.clocks {
             let Ok(tz) = jiff::tz::TimeZone::get(zone) else { continue };
@@ -2182,10 +2309,15 @@ impl App {
         if !self.prefs.clocks.is_empty() {
             column = column.push(widget::divider::horizontal::light());
         }
-        let presets = [5u64, 10, 15, 30].into_iter().fold(
-            widget::Row::new().spacing(4).align_y(Alignment::Center).push(icon::from_name("preferences-system-time-symbolic").size(18)),
-            |row, minutes| row.push(button::text(format!("{minutes} min")).on_press(Message::StartTimer(Duration::from_secs(minutes * 60), String::new()))),
-        );
+        let preset_btns: Vec<Element<'_, Message>> = [5u64, 10, 15, 30]
+            .into_iter()
+            .map(|minutes| {
+                button::text(format!("{minutes} min"))
+                    .on_press(Message::StartTimer(Duration::from_secs(minutes * 60), String::new()))
+                    .into()
+            })
+            .collect();
+        let presets = widget::flex_row(preset_btns).row_spacing(4).column_spacing(4);
         // Any other length, in minutes, maybe with a name: "10 pasta".
         let start = crate::alarms::timer(&self.timer_input).map(|(length, name)| Message::StartTimer(length, name));
         let custom = widget::Row::new()
@@ -2207,11 +2339,16 @@ impl App {
                     .spacing(8)
                     .align_y(Alignment::Center)
                     .push(text::body(pomodoro::clock(left)))
-                    .push_maybe((!name.is_empty()).then(|| text::body(name.clone())))
+                    .push_maybe((!name.is_empty()).then(|| {
+                        container(text::body(name.clone()).wrapping(iced::widget::text::Wrapping::None))
+                            .max_width(110.0)
+                            .clip(true)
+                    }))
                     .push(widget::determinate_linear(1.0 - left.as_secs_f32() / length.as_secs_f32().max(1.0)).width(Length::Fill))
                     .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::StopTimer(*ends))),
             );
         }
+        column = column.push(widget::divider::horizontal::light());
         // Alarms at a time of day: "7:30 wake up".
         let add = crate::alarms::alarm(&self.alarm_input).is_some().then_some(Message::AddAlarm);
         column = column.push(
@@ -2239,7 +2376,7 @@ impl App {
                     .align_y(Alignment::Center)
                     .push(icon::from_name("alarm-symbolic").size(16))
                     .push(text::body(i18n::clock(a.time())))
-                    .push(text::body(a.name.clone()).width(Length::Fill))
+                    .push(container(text::body(a.name.clone()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                     .push(choice(repeat_label, repeat_on, Message::AlarmRepeat(a.id)))
                     .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::RemoveAlarm(a.id))),
             );
@@ -2253,11 +2390,11 @@ impl App {
         let head = button::custom(
             widget::Row::new()
                 .align_y(Alignment::Center)
-                .push(text::heading(T.applications).width(Length::Fill))
+                .push(text::body(T.applications).font(cosmic::font::bold()).width(Length::Fill))
                 .push(self.chevron(shown)),
         )
         .class(style::flat())
-        .padding([10, 10])
+        .padding([6, 4])
         .width(Length::Fill)
         .on_press(Message::ToggleMixer);
         let column = widget::Column::new().spacing(6).push(head);
@@ -2271,7 +2408,7 @@ impl App {
     pub(super) fn streams(&self) -> Element<'_, Message> {
         let mut column = widget::Column::new().spacing(6);
         if self.audio.streams.is_empty() {
-            column = column.push(container(text::caption(T.no_apps_playing)).padding([0, 10]));
+            column = column.push(container(text::caption(T.no_apps_playing)).padding([0, 4]));
         }
         for stream in &self.audio.streams {
             let level = match self.stream_drag {
@@ -2282,13 +2419,13 @@ impl App {
             let index = stream.index;
             column = column.push(
                 widget::Column::new()
-                    .padding([0, 10])
+                    .spacing(2)
                     .push(
                         widget::Row::new()
                             .spacing(8)
                             .align_y(Alignment::Center)
-                            .push(icon::from_name(stream.icon.as_str()).size(18))
-                            .push(text::caption(stream.app.as_str())),
+                            .push(icon::from_name(stream.icon.as_str()).size(16))
+                            .push(container(text::caption(stream.app.as_str()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true)),
                     )
                     .push(
                         widget::Row::new()
@@ -2304,7 +2441,8 @@ impl App {
                                 0.0,
                                 0.05,
                                 move |v| Message::StreamVolume(index, v),
-                            )),
+                            ))
+                            .push(percent(level)),
                     ),
             );
         }
@@ -2314,14 +2452,10 @@ impl App {
     /// The AI coding assistants signed in to: each window's share used, a
     /// bar, and when it starts over.
     pub(super) fn usage_view(&self) -> Element<'_, Message> {
-        let mut column = widget::Column::new().spacing(6).push(
-            widget::Row::new()
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .push(icon::icon(icons::meter(60.0, 30.0)).size(18))
-                .push(text::heading(T.section_usage).width(Length::Fill))
-                .push(tip_button("preferences-system-symbolic", T.card_settings, Some(Message::OpenSettings(Some("usage")))))
-                .push(self.refresh_button("usage", self.usage_reading, Message::UsageRefresh)),
+        let mut column = self.card_head_busy(
+            icons::meter(60.0, 30.0),
+            T.section_usage,
+            Some(("usage", self.usage_reading, Message::UsageRefresh)),
         );
         let shown: Vec<&usage::Provider> = self.usage_shown().collect();
         if shown.is_empty() && self.usage_at.is_some() {
@@ -2510,12 +2644,27 @@ fn ran<'a>(button: Element<'a, Message>, command: &str) -> Element<'a, Message> 
     widget::tooltip(button, text::caption(command.to_string()), widget::tooltip::Position::Top).into()
 }
 
+/// Right-aligned "Card settings" button shown in empty/unconfigured card states.
+fn card_settings_cta(section: Section) -> Element<'static, Message> {
+    widget::Row::new()
+        .align_y(Alignment::Center)
+        .push(widget::space().width(Length::Fill))
+        .push(button::text(T.card_settings).on_press(Message::OpenCardSettings(Some(section))))
+        .into()
+}
+
 /// An icon button with its name on hover; greyed out without a message.
 /// A line of a list: what leads it, its name with a caption under it, what
 /// ends it. A click on it sends `message`; with none, it only tells.
 fn flat_row<'a>(lead: Option<Element<'a, Message>>, title: String, caption: Option<String>, tail: Option<Element<'a, Message>>, message: Option<Message>) -> Element<'a, Message> {
     let whole = iced::widget::text::Wrapping::None;
-    let words = widget::Column::new().push(text::body(title).wrapping(whole)).push_maybe(caption.map(|caption| text::caption(caption).wrapping(whole))).width(Length::Fill);
+    let words = container(
+        widget::Column::new()
+            .push(text::body(title).wrapping(whole))
+            .push_maybe(caption.map(|caption| text::caption(caption).wrapping(whole))),
+    )
+    .width(Length::Fill)
+    .clip(true);
     let line = widget::Row::new().spacing(8).align_y(Alignment::Center).push_maybe(lead).push(words).push_maybe(tail);
     match message {
         Some(message) => button::custom(line).class(style::flat()).padding([4, 8]).width(Length::Fill).on_press(message).into(),

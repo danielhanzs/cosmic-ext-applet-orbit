@@ -35,6 +35,8 @@ mod moon;
 mod notifications;
 mod phone;
 mod pomodoro;
+mod profiles;
+mod recent_files;
 mod sky;
 mod tilefx;
 mod script;

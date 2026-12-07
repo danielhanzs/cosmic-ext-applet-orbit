@@ -390,12 +390,14 @@ pub enum Section {
     Habits,
     /// Currently open desktop windows with live thumbnails.
     Windows,
+    /// Recently used and recently created files inside the user's home folders.
+    RecentFiles,
     /// The user's own, by its id (see `ScriptCard`).
     Script(u32),
 }
 
 impl Section {
-    pub const ALL: [Section; 26] = [
+    pub const ALL: [Section; 27] = [
         Section::Status,
         Section::Controls,
         Section::Calendar,
@@ -422,6 +424,7 @@ impl Section {
         Section::HomeAssistant,
         Section::Habits,
         Section::Windows,
+        Section::RecentFiles,
     ];
 
     /// Whether this card contributes optional mini-infos/indicators to the panel bar button.
@@ -669,6 +672,10 @@ pub struct Prefs {
     pub ha_entities: Vec<String>,
     /// 20-20-20 eye-care break reminder every 20 minutes.
     pub eye_care: bool,
+    /// User-saved popup card layouts (never holds personal card data or desktop stacks).
+    pub popup_layouts: Vec<crate::profiles::PopupLayout>,
+    /// Per-card settings for the opt-in Recent Files card.
+    pub recent_files: crate::recent_files::RecentFilesPrefs,
 }
 
 /// A saved desktop widget layout profile.
@@ -750,7 +757,7 @@ impl Default for Prefs {
             // The cards added later start off, there to turn on.
             sections: Section::ALL
                 .into_iter()
-                .filter(|s| !matches!(s, Section::Audio | Section::System | Section::Tasks | Section::Clocks | Section::Notes | Section::Docker | Section::Services | Section::Usage | Section::Ssh | Section::Ports | Section::Vms | Section::Phone | Section::Tailscale | Section::Clipboard | Section::Git | Section::Uptime | Section::Backups | Section::HomeAssistant | Section::Habits | Section::Windows))
+                .filter(|s| !matches!(s, Section::Audio | Section::System | Section::Tasks | Section::Clocks | Section::Notes | Section::Docker | Section::Services | Section::Usage | Section::Ssh | Section::Ports | Section::Vms | Section::Phone | Section::Tailscale | Section::Clipboard | Section::Git | Section::Uptime | Section::Backups | Section::HomeAssistant | Section::Habits | Section::Windows | Section::RecentFiles))
                 .collect(),
             weather_place: None,
             weather_places: Vec::new(),
@@ -845,6 +852,8 @@ impl Default for Prefs {
             ha_token: String::new(),
             ha_entities: Vec::new(),
             eye_care: false,
+            popup_layouts: Vec::new(),
+            recent_files: crate::recent_files::RecentFilesPrefs::default(),
         }
     }
 }
@@ -994,7 +1003,7 @@ impl Prefs {
     pub fn column(&self, section: Section) -> usize {
         let own = match section {
             Section::Status | Section::Controls => 0,
-            Section::Calendar | Section::Weather | Section::Tasks | Section::Clocks | Section::Notes | Section::Services | Section::Ssh | Section::Phone | Section::Clipboard | Section::Habits | Section::Windows => 1,
+            Section::Calendar | Section::Weather | Section::Tasks | Section::Clocks | Section::Notes | Section::Services | Section::Ssh | Section::Phone | Section::Clipboard | Section::Habits | Section::Windows | Section::RecentFiles => 1,
             Section::Notifications | Section::Island | Section::Audio | Section::System | Section::Docker | Section::Ports | Section::Vms | Section::Usage | Section::Tailscale | Section::Git | Section::Uptime | Section::Backups | Section::HomeAssistant => 2,
             Section::Script(_) => 2,
         };
@@ -1018,6 +1027,7 @@ impl Prefs {
     }
 
     /// Saves the current desktop stacks under a named profile (overwriting if it exists).
+    #[cfg(test)]
     pub fn save_widget_profile(&mut self, name: &str) {
         let name = name.trim();
         if name.is_empty() {
@@ -1035,6 +1045,14 @@ impl Prefs {
     /// the profile was saved (`scripts`: those there are); and what's kept
     /// about pinned cards follows, as when each is pinned or unpinned.
     pub fn apply_widget_profile(&mut self, name: &str, scripts: &[ScriptCard]) -> bool {
+        if let Some(unified) = self
+            .popup_layouts
+            .iter()
+            .find(|p| p.desktop_stacks.is_some() && p.name.eq_ignore_ascii_case(name.trim()))
+            .cloned()
+        {
+            return crate::profiles::apply(self, &unified, scripts);
+        }
         let Some(profile) = self.widget_profiles.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim())) else {
             return false;
         };
@@ -1671,10 +1689,11 @@ pub fn without_commands(mut prefs: Prefs, now: &Prefs) -> Prefs {
     prefs.sections.extend(now.sections.iter().copied().filter(script));
     prefs.placement.retain(|(s, _)| !script(s));
     prefs.placement.extend(now.placement.iter().copied().filter(|(s, _)| script(s)));
-    // Nor are the user's script cards the file's to put on the desktop, where they'd run.
+    // Nor are the user's script cards the file's to put on the desktop or inside saved layouts, where they'd run.
     for stack in prefs.desktop_stacks.iter_mut().chain(prefs.widget_profiles.iter_mut().flat_map(|profile| &mut profile.stacks)) {
         stack.cards.retain(|card| !script(card));
     }
+    crate::profiles::scrub_scripts(&mut prefs.popup_layouts);
     prefs.desktop_stacks.retain(|stack| !stack.cards.is_empty());
     prefs.desktop_popup_also.retain(|card| !script(card));
     // The scenes are the file's: none of them runs anything here.
@@ -2002,10 +2021,27 @@ mod tests {
 
     #[test]
     fn backwards_compat_and_new_triggers_round_trip() {
-        // Old Prefs JSON without pomodoro_* fields uses defaults.
+        // Old Prefs JSON without pomodoro_*, popup_layouts, or recent_files uses defaults.
         let old_prefs: Prefs = serde_json::from_str(r#"{"dense": true}"#).unwrap();
         assert!(old_prefs.dense);
         assert_eq!((old_prefs.pomodoro_focus, old_prefs.pomodoro_break, old_prefs.pomodoro_long_break), (25, 5, 15));
+        assert!(old_prefs.popup_layouts.is_empty());
+        assert!(!old_prefs.sections.contains(&Section::RecentFiles));
+        assert_eq!(old_prefs.recent_files, crate::recent_files::RecentFilesPrefs::default());
+
+        // without_commands scrubs Section::Script(_) from imported popup_layouts too.
+        let mut imported = Prefs::default();
+        imported.popup_layouts.push(crate::profiles::PopupLayout {
+            name: "Imported".into(),
+            sections: vec![Section::Status, Section::Script(7)],
+            placement: vec![(Section::Script(7), 1)],
+            pinned: vec![Section::Script(7)],
+            ..Default::default()
+        });
+        let cleaned = without_commands(imported, &Prefs::default());
+        assert_eq!(cleaned.popup_layouts[0].sections, vec![Section::Status]);
+        assert!(cleaned.popup_layouts[0].placement.is_empty());
+        assert!(cleaned.popup_layouts[0].pinned.is_empty());
 
         // Old Alarm JSON without weekdays defaults weekdays to false.
         let old_alarm: crate::alarms::Alarm =
