@@ -75,6 +75,11 @@ pub fn dark_style() -> icon::Handle {
     svg(r#"<path d="M6.2 1.3a6.8 6.8 0 1 0 8.5 8.5A5.6 5.6 0 0 1 6.2 1.3z"/>"#)
 }
 
+/// A Git branch symbol: two main-branch nodes and a side branch merging in.
+pub fn git() -> icon::Handle {
+    svg(r#"<circle cx="4.5" cy="3.5" r="2"/><circle cx="4.5" cy="12.5" r="2"/><circle cx="11.5" cy="5.5" r="2"/><path d="M4.5 5.2v5.6M11.5 7.2c0 2.6-1.8 3.6-7 3.8" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round"/>"#)
+}
+
 pub fn keep_awake() -> icon::Handle {
     // A cup of coffee, steaming.
     svg(r#"<path d="M1.5 6h10v4a4 4 0 0 1-4 4h-2a4 4 0 0 1-4-4zm10 1h1a2.5 2.5 0 0 1 0 5h-1.2l.4-1.4h.8a1.1 1.1 0 0 0 0-2.2h-1z"/><path d="M4 1c.8.8.8 1.7 0 2.5s-.8 1.7 0 2.5M7 1c.8.8.8 1.7 0 2.5s-.8 1.7 0 2.5" fill="none" stroke="black" stroke-width="1.1" stroke-linecap="round"/>"#)

@@ -1199,7 +1199,7 @@ impl App {
                     .leading_icon(icon::from_name(icon_name))
                     .height(24)
                     .padding([0, 6])
-                    .on_press(Message::Copy(code)),
+                    .on_press(Message::CopyCode(code)),
             );
         }
         info = info.push(actions);
@@ -1336,7 +1336,7 @@ impl App {
                     widget::Row::new()
                         .spacing(8)
                         .align_y(Alignment::Center)
-                        .push(icon::icon(named("drive-harddisk-symbolic")).size(18))
+                        .push(icon::icon(named("drive-harddisk-system-symbolic")).size(18))
                         .push(text::heading(d.mount.clone()).width(Length::Fill))
                         .push(usage_text),
                 )
@@ -1864,6 +1864,292 @@ impl App {
         column.into()
     }
 
+    /// Tailscale VPN: collapsible header (name, reload, connect toggle),
+    /// expanding directly to the tailnet's clients (including this machine).
+    pub(super) fn tailscale_view(&self) -> Element<'_, Message> {
+        let shown = self.openness("tailscale", self.tailscale_open);
+        let head_row = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(icon::from_name("network-vpn-symbolic").size(18))
+            .push(text::heading("Tailscale").width(Length::Fill))
+            .push(self.refresh_button("tailscale", false, Message::TailscaleRefresh));
+        let Some(status) = &self.tailscale else {
+            let none = container(text::caption(T.tailscale_unavailable)).padding([0, 12, 12, 12]);
+            return widget::Column::new().push(container(head_row).padding(12)).push(none).into();
+        };
+        let switch = widget::toggler(status.connected).on_toggle_maybe((!self.tailscale_busy).then_some(Message::TailscaleToggle));
+        let head = button::custom(head_row.push(switch).push(self.chevron(shown)))
+            .class(style::flat())
+            .padding(12)
+            .width(Length::Fill)
+            .on_press(Message::TailscalePeersToggle);
+        // What there is to tell, folded or not: a login waiting, what went wrong.
+        let login = status.auth_url.as_ref().map(|url| button::suggested(T.tailscale_login).on_press(Message::OpenUrl(url.clone())));
+        let told = widget::Column::new().spacing(4).padding([0, 12]).push_maybe(login).push_maybe(self.tailscale_error.as_deref().map(text::caption));
+        let column = widget::Column::new().push(head).push(told);
+        if shown <= 0.0 {
+            return column.into();
+        }
+        let mut peers = widget::Column::new().spacing(4).padding([0, 8, 8, 8]);
+        if status.peers.is_empty() {
+            peers = peers.push(container(text::caption(T.tailscale_no_peers)).padding([2, 4]));
+        }
+        for peer in &status.peers {
+            let exit = if peer.exit_node { T.tailscale_exit_node } else { "" };
+            let detail = [peer.ip.as_str(), peer.os.as_str(), exit].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+            // A click copies its address (its name, without one).
+            let copied = Some(if peer.ip.is_empty() { &peer.dns_name } else { &peer.ip }).filter(|value| !value.is_empty());
+            let sign = copied.map(|value| icon::from_name(flourish::copy_icon(self.copied.as_ref(), value)).size(14).into());
+            let line = flat_row(Some(state_dot(peer.online, false, self.pulse())), peer.name.clone(), Some(detail), sign, copied.map(|value| Message::Copy(value.clone())));
+            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push(line);
+            let reachable = !peer.is_self && status.connected && peer.online && !peer.ip.is_empty();
+            if !peer.is_self && (peer.exit_node || (reachable && peer.exit_node_option)) {
+                let (icon_name, tip, target) = if peer.exit_node {
+                    ("process-stop-symbolic", T.tailscale_clear_exit_node, None)
+                } else {
+                    ("network-server-symbolic", T.tailscale_use_exit_node, Some(peer.ip.clone()))
+                };
+                row = row.push(tip_button(icon_name, tip, (!self.tailscale_busy).then(|| Message::TailscaleExitNode(target))));
+            }
+            if reachable {
+                row = row.push(tip_button("utilities-terminal-symbolic", T.terminal, Some(Message::TailscaleSsh(peer.ip.clone()))));
+            }
+            peers = peers.push(row);
+        }
+        column.push(fold(peers.into(), shown, 56.0 * status.peers.len().max(1) as f32)).into()
+    }
+
+    /// The clipboard's history: a head that folds it, a search always there
+    /// (typing unfolds), then the pinned and the latest entries, a click on
+    /// one copying it; images side by side, `slots` to a row.
+    pub(super) fn clipboard_view(&self, slots: usize) -> Element<'_, Message> {
+        let per_row = slots.clamp(1, 5);
+        let shown = self.openness("clipboard", self.clipboard_open || !self.clipboard_query.trim().is_empty());
+        let count = self.clipboard_history.len();
+        let clear = (self.clipboard_history.iter().any(|e| !e.pinned))
+            .then(|| self.guarded("clipboard".into(), "edit-clear-all-symbolic", T.clipboard_clear, Some(Message::ClipboardClear), true));
+        let head_row = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(icon::from_name("edit-paste-symbolic").size(18))
+            .push(text::heading(T.section_clipboard))
+            .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill))
+            .push_maybe(clear)
+            .push(self.chevron(shown));
+        let head = button::custom(head_row).class(style::flat()).padding(12).width(Length::Fill).on_press(Message::ClipboardToggle);
+        let search = container(widget::text_input(T.clipboard_search, &self.clipboard_query).on_input(Message::ClipboardQuery)).padding([0, 12, 12, 12]);
+        if shown <= 0.0 {
+            return widget::Column::new().push(head).push(search).into();
+        }
+        let actions = |entry: &crate::clipboard::Entry| {
+            let (star, tip) = if entry.pinned { ("starred-symbolic", T.unpin) } else { ("non-starred-symbolic", T.pin) };
+            [tip_button(star, tip, Some(Message::ClipboardPin(entry.id))), tip_button("edit-delete-symbolic", T.delete, Some(Message::ClipboardDelete(entry.id)))]
+        };
+        // ponytail: the first rows only, the search finds the rest; a list that scrolls, if more are wanted at once.
+        let mut entries = crate::clipboard::visible(&self.clipboard_history, &self.clipboard_query).take(8.max(per_row * 3)).peekable();
+        let mut list = widget::Column::new().spacing(6).padding([0, 12, 12, 12]);
+        if entries.peek().is_none() {
+            list = list.push(text::caption(if count == 0 { T.clipboard_empty } else { T.no_matches }));
+        }
+        while let Some(first) = entries.next() {
+            if first.image.is_none() {
+                let sign = icon::from_name(flourish::copy_icon(self.copied.as_ref(), &first.text)).size(14);
+                let copy = flat_row(Some(sign.into()), crate::clipboard::one_line(&first.text, 56), None, None, Some(Message::Copy(first.text.clone())));
+                list = list.push(widget::Row::new().spacing(2).align_y(Alignment::Center).push(copy).extend(actions(first)));
+                continue;
+            }
+            // The images that follow one another, side by side.
+            let mut images = vec![first];
+            while images.len() < per_row
+                && let Some(more) = entries.next_if(|e| e.image.is_some())
+            {
+                images.push(more);
+            }
+            let mut row = widget::Row::new().spacing(8).width(Length::Fill);
+            for entry in &images {
+                let file = entry.image.as_deref().unwrap_or_default();
+                let thumb: Element<'_, Message> = match self.clipboard_thumbs.get(file).and_then(Option::as_ref) {
+                    Some(handle) => iced::widget::image(handle.clone()).width(Length::Fill).height(Length::Fixed(86.0)).content_fit(iced::ContentFit::Contain).into(),
+                    None => container(icon::from_name("image-x-generic-symbolic").size(28)).center_x(Length::Fill).center_y(Length::Fixed(86.0)).into(),
+                };
+                let foot = widget::Row::new()
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .push(icon::from_name(flourish::copy_icon(self.copied.as_ref(), file)).size(12))
+                    .push(text::caption(entry.size.map_or_else(|| entry.text.clone(), |(w, h)| format!("{w}×{h}"))).wrapping(iced::widget::text::Wrapping::None).width(Length::Fill))
+                    .extend(actions(entry));
+                let copy = button::custom(container(thumb).width(Length::Fill).clip(true).class(style::thumb_frame()))
+                    .class(style::flat())
+                    .padding(2)
+                    .width(Length::Fill)
+                    .on_press(Message::ClipboardCopyImage(file.to_string()));
+                row = row.push(widget::Column::new().spacing(4).width(Length::Fill).push(copy).push(foot));
+            }
+            list = list.push(row.extend((images.len()..per_row).map(|_| widget::space().width(Length::Fill).into())));
+        }
+        widget::Column::new().push(head).push(search).push(fold(list.into(), shown, 500.0)).into()
+    }
+
+    /// A card's first line, in a column for the rest: its sign, its name,
+    /// and the button that reads it again (its key, and what it sends).
+    fn card_head(&self, sign: icon::Handle, name: &'static str, again: Option<(&str, Message)>) -> widget::Column<'static, Message, cosmic::Theme> {
+        let head = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(icon::icon(sign).size(18))
+            .push(text::heading(name).width(Length::Fill))
+            .push_maybe(again.map(|(key, message)| self.refresh_button(key, false, message)));
+        widget::Column::new().spacing(6).push(head)
+    }
+
+    /// Local Git repositories: branch, dirty/untracked/ahead/behind, open terminal/folder.
+    pub(super) fn git_view(&self) -> Element<'_, Message> {
+        let mut column = self.card_head(icons::git(), T.section_git, Some(("git", Message::GitRefresh)));
+        if self.git_repos.is_empty() {
+            return column.push(text::caption(T.git_empty)).into();
+        }
+        // ponytail: the first ten, most lately changed first; a list that scrolls, if someone has more to watch.
+        for repo in self.git_repos.iter().take(10) {
+            // "main · ±3 · ?1 · ↑2": only what there is of each.
+            let count = |sign: char, n: usize| (n > 0).then(|| format!("{sign}{n}"));
+            let state = repo.is_clean().then(|| T.git_clean.to_string());
+            let parts = [Some(repo.branch.clone()), state, count('±', repo.dirty), count('?', repo.untracked), count('↑', repo.ahead), count('↓', repo.behind)];
+            let detail = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let line = flat_row(Some(state_dot(repo.is_clean(), !repo.is_clean(), self.pulse())), repo.name.clone(), Some(detail), None, Some(Message::GitOpenTerminal(repo.path.clone())));
+            let folder = tip_button("folder-open-symbolic", T.open_folder, Some(Message::OpenPath(repo.path.clone())));
+            column = column.push(widget::Row::new().spacing(2).align_y(Alignment::Center).push(line).push(folder));
+        }
+        column.into()
+    }
+
+    /// Server & endpoint uptime/ping monitor.
+    pub(super) fn uptime_view(&self) -> Element<'_, Message> {
+        let mut column = self.card_head(icon::from_name("network-server-symbolic").handle(), T.section_uptime, Some(("uptime", Message::UptimeRefresh)));
+        // Nothing to ask after, or not answered yet.
+        if self.uptime_statuses.is_empty() {
+            return column.push(text::caption(if self.prefs.uptime_endpoints.is_empty() { T.uptime_empty } else { "…" })).into();
+        }
+        for ep in &self.uptime_statuses {
+            // A web address opens; a host pinged only tells.
+            let open = (ep.target.starts_with("http://") || ep.target.starts_with("https://")).then(|| Message::OpenUrl(ep.target.clone()));
+            let detail = text::caption(ep.detail.as_str()).into();
+            column = column.push(flat_row(Some(state_dot(ep.up, !ep.up, self.pulse())), ep.name.clone(), None, Some(detail), open));
+        }
+        column.into()
+    }
+
+    /// Local backup & snapshot status (Timeshift, Snapper, systemd timers, custom).
+    pub(super) fn backups_view(&self) -> Element<'_, Message> {
+        let mut column = self.card_head(named("drive-harddisk-system-symbolic"), T.section_backups, Some(("backups", Message::BackupsRefresh)));
+        if self.backups.is_empty() {
+            return column.push(text::caption(T.backups_empty)).into();
+        }
+        for src in &self.backups {
+            let stale = src.is_stale(self.prefs.backup_warn_days);
+            let tool = text::caption(src.tool.as_str()).into();
+            column = column.push(flat_row(Some(state_dot(!stale, stale, self.pulse())), src.label.clone(), Some(src.detail.clone()), Some(tool), None));
+        }
+        column.into()
+    }
+
+    /// Local Home Assistant entities (lights, switches, scenes, sensors).
+    pub(super) fn homeassistant_view(&self) -> Element<'_, Message> {
+        let mut column = self.card_head(icon::from_name("go-home-symbolic").handle(), T.section_homeassistant, Some(("ha", Message::HaRefresh)));
+        // (A preview has entities without either: made-up ones.)
+        if self.ha_entities.is_empty() && (self.prefs.ha_url.is_empty() || self.prefs.ha_token.is_empty()) {
+            return column.push(text::caption(T.ha_unconfigured)).into();
+        }
+        if let Some(err) = &self.ha_error {
+            column = column.push(text::caption(err.as_str()));
+        }
+        for entity in &self.ha_entities {
+            let id = entity.entity_id.clone();
+            let control: Element<'_, Message> = if matches!(entity.domain.as_str(), "scene" | "script") {
+                tip_button("media-playback-start-symbolic", T.start, Some(Message::HaToggle(id)))
+            } else if entity.is_toggleable() {
+                widget::toggler(entity.is_on()).on_toggle(move |_| Message::HaToggle(id.clone())).into()
+            } else {
+                text::body(entity.display_state()).into()
+            };
+            column = column.push(flat_row(None, entity.name.clone(), Some(entity.entity_id.clone()), Some(control), None));
+        }
+        column.into()
+    }
+
+    /// Daily habit tracker: checkable routines, streak count, 7-day dot strip.
+    pub(super) fn habits_view(&self) -> Element<'_, Message> {
+        let today = self.now.date();
+        let mut column = self.card_head(icon::from_name("emblem-ok-symbolic").handle(), T.section_habits, None);
+        if self.habits.is_empty() {
+            column = column.push(text::caption(T.habits_empty));
+        } else {
+            for habit in &self.habits {
+                let done = crate::habits::is_done_on(habit, today);
+                let streak = crate::habits::streak(habit, today);
+                let week = crate::habits::last_7_days(habit, today);
+                let dots = widget::Row::with_children(week.map(|day_done| state_dot(day_done, false, None))).spacing(3).align_y(Alignment::Center);
+                let check = icon::from_name(if done { "checkbox-checked-symbolic" } else { "checkbox-symbolic" }).size(16);
+                let days = (streak > 0).then(|| i18n::using("habits-streak", &[streak.to_string()]));
+                let line = flat_row(Some(check.into()), habit.name.clone(), days, Some(dots.into()), Some(Message::HabitToggle(habit.id)));
+                // Its days go with it: asked first.
+                let delete = self.guarded(format!("habit:{}", habit.id), "edit-delete-symbolic", T.delete, Some(Message::HabitDelete(habit.id)), true);
+                column = column.push(widget::Row::new().spacing(2).align_y(Alignment::Center).push(line).push(delete));
+            }
+        }
+        let add_row = widget::Row::new()
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .push(
+                widget::text_input(T.habits_add_placeholder, &self.habit_input)
+                    .on_input(Message::HabitInput)
+                    .on_submit(|_| Message::HabitAdd),
+            )
+            .push(tip_button("list-add-symbolic", T.add, Some(Message::HabitAdd)));
+        column.push(add_row).into()
+    }
+
+    /// The open windows, `slots` (1 to 5) to a row: each its picture (its
+    /// app's icon until there is one), its name, a click bringing it up,
+    /// and a button in its corner that closes it.
+    pub(super) fn windows_view(&self, slots: usize) -> Element<'_, Message> {
+        let per_row = slots.clamp(1, 5);
+        let mut column = self.card_head(named("focus-windows-symbolic"), T.section_windows, Some(("windows", Message::WindowsCapture))).spacing(8);
+        if self.open_windows.is_empty() {
+            return column.push(text::caption(T.windows_empty)).into();
+        }
+        for group in self.open_windows.chunks(per_row) {
+            let mut row = widget::Row::new().spacing(8).width(Length::Fill);
+            for win in group {
+                let app_icon = crate::apps::icon_for_app_id(&self.installed_apps, &win.app_id).unwrap_or("application-x-executable-symbolic");
+                let thumb: Element<'_, Message> = match self.window_thumbs.get(&win.id) {
+                    Some(handle) => iced::widget::image(handle.clone()).width(Length::Fill).height(Length::Fixed(92.0)).content_fit(iced::ContentFit::Contain).into(),
+                    None => container(icon::from_name(app_icon).size(32)).center_x(Length::Fill).center_y(Length::Fixed(92.0)).into(),
+                };
+                let name = widget::Row::new()
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .push(icon::from_name(app_icon).size(14))
+                    .push(text::caption(crate::clipboard::one_line(&win.title, 26)).wrapping(iced::widget::text::Wrapping::None).width(Length::Fill));
+                let framed = container(thumb).width(Length::Fill).clip(true).class(style::thumb_frame());
+                let tile = button::custom(widget::Column::new().spacing(6).push(framed).push(name))
+                    .padding(6)
+                    .width(Length::Fill)
+                    .class(style::window_tile(win.active))
+                    .on_press(Message::WindowActivate(win.id.clone()));
+                // The window is asked to close, as by its own button: an app with something unsaved asks back.
+                let close = button::custom(icon::from_name("window-close-symbolic").size(12))
+                    .padding(5)
+                    .class(theme::Button::Destructive)
+                    .on_press(Message::WindowClose(win.id.clone()));
+                let corner = container(widget::tooltip(close, text::caption(T.close), widget::tooltip::Position::Left)).width(Length::Fill).align_x(Alignment::End).padding([4, 4, 0, 0]);
+                row = row.push(iced::widget::stack![tile, corner].width(Length::Fill));
+            }
+            column = column.push(row.extend((group.len()..per_row).map(|_| widget::space().width(Length::Fill).into())));
+        }
+        column.into()
+    }
+
     /// Other places' time, then timers: started with a click, counted down.
     pub(super) fn clocks_view(&self) -> Element<'_, Message> {
         let mut column = widget::Column::new().spacing(8);
@@ -2225,6 +2511,18 @@ fn ran<'a>(button: Element<'a, Message>, command: &str) -> Element<'a, Message> 
 }
 
 /// An icon button with its name on hover; greyed out without a message.
+/// A line of a list: what leads it, its name with a caption under it, what
+/// ends it. A click on it sends `message`; with none, it only tells.
+fn flat_row<'a>(lead: Option<Element<'a, Message>>, title: String, caption: Option<String>, tail: Option<Element<'a, Message>>, message: Option<Message>) -> Element<'a, Message> {
+    let whole = iced::widget::text::Wrapping::None;
+    let words = widget::Column::new().push(text::body(title).wrapping(whole)).push_maybe(caption.map(|caption| text::caption(caption).wrapping(whole))).width(Length::Fill);
+    let line = widget::Row::new().spacing(8).align_y(Alignment::Center).push_maybe(lead).push(words).push_maybe(tail);
+    match message {
+        Some(message) => button::custom(line).class(style::flat()).padding([4, 8]).width(Length::Fill).on_press(message).into(),
+        None => container(line).padding([4, 8]).width(Length::Fill).into(),
+    }
+}
+
 pub(super) fn tip_button(icon_name: &'static str, tip: &'static str, message: Option<Message>) -> Element<'static, Message> {
     widget::tooltip(button::icon(icon::from_name(icon_name)).padding(4).on_press_maybe(message), text::caption(tip), widget::tooltip::Position::Left)
         .into()

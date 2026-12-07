@@ -155,6 +155,54 @@ pub fn flat() -> theme::Button {
     })
 }
 
+/// An open window's tile: edged, in the accent while it's the one in use
+/// or under the pointer.
+pub fn window_tile(active: bool) -> theme::Button {
+    custom(move |t, s| {
+        let cosmic = t.cosmic();
+        let accent: Color = cosmic.accent_color().into();
+        let (background, edge, width): (Color, Color, f32) = match s {
+            State::Active if active => (Color::from(cosmic.button.base).scale_alpha(0.4), accent, 1.5),
+            State::Active => (Color::from(cosmic.button.base).scale_alpha(0.4), Color::from(cosmic.on_bg_color()).scale_alpha(0.12), 1.0),
+            State::Hovered => (cosmic.button.hover.into(), accent.scale_alpha(0.75), 1.5),
+            State::Pressed => (cosmic.button.pressed.into(), accent, 1.5),
+        };
+        let mut style = button::Style::new();
+        style.background = Some(Background::Color(background));
+        style.border_radius = 10.0.into();
+        style.border_width = width;
+        style.border_color = edge;
+        style.text_color = Some(cosmic.on_bg_color().into());
+        style
+    })
+}
+
+/// What a small picture sits on (a window's, a copied image's): a faint
+/// plate, its corners round.
+pub fn thumb_frame() -> theme::Container<'static> {
+    theme::Container::custom(|t| cosmic::widget::container::Style {
+        background: Some(Color::from(t.cosmic().button.base).scale_alpha(0.5).into()),
+        border: cosmic::iced::Border { radius: 8.0.into(), ..Default::default() },
+        ..Default::default()
+    })
+}
+
+/// A search result pre-highlighted as if hovered (the one Enter will run).
+pub fn active_hover() -> theme::Button {
+    custom(|t, s| {
+        let cosmic = t.cosmic();
+        let mut style = button::Style::new();
+        style.background = match s {
+            State::Active | State::Hovered => Some(Background::Color(cosmic.button.hover.into())),
+            State::Pressed => Some(Background::Color(cosmic.button.pressed.into())),
+        };
+        style.text_color = Some(cosmic.background(t.transparent).on.into());
+        style.icon_color = style.text_color;
+        style.border_radius = cosmic.corner_radii.radius_s.into();
+        style
+    })
+}
+
 /// A tile's icon on a little square of its own: the accent when lit (the
 /// medium contrast tiles), or a faint one.
 pub fn icon_box(lit: bool) -> theme::Container<'static> {

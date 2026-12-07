@@ -56,26 +56,30 @@
       <li>Settings searched by name, exported to a file and imported, a file's commands shown first</li>
       <li>Degrees and wind in your units, the week's first day, reduced motion, tight spacing and a compact popup as settings; the clock follows COSMIC's 12 or 24 hours</li>
       <li>Quick to-dos and events, a note card, seeking in the playing track, keep awake for a while, and Do not disturb while a pomodoro focus runs</li>
-      <li>Opens as a dropdown, side panel or fullscreen, in one to three columns; one surface or separate islands, each card shown or hidden and in any order</li>
+      <li>Opens as a dropdown, side panel or fullscreen, in one to three columns with independent per-column widths (1–5 items per row); one surface or separate islands, each card shown or hidden and in any order</li>
+      <li>Open windows card with live preview thumbnails (1–5 per row), plus keyboard-navigable Start Menu launcher search across open windows, installed applications, quick commands, calculator and settings</li>
+      <li>Native Wayland clipboard history for text and images (with 1–5 per-row image grid, search, pinning and password-manager filtering)</li>
+      <li>Git projects, Uptime &amp; ping monitor, Backups &amp; snapshots (Timeshift, Snapper, systemd timers), Tailscale, Home Assistant LAN control, daily Habits with streaks, Screen OCR and 20-20-20 eye-break reminders</li>
+      <li>Desktop widget stacks with drag-and-drop Layout Editor, named Widget profiles and extended automatic Scenes</li>
       <li>In 76 languages, with dates in the region's format</li>
     </ul>
   </description>
   <screenshots>
     <screenshot type="default">
       <caption>Quick tiles, sliders, the calendar and the weather with air quality, in one popup</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.2/data/screenshots/dropdown.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.1.0/data/screenshots/dropdown.png</image>
     </screenshot>
     <screenshot>
       <caption>Three columns: calendar, weather, clocks, tasks, a note, system and AI usage</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.2/data/screenshots/columns.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.1.0/data/screenshots/columns.png</image>
     </screenshot>
     <screenshot>
       <caption>As separate islands, with medium-contrast tiles, the AI usage and world clocks</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.2/data/screenshots/islands.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.1.0/data/screenshots/islands.png</image>
     </screenshot>
     <screenshot>
       <caption>The settings window: how the popup opens and how its cards come in</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.0.2/data/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.1.0/data/screenshots/settings.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.danielhanzs.CosmicExtAppletOrbit.desktop</launchable>
@@ -120,6 +124,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.1.0" date="2026-12-07">
+      <description>
+        <p>Open windows card with live Wayland thumbnails, close buttons and per-column 1 to 5 items-per-row widths; Start Menu launcher search across open windows, installed applications, quick commands, calculator and settings with full keyboard navigation and optional Super key binding; native Wayland text and image clipboard history with multi-column image layout and password-manager filtering; new cards for Git projects, Uptime and ping, Backups and snapshots, Tailscale, Home Assistant LAN control and daily Habits; Screen OCR tile, 20-20-20 eye-care reminders, extended automatic Scenes and named Desktop Widget profiles.</p>
+      </description>
+    </release>
     <release version="2.0.2" date="2026-12-04">
       <description>
         <p>The weather card keeps its size while another place is read, with a spinner, and the calendar always shows six weeks: neither jumps any more when turned.</p>

@@ -26,8 +26,9 @@ pub fn command(program: &str) -> tokio::process::Command {
 /// ended): what it printed, or what went wrong (its error output).
 pub async fn output(program: &str, args: &[&str], secs: u64) -> Result<String, String> {
     // A shell's script is the user's own command (a script card's, a
-    // tile's): it may hold a token, so it stays out of the journal.
-    let shown = if program == "sh" { "-c …".to_string() } else { args.join(" ") };
+    // tile's): it may hold a token, so it stays out of the journal. As
+    // may an address asked of curl ("user:password@", "?token=").
+    let shown = if matches!(program, "sh" | "curl") { "…".to_string() } else { args.join(" ") };
     let run = command(program).args(args).kill_on_drop(true).output();
     match tokio::time::timeout(std::time::Duration::from_secs(secs), run).await {
         Ok(Ok(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
@@ -55,14 +56,21 @@ pub fn random<const N: usize>() -> Option<[u8; N]> {
     Some(bytes)
 }
 
+/// A host program for a thread of its own to start and wait for (`command`
+/// is the runtime's). In a sandbox it outlives Orbit.
+pub fn blocking(program: &str) -> std::process::Command {
+    if in_flatpak() {
+        let mut command = std::process::Command::new("flatpak-spawn");
+        command.args(["--host", program]);
+        command
+    } else {
+        std::process::Command::new(program)
+    }
+}
+
 /// Starts a host program and leaves it be.
 pub fn spawn(program: &str, args: &[&str]) {
-    let result = if in_flatpak() {
-        std::process::Command::new("flatpak-spawn").arg("--host").arg(program).args(args).spawn()
-    } else {
-        std::process::Command::new(program).args(args).spawn()
-    };
-    match result {
+    match blocking(program).args(args).spawn() {
         // Reaped by a thread, not left a zombie.
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());

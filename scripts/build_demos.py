@@ -56,6 +56,14 @@ CARDS: list[CardSpec] = [
     CardSpec("ports", "Open ports", "What listens, narrowed as typed.", "dropdown,islands,demo:ports"),
     CardSpec("island", "Now playing", "Paused, played, the next track.", "dropdown,islands,demo:island"),
     CardSpec("phone", "Phone (KDE Connect)", "Battery, ring, ping and sharing.", "dropdown,islands,demo:phone"),
+    CardSpec("windows", "Open windows", "Live window previews in 1–5 columns per row, switch or close.", "dropdown,islands,demo:windows"),
+    CardSpec("clipboard", "Clipboard history", "Text and image previews in a grid, pinned and searchable as you type.", "dropdown,islands,demo:clipboard"),
+    CardSpec("habits", "Habits", "Daily checkable routines, streaks, 7-day history and quick add.", "dropdown,islands,demo:habits"),
+    CardSpec("git", "Git projects", "Branches, dirty and ahead/behind counts across local repos.", "dropdown,islands,demo:git"),
+    CardSpec("uptime", "Uptime & ping", "HTTP status codes and latency for your servers and sites.", "dropdown,islands,demo:uptime"),
+    CardSpec("backups", "Backups & snapshots", "Timeshift, Snapper and systemd backup status at a glance.", "dropdown,islands,demo:backups"),
+    CardSpec("homeassistant", "Home Assistant", "Local lights, switches, scenes and sensors over LAN.", "dropdown,islands,demo:homeassistant"),
+    CardSpec("tailscale", "Tailscale", "Tailnet status, peers, exit nodes and one-click SSH.", "dropdown,islands,demo:tailscale"),
     CardSpec("desktop_stacks", "Desktop widget stacks", "Auto-height masonry stacks, drag & drop & overlap layers.", None),
 ]
 
@@ -631,7 +639,11 @@ def cmd_capture(args: argparse.Namespace) -> None:
             running.append(subprocess.Popen([*shoot, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             time.sleep(max(0.0, t0 + (n + 1) / CAPTURE_FPS - time.monotonic()))
         for shot in running:
-            shot.wait()
+            try:
+                shot.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                shot.kill()
+                shot.wait()
         proc.terminate()
         try:
             proc.wait(timeout=3)

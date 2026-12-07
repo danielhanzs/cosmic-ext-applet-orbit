@@ -200,6 +200,21 @@ pub async fn notify(summary: String, body: String) {
 /// Orbit's bodies are plain text: escaped, as COSMIC's server reads markup
 /// (and links) in them, which an event's title or a file name could carry.
 pub async fn notify_with(summary: String, body: String, actions: Vec<(&'static str, String)>) -> Option<u32> {
+    send(summary, body, actions, 0).await
+}
+
+/// One that comes again and again (the eyes' break): in the place of the
+/// one before it, not piled on it.
+// ponytail: sent whether anyone is at the screen; skipped while idle, once Orbit watches for that.
+pub async fn remind(summary: String, body: String) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    if let Some(id) = send(summary, body, Vec::new(), LAST.load(Ordering::Relaxed)).await {
+        LAST.store(id, Ordering::Relaxed);
+    }
+}
+
+async fn send(summary: String, body: String, actions: Vec<(&'static str, String)>, replaces: u32) -> Option<u32> {
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let conn = crate::bus::session().await.ok()?;
     let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
@@ -211,7 +226,7 @@ pub async fn notify_with(summary: String, body: String, actions: Vec<(&'static s
             "/org/freedesktop/Notifications",
             Some(NOTIFICATIONS),
             "Notify",
-            &("Orbit", 0u32, "alarm-symbolic", summary, body, actions, hints, -1i32),
+            &("Orbit", replaces, "alarm-symbolic", summary, body, actions, hints, -1i32),
         )
         .await
         .ok()?;

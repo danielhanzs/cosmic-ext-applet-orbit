@@ -39,8 +39,21 @@ impl App {
         checked: bool,
         message: Option<Message>,
     ) -> Element<'static, Message> {
+        self.card_item_styled(icon_handle, title, subtitle, checked, false, message)
+    }
+
+    /// Card item with optional pre-hovered (Enter-selected) visual highlight.
+    pub(super) fn card_item_styled(
+        &self,
+        icon_handle: icon::Handle,
+        title: impl Into<String>,
+        subtitle: Option<String>,
+        checked: bool,
+        highlighted: bool,
+        message: Option<Message>,
+    ) -> Element<'static, Message> {
         button::custom(item_body(icon_handle, title.into(), subtitle, checked))
-            .class(theme::Button::MenuItem)
+            .class(if highlighted { style::active_hover() } else { theme::Button::MenuItem })
             .padding([8, 10])
             .width(Length::Fill)
             .on_press_maybe(message)
@@ -424,6 +437,22 @@ impl App {
                         .push(widget::toggler(self.prefs.pomodoro_panel).on_toggle(Message::PomodoroPanel)),
                 );
                 column = column.push(container(switch(T.focus_dnd, self.prefs.focus_dnd, Message::FocusDnd)).padding([8, INSET]));
+                let eye_label = match self.eye_care.remaining(Instant::now()) {
+                    Some(rem) if self.prefs.eye_care => format!("{} ({})", T.eye_care, pomodoro::clock(rem)),
+                    _ => T.eye_care.to_string(),
+                };
+                column = column.push(
+                    widget::Row::new()
+                        .padding([8, INSET])
+                        .align_y(Alignment::Center)
+                        .push(
+                            widget::Column::new()
+                                .push(text::body(eye_label))
+                                .push(text::caption(T.eye_care_hint))
+                                .width(Length::Fill),
+                        )
+                        .push(widget::toggler(self.prefs.eye_care).on_toggle(Message::EyeCareToggle)),
+                );
                 column = column.push(focus_week(&self.focus_days, self.now.date()));
             }
             Page::KeepAwake => {

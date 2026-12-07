@@ -198,10 +198,15 @@ pub fn week(days: &Days, today: jiff::civil::Date) -> Vec<(jiff::civil::Date, u3
 /// Days in a row with some focus, back from today, or from yesterday
 /// while today has none yet.
 pub fn streak(days: &Days, today: jiff::civil::Date) -> u32 {
-    let focused = |d: jiff::civil::Date| days.get(&d.to_string()).is_some_and(|m| *m > 0);
-    let mut day = if focused(today) { today } else { today.yesterday().unwrap_or(today) };
+    streak_of(|d| days.get(&d.to_string()).is_some_and(|m| *m > 0), today)
+}
+
+/// Days in a row that are `done`, back from today, or from yesterday
+/// while today isn't yet.
+pub fn streak_of(done: impl Fn(jiff::civil::Date) -> bool, today: jiff::civil::Date) -> u32 {
+    let mut day = if done(today) { today } else { today.yesterday().unwrap_or(today) };
     let mut n = 0;
-    while focused(day) {
+    while done(day) {
         n += 1;
         let Ok(before) = day.yesterday() else { break };
         day = before;
@@ -226,6 +231,35 @@ pub fn hours_minutes(minutes: u32) -> String {
         (0, m) => format!("{m} min"),
         (h, 0) => format!("{h} h"),
         (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// 20-20-20 eye-care break reminder: fires every 20 minutes while enabled.
+pub const EYE_CARE_INTERVAL: Duration = Duration::from_secs(20 * 60);
+
+#[derive(Debug, Clone, Default)]
+pub struct EyeCare {
+    next_break: Option<Instant>,
+}
+
+impl EyeCare {
+    pub fn set_enabled(&mut self, enabled: bool, now: Instant) {
+        self.next_break = enabled.then(|| self.next_break.unwrap_or(now + EYE_CARE_INTERVAL));
+    }
+
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.next_break.map(|next| next.saturating_duration_since(now))
+    }
+
+    /// Returns `true` when 20 minutes have elapsed and schedules the next reminder.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        let Some(next) = self.next_break else { return false };
+        if now >= next {
+            self.next_break = Some(now + EYE_CARE_INTERVAL);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -338,5 +372,19 @@ mod tests {
         p.skip(at_2m);
         assert_eq!(p.phase, Phase::Break);
         assert_eq!(p.remaining(at_2m), Duration::from_secs(10 * 60));
+    }
+
+    #[test]
+    fn eye_care_fires_every_20_minutes() {
+        let t0 = Instant::now();
+        let mut eye = EyeCare::default();
+        assert!(!eye.tick(t0 + EYE_CARE_INTERVAL));
+        eye.set_enabled(true, t0);
+        assert!(!eye.tick(t0 + Duration::from_secs(600)));
+        assert!(eye.tick(t0 + EYE_CARE_INTERVAL));
+        assert!(!eye.tick(t0 + EYE_CARE_INTERVAL + Duration::from_secs(60)));
+        assert!(eye.tick(t0 + EYE_CARE_INTERVAL * 2));
+        eye.set_enabled(false, t0 + EYE_CARE_INTERVAL * 2);
+        assert!(eye.remaining(t0 + EYE_CARE_INTERVAL * 2).is_none());
     }
 }

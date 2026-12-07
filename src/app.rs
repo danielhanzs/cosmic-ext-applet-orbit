@@ -24,7 +24,7 @@ use crate::{
     icons,
     desktop,
     style,
-    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, usage, shift::{moved, room, shift}, swipe::{swipe, wheel}, system, tasks, widgets, workspaces,
+    ddc, dev, displays, docker, flourish, frost, keyboard, phone, script, services, tailscale, usage, shift::{moved, room, shift}, swipe::{swipe, wheel}, system, tasks, widgets, workspaces,
     i18n::{self, T},
     media::{self, Media},
     notifications::{self, Notification},
@@ -50,7 +50,55 @@ mod desktop_widgets;
 mod pages;
 mod search;
 
+/// Normal 2-slot column width.
 const WIDTH: f32 = 380.0;
+/// Fixed width of one item slot inside a column (2 * 174 + 8 + 24 = 380).
+const ITEM_WIDTH: f32 = 174.0;
+const ITEM_GAP: f32 = 8.0;
+const CARD_PAD_X: f32 = 24.0;
+
+/// Pixel width of a column with `slots` (1..=5) fixed-size items per row.
+/// `slots = 2` is 380 px (the original normal column width).
+pub(crate) fn column_width(slots: u8) -> f32 {
+    let s = slots.clamp(1, 5) as f32;
+    CARD_PAD_X + s * ITEM_WIDTH + (s - 1.0) * ITEM_GAP
+}
+
+/// How many item slots a card `width` wide has room for: `column_width`, backwards.
+pub(crate) fn slots_for(width: f32) -> usize {
+    (((width - CARD_PAD_X + ITEM_GAP) / (ITEM_WIDTH + ITEM_GAP)) as usize).clamp(1, 5)
+}
+
+/// How many of the columns, each as wide as its `slots` make it, fit side
+/// by side in `room`: one at the least.
+fn columns_that_fit(slots: impl Iterator<Item = u8>, room: f32, gap: f32) -> usize {
+    let mut used = -gap;
+    slots
+        .take_while(|slots| {
+            used += column_width(*slots) + gap;
+            used <= room
+        })
+        .count()
+        .max(1)
+}
+
+/// Scales configured per-column widths proportionally only if their total
+/// exceeds `max_total`, so the popup never overflows the screen.
+fn fit_column_widths(slots: &[u8], max_total: f32, gap: f32) -> Vec<f32> {
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let raw: Vec<f32> = slots.iter().map(|&s| column_width(s)).collect();
+    let gaps = gap * slots.len().saturating_sub(1) as f32;
+    let sum: f32 = raw.iter().sum();
+    let avail = (max_total - gaps).max(column_width(1));
+    if sum <= avail {
+        raw
+    } else {
+        let scale = avail / sum;
+        raw.into_iter().map(|w| (w * scale).floor().max(160.0)).collect()
+    }
+}
 /// Right of the islands, for the scrollbar: its 8 and 4 of air, so it isn't
 /// drawn over the cards. One surface has the room in its own padding.
 const GUTTER: f32 = 12.0;
@@ -118,6 +166,7 @@ pub enum Tile {
     Drives,
     Record,
     ColorPicker,
+    Ocr,
     /// The user's own, by its id.
     Custom(u32),
     /// A scene of `Prefs::scenes`, by its id.
@@ -125,7 +174,7 @@ pub enum Tile {
 }
 
 impl Tile {
-    pub const ALL: [Tile; 26] = [
+    pub const ALL: [Tile; 27] = [
         Tile::Wifi,
         Tile::Bluetooth,
         Tile::Vpn,
@@ -152,6 +201,7 @@ impl Tile {
         Tile::Drives,
         Tile::Record,
         Tile::ColorPicker,
+        Tile::Ocr,
     ];
 
     /// Shown at first, and after a reset.
@@ -193,6 +243,7 @@ impl Tile {
             Tile::GameMode => named("input-gaming-symbolic"),
             Tile::Record => named("media-record-symbolic"),
             Tile::ColorPicker => named("color-select-symbolic"),
+            Tile::Ocr => named("scanner-symbolic"),
             Tile::Keyboard => named("input-keyboard-symbolic"),
             Tile::Touchpad => named("input-touchpad-symbolic"),
             Tile::Custom(_) => named("application-x-executable-symbolic"),
@@ -226,6 +277,7 @@ impl Tile {
             Tile::GameMode => T.game_mode,
             Tile::Record => T.screen_recording,
             Tile::ColorPicker => T.color_picker,
+            Tile::Ocr => T.ocr,
             Tile::Displays => T.displays,
             Tile::Drives => T.drives,
             Tile::Custom(_) | Tile::Scene(_) => "",
@@ -241,11 +293,18 @@ impl Tile {
 /// Lays tiles out in rows of four columns: wide tiles take two, small ones
 /// one. Each tile keeps its index in `tiles`, for dragging.
 pub(crate) fn rows(tiles: &[Tile], small: &[Tile]) -> Vec<Vec<(usize, Tile)>> {
+    rows_with_cap(tiles, small, 4)
+}
+
+/// Same as `rows`, with a custom row capacity (`slots * 2`: 2 for narrow,
+/// 4 for normal, up to 10 for 5-wide columns).
+pub(crate) fn rows_with_cap(tiles: &[Tile], small: &[Tile], cap: u16) -> Vec<Vec<(usize, Tile)>> {
+    let cap = cap.max(2);
     let mut rows: Vec<Vec<(usize, Tile)>> = vec![Vec::new()];
     let mut used = 0;
     for (i, tile) in tiles.iter().enumerate() {
         let width = if small.contains(tile) { 1 } else { 2 };
-        if used + width > 4 {
+        if used + width > cap {
             rows.push(Vec::new());
             used = 0;
         }
@@ -363,10 +422,59 @@ pub struct App {
     /// Docker's stacks (None: no Docker to ask), and the ones opened.
     docker: Option<Vec<docker::Stack>>,
     docker_open: Vec<String>,
+    /// Tailscale VPN status (None: not installed or daemon unreachable).
+    tailscale: Option<tailscale::Status>,
+    tailscale_open: bool,
+    tailscale_busy: bool,
+    tailscale_error: Option<String>,
+    /// Local clipboard history & filter query.
+    clipboard_history: Vec<crate::clipboard::Entry>,
+    /// Changed here and not saved yet: at the next second (see `Tick`).
+    clipboard_dirty: bool,
+    /// When the saved history (and the habits) were written, as last read.
+    clipboard_seen: Option<std::time::SystemTime>,
+    habits_seen: Option<std::time::SystemTime>,
+    /// The copied images' pictures, by file; None: asked for, or not to be read.
+    clipboard_thumbs: std::collections::HashMap<String, Option<iced::widget::image::Handle>>,
+    /// A code Orbit copied from a notification: not for the history.
+    unkept: Option<String>,
+    clipboard_query: String,
+    clipboard_open: bool,
+    /// Local Git repositories status.
+    git_repos: Vec<crate::git::Repo>,
+    /// Server / endpoint uptime results.
+    uptime_statuses: Vec<crate::uptime::Status>,
+    /// Local backup & snapshot sources.
+    backups: Vec<crate::backups::Source>,
+    /// Local Home Assistant entities & last error.
+    ha_entities: Vec<crate::homeassistant::Entity>,
+    ha_error: Option<String>,
+    /// Daily habits & new-habit input.
+    habits: Vec<crate::habits::Habit>,
+    habit_input: String,
+    /// 20-20-20 eye-care break timer.
+    eye_care: pomodoro::EyeCare,
+    /// A sound output a scene asked for that wasn't there yet (a headset
+    /// just connecting), by a part of its name, and since when.
+    output_wanted: Option<(String, Instant)>,
+    /// Whether `tesseract` is available for the Screen OCR tile.
+    ocr_ready: bool,
+    /// Currently open desktop windows (from COSMIC toplevel protocol).
+    open_windows: Vec<workspaces::OpenWindow>,
+    /// Captured RGBA thumbnails keyed by window id.
+    window_thumbs: std::collections::HashMap<String, iced::widget::image::Handle>,
+    /// Installed launchable desktop applications (for Start Menu search & window icons).
+    installed_apps: Vec<crate::apps::DesktopApp>,
+    /// Index of the keyboard-selected search result.
+    search_selected: usize,
     /// The AI assistants signed in to, with their limits; when last read,
     /// and whether a read runs.
     usage: Vec<usage::Provider>,
     usage_at: Option<Instant>,
+    /// When the cards that ask the network or walk folders were last read.
+    slow_at: Option<Instant>,
+    /// When the installed apps were last listed.
+    apps_at: Option<Instant>,
     /// The windows told to be nearly used up, till they start over.
     usage_told: Vec<(&'static str, usage::Window)>,
     usage_reading: bool,
@@ -661,8 +769,10 @@ pub enum Message {
     SearchType(String),
     /// Backspace: the search a letter shorter.
     SearchBack,
-    /// Enter: the first thing found.
+    /// Enter: the selected thing found.
     SearchGo,
+    /// Arrow up/down: move selection through search results.
+    SearchMove(isize),
     SearchClear,
     /// The wheel over a window: on the panel's, the volume.
     Wheel(window::Id, iced::mouse::ScrollDelta),
@@ -743,6 +853,51 @@ pub enum Message {
     PhoneSendFiles(String),
     /// A phone notification, by its object.
     PhoneDismiss(String),
+    Tailscale(Option<tailscale::Status>),
+    TailscaleRefresh,
+    TailscaleToggle(bool),
+    TailscalePeersToggle,
+    TailscaleExitNode(Option<String>),
+    TailscaleSsh(String),
+    TailscaleDone(Result<(), String>, Option<tailscale::Status>),
+    /// Text or image just copied somewhere.
+    ClipboardRead(crate::clipboard::Captured),
+    ClipboardThumbs(Vec<(String, image::RgbaImage)>),
+    CopyCode(String),
+    ClipboardCopyImage(String),
+    ClipboardQuery(String),
+    ClipboardToggle,
+    ClipboardPin(u64),
+    ClipboardDelete(u64),
+    ClipboardClear,
+    GitRepos(Vec<crate::git::Repo>),
+    GitRefresh,
+    GitOpenTerminal(String),
+    UptimeStatuses(Vec<crate::uptime::Status>),
+    UptimeRefresh,
+    Backups(Vec<crate::backups::Source>),
+    BackupsRefresh,
+    HaEntities(Result<Vec<crate::homeassistant::Entity>, String>),
+    HaRefresh,
+    HaToggle(String),
+    HabitInput(String),
+    HabitAdd,
+    HabitQuickAdd(String),
+    HabitToggle(u32),
+    HabitDelete(u32),
+    OcrReady(bool),
+    OcrDone(Result<Option<String>, String>),
+    QuickTask(String),
+    QuickNote(String),
+    EyeCareToggle(bool),
+    AppPoll,
+    /// The processes running; None: not read this time.
+    AppsRunning(Option<Vec<String>>),
+    InstalledApps(Vec<crate::apps::DesktopApp>),
+    WindowsCapture,
+    WindowActivate(String),
+    WindowClose(String),
+    LaunchApp(String),
     Ended(Vec<dev::Port>, bool, Vec<dev::Process>),
     Console(String),
     /// The services of the system (false) or the user.
@@ -1379,6 +1534,7 @@ impl App {
                 (named("media-record-symbolic"), self.recording.is_some(), subtitle, None)
             }
             Tile::ColorPicker => (named("color-select-symbolic"), false, String::new(), None),
+            Tile::Ocr => (named("scanner-symbolic"), false, String::new(), None),
             Tile::Custom(id) => {
                 let custom = self.prefs.custom.iter().find(|c| c.id == id);
                 let icon = custom.map_or("", |c| c.icon.as_str());
@@ -1535,6 +1691,10 @@ impl App {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 Message::Picked(capture::pick_color().await)
             })),
+            Tile::Ocr => self.close().chain(run(async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Message::OcrDone(capture::ocr_screen().await)
+            })),
             // On to the next layout; with one, its page.
             Tile::Keyboard if self.layouts.len() > 1 => {
                 self.update(Message::KeyboardLayout((self.layout + 1) % self.layouts.len()))
@@ -1595,7 +1755,7 @@ impl App {
         self.eject_error = None;
         self.task_error = None;
         self.event_error = None;
-        self.query.clear();
+        self.clear_search();
         self.island_outputs = false;
         // The load from now: not averaged over the time closed.
         self.sample = None;
@@ -1648,7 +1808,7 @@ impl App {
                 match app.prefs.layout {
                     Layout::Dropdown => {
                         p.size_limits = Limits::NONE
-                            .min_width(WIDTH)
+                            .min_width(width.min(WIDTH))
                             .max_width(width)
                             .min_height(1.0)
                             .max_height(h.saturating_sub(docked) as f32);
@@ -1677,6 +1837,40 @@ impl App {
 
     /// What the cards and tiles shown need, read as the popup opens. Only
     /// those: the others cost nothing.
+    /// The cards that ask the network or walk folders, those of them
+    /// `shows` says are in sight: read, and when noted. In a preview
+    /// nothing of the user's is asked: what comes back is made up anyway.
+    fn read_slow(&mut self, shows: impl Fn(Section) -> bool) -> Vec<app::Task<Message>> {
+        self.slow_at = Some(Instant::now());
+        let read = [
+            (Section::Tailscale, self.read_tailscale()),
+            (Section::Git, self.read_git()),
+            (Section::Uptime, self.read_uptime()),
+            (Section::Backups, self.read_backups()),
+            (Section::HomeAssistant, self.read_ha(None)),
+        ];
+        read.into_iter().filter(|(section, _)| shows(*section)).map(|(_, task)| task).collect()
+    }
+
+    fn read_tailscale(&self) -> app::Task<Message> {
+        run(async { Message::Tailscale(if private() { None } else { tailscale::status().await }) })
+    }
+
+    fn read_git(&self) -> app::Task<Message> {
+        let roots = if private() { Vec::new() } else { self.prefs.git_roots.clone() };
+        run(async move { Message::GitRepos(crate::git::scan(roots).await) })
+    }
+
+    fn read_uptime(&self) -> app::Task<Message> {
+        let endpoints = if private() { Vec::new() } else { self.prefs.uptime_endpoints.clone() };
+        run(async move { Message::UptimeStatuses(crate::uptime::check_all(endpoints).await) })
+    }
+
+    fn read_backups(&self) -> app::Task<Message> {
+        let command = self.prefs.backup_custom_cmd.clone();
+        run(async move { Message::Backups(if private() { Vec::new() } else { crate::backups::scan(command).await }) })
+    }
+
     fn read_shown(&mut self) -> Vec<app::Task<Message>> {
         let (sections, tiles) = (self.prefs.sections.clone(), self.prefs.tiles.clone());
         let desktop_stacks = self.prefs.desktop_stacks.clone();
@@ -1715,6 +1909,9 @@ impl App {
         if tiled(Tile::Record) {
             tasks.push(run(async { Message::Recorder(capture::recorder().await) }));
         }
+        if tiled(Tile::Ocr) {
+            tasks.push(run(async { Message::OcrReady(capture::ocr_available().await) }));
+        }
         if shows(Section::Usage) && self.usage_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
             tasks.push(self.read_usage());
         }
@@ -1736,6 +1933,25 @@ impl App {
         }
         if shows(Section::Docker) {
             tasks.push(run(async { Message::Docker(docker::stacks().await) }));
+        }
+        // Those that ask the network or walk folders: not at every opening.
+        if self.slow_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+            tasks.extend(self.read_slow(shows));
+        }
+        if shows(Section::Clipboard) {
+            tasks.push(self.read_clipboard_thumbs());
+        }
+        if shows(Section::Windows) {
+            self.capture_windows(false);
+        }
+        // Not in a preview: its search finds none of the user's apps. Again
+        // now and then: one installed since is found without a restart.
+        if !private() && self.apps_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) {
+            self.apps_at = Some(Instant::now());
+            tasks.push(run(async {
+                let apps = tokio::task::spawn_blocking(crate::apps::scan).await.unwrap_or_default();
+                Message::InstalledApps(apps)
+            }));
         }
         if shows(Section::Tasks) {
             tasks.push(run(async { Message::Tasks(tasks::open().await) }));
@@ -2075,7 +2291,14 @@ impl App {
         column.into()
     }
 
-    fn tile_view(&self, tile: Tile, first: bool) -> Element<'_, Message> {
+    /// What's typed let go, and where the keys stood among what it found.
+    fn clear_search(&mut self) {
+        self.query.clear();
+        self.search_selected = 0;
+    }
+
+    /// A tile; `picked` lights it as the search result the keys stand on.
+    fn tile_view(&self, tile: Tile, first: bool, picked: bool) -> Element<'_, Message> {
         let view = self.tile(tile);
         let small = self.prefs.small.contains(&tile);
         let style = self.prefs.tile_style;
@@ -2147,6 +2370,7 @@ impl App {
             Some((tiles, at)) if self.prefs.animate => tiles.iter().position(|t| *t == tile).map_or(0.0, |rank| tilefx::wave(at.elapsed().as_secs_f32(), rank)),
             _ => 0.0,
         };
+        let glow = if picked { 1.0 } else { glow };
         let button = button::custom(content)
             .class(if glow > 0.0 { style::tile_glow(lit, glow) } else { style::tile(lit) })
             .padding([if self.prefs.dense { 5 } else { 10 }, if small { 0 } else { 12 }])
@@ -2164,21 +2388,29 @@ impl App {
 
     fn tiles(&self) -> Element<'_, Message> {
         let shown: Vec<Tile> = self.prefs.tiles.iter().copied().filter(|t| self.available(*t)).collect();
-        self.tiles_of(&shown)
+        self.tiles_of(&shown, None)
     }
 
-    fn tiles_of(&self, shown: &[Tile]) -> Element<'_, Message> {
+    /// Configured item-slots per row (1..=5) for the column holding `section`.
+    pub(super) fn section_slots(&self, section: Section) -> usize {
+        let col = self.prefs.column(section).min(self.columns().saturating_sub(1));
+        self.prefs.column_slots(col) as usize
+    }
+
+    fn tiles_of(&self, shown: &[Tile], picked: Option<Tile>) -> Element<'_, Message> {
+        let slots = self.section_slots(Section::Controls);
+        let cap = (slots as u16 * 2).max(2);
         let mut column = widget::Column::new().spacing(8);
-        for row in rows(shown, &self.prefs.small) {
+        for row in rows_with_cap(shown, &self.prefs.small, cap) {
             let mut line = widget::Row::new().spacing(8);
-            let mut used = 0;
+            let mut used = 0u16;
             for (i, tile) in row {
                 let width = if self.prefs.small.contains(&tile) { 1 } else { 2 };
                 used += width;
-                line = line.push(widget::container(self.tile_view(tile, i == 0)).width(Length::FillPortion(width)));
+                line = line.push(widget::container(self.tile_view(tile, i == 0, picked == Some(tile))).width(Length::FillPortion(width)));
             }
-            if used < 4 {
-                line = line.push(widget::space().width(Length::FillPortion(4 - used)));
+            if used < cap {
+                line = line.push(widget::space().width(Length::FillPortion(cap - used)));
             }
             column = column.push(line);
         }
@@ -2209,6 +2441,14 @@ impl App {
             Section::Ports => (self.ports_view(), Look::Padded),
             Section::Vms => (self.vms_view(), Look::Padded),
             Section::Phone => (self.phone_view(), Look::Padded),
+            Section::Tailscale => (self.tailscale_view(), Look::Flush),
+            Section::Clipboard => (self.clipboard_view(self.section_slots(Section::Clipboard)), Look::Flush),
+            Section::Git => (self.git_view(), Look::Padded),
+            Section::Uptime => (self.uptime_view(), Look::Padded),
+            Section::Backups => (self.backups_view(), Look::Padded),
+            Section::HomeAssistant => (self.homeassistant_view(), Look::Padded),
+            Section::Habits => (self.habits_view(), Look::Padded),
+            Section::Windows => (self.windows_view(self.section_slots(Section::Windows)), Look::Padded),
             Section::Script(id) => (self.script_view(id)?, Look::Padded),
             Section::Notes => (self.note_view(), Look::Padded),
         })
@@ -2224,19 +2464,43 @@ impl App {
     /// or each an island of its own.
     fn main_page(&self) -> Element<'_, Message> {
         let (islands, dense) = (self.prefs.islands, self.prefs.dense);
-        let fit = self.columns();
+        let col_widths = self.column_widths();
+        let fit = col_widths.len();
+        // When one column is wider than the others (e.g. 2 | 5 | 2 in fullscreen),
+        // the launcher search bar and results live in that widest column; ties pick column 0.
+        let search_col = (0..fit)
+            .rev()
+            .max_by_key(|&c| self.prefs.column_slots(c))
+            .unwrap_or(0);
+        let search_w = col_widths[search_col];
+        let search_slots = self.prefs.column_slots(search_col) as usize;
         let mut columns: Vec<Vec<Element<'_, Message>>> = (0..fit).map(|_| Vec::new()).collect();
         // The cards rise into place as the popup opens, one after another.
-        let since = self.prefs.animate.then(|| self.opened.elapsed().as_secs_f32());
+        // Disabled while searching so typing never jitters or re-runs entrance offsets.
         let searching = !self.query.is_empty();
+        let since = (!searching && self.prefs.animate).then(|| self.opened.elapsed().as_secs_f32());
         let tucking = self.tucking();
         let mut found = false;
         let mut tucked = Vec::new();
+        let selected = if searching { self.selected_hit().map(|(hit, _)| hit) } else { None };
+        let picked = selected.and_then(|hit| if let search::SelectedHit::Tile(tile) = hit { Some(tile) } else { None });
+        // On a 1-character search, skip rendering full heavy cards (only match tiles,
+        // open windows, installed apps, quick commands, and settings) so keystroke #1 is instant.
+        let query_len = self.query.trim().chars().count();
         for &s in &self.prefs.sections {
             if !searching && self.prefs.hidden_in_popup(s) {
                 continue;
             }
-            if let Some(part) = if searching { self.found(s) } else { self.section(s) } {
+            let part = if searching {
+                if query_len < 2 && s != Section::Controls {
+                    None
+                } else {
+                    self.found(s, picked)
+                }
+            } else {
+                self.section(s)
+            };
+            if let Some(part) = part {
                 found = true;
                 if tucking && self.prefs.tucked(s) && !self.raised(s) {
                     tucked.push((s, part));
@@ -2244,8 +2508,9 @@ impl App {
                 }
                 // A column past the screen's edge: into the last that fits.
                 let at = self.prefs.column(s).min(fit - 1);
+                let col_w = col_widths[at];
                 let column = &mut columns[at];
-                let part = shape(part, islands, dense);
+                let part = shape(part, col_w, islands, dense);
                 // How far from its place it still is, 1 to 0, each a little after the one above
                 // (or the column before). A side panel slides in first: under it nothing of
                 // this showed. All in place by the end of `INTRO`, when the frames may stop:
@@ -2278,25 +2543,45 @@ impl App {
         }
         // Orbit was updated: said once, above everything.
         if let Some(line) = self.updated.as_deref().filter(|_| !searching) {
-            columns[0].insert(0, shape((self.whats_new(line), Look::Padded), islands, dense));
+            columns[0].insert(0, shape((self.whats_new(line), Look::Padded), col_widths[0], islands, dense));
         }
-        // Searching: what's typed on top, settings to open under.
+        // Searching: Start Menu / Launcher results on top of the search column.
         if searching {
-            columns[0].insert(0, shape(self.search_line(), islands, dense));
-            if let Some(quick) = self.quick_line() {
-                columns[0].insert(1, shape(quick, islands, dense));
+            let mut insert_at = 0;
+            columns[search_col].insert(insert_at, shape(self.search_line(), search_w, islands, dense));
+            insert_at += 1;
+            if let Some(quick) = self.quick_line(selected) {
+                columns[search_col].insert(insert_at, shape(quick, search_w, islands, dense));
+                insert_at += 1;
                 found = true;
-            } else if let Some(sum) = self.sum_line() {
-                columns[0].insert(1, shape(sum, islands, dense));
+            } else if let Some(sum) = self.sum_line(selected) {
+                columns[search_col].insert(insert_at, shape(sum, search_w, islands, dense));
+                insert_at += 1;
                 found = true;
             }
-            columns[0].extend(self.search_end(found).map(|end| shape(end, islands, dense)));
+            if let Some(wins) = self.windows_search_card(search_slots, selected) {
+                columns[search_col].insert(insert_at, shape(wins, search_w, islands, dense));
+                insert_at += 1;
+                found = true;
+            }
+            if let Some(apps) = self.apps_search_card(search_slots, selected) {
+                if search_slots <= 2 && fit > 1 && columns[1].is_empty() && search_col == 0 {
+                    columns[1].insert(0, shape(apps, col_widths[1], islands, dense));
+                } else {
+                    columns[search_col].insert(insert_at, shape(apps, search_w, islands, dense));
+                }
+                found = true;
+            }
+            columns[search_col].extend(self.search_end(found, selected).map(|end| shape(end, search_w, islands, dense)));
+        } else if self.prefs.layout == Layout::Fullscreen {
+            columns[search_col].insert(0, shape(self.search_prompt_line(), search_w, islands, dense));
         }
         // The rest under "More": a line naming them, they unfolding under it.
         if !tucked.is_empty() {
             let names: Vec<Section> = tucked.iter().map(|(s, _)| *s).collect();
             let shown = self.more_shown();
-            columns[0].push(shape(self.more_line(&names, shown), islands, dense));
+            let col0_w = col_widths[0];
+            columns[0].push(shape(self.more_line(&names, shown), col0_w, islands, dense));
             if shown > 0.0 {
                 // Apart as `stack` sets its parts.
                 let gap = match (islands, dense) {
@@ -2305,14 +2590,15 @@ impl App {
                     (false, false) => 14,
                     (false, true) => 8,
                 };
-                let rest = tucked.into_iter().fold(widget::Column::new().spacing(gap), |c, (_, part)| c.push(shape(part, islands, dense)));
+                let rest = tucked.into_iter().fold(widget::Column::new().spacing(gap), |c, (_, part)| c.push(shape(part, col0_w, islands, dense)));
                 columns[0].push(cards::fold(rest.into(), shown, self.screen.1 as f32));
             }
         }
         columns
             .into_iter()
-            .fold(widget::Row::new().spacing(GAP), |row, parts| {
-                row.push(container(stack(parts, islands, dense)).width(Length::Fixed(WIDTH)))
+            .zip(col_widths)
+            .fold(widget::Row::new().spacing(GAP), |row, (parts, w)| {
+                row.push(container(stack(parts, islands, dense)).width(Length::Fixed(w)))
             })
             .padding(iced::Padding { right: if islands { GUTTER } else { 0.0 }, ..iced::Padding::ZERO })
             .into()
@@ -2455,6 +2741,34 @@ impl App {
             changed.push(Tile::Power);
             tasks.push(self.update(Message::Profile(profile)));
         }
+        if let Some(level) = scene.ddc_brightness {
+            let buses: Vec<u8> = self.monitors.iter().map(|m| m.bus).collect();
+            for bus in buses {
+                tasks.push(self.update(Message::MonitorLevel(bus, level)));
+            }
+        }
+        if let Some(part) = scene.audio_sink.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            tasks.push(self.want_output(part.to_string()));
+        }
+        if let Some(cmd) = scene.command.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            crate::host::spawn("sh", &["-c", cmd]);
+        }
+        if let Some(name) = scene.widget_profile.as_deref() {
+            let bare = self.prefs.desktop_stacks.is_empty();
+            let scripts = self.prefs.scripts.clone();
+            if self.prefs.apply_widget_profile(name, &scripts) {
+                self.prefs.save();
+                // The first cards on the desktop: its process started here,
+                // as `PrefsChanged` will find these settings already so.
+                if bare && !self.prefs.desktop_stacks.is_empty() {
+                    widgets::ensure_running(false);
+                }
+            }
+        }
+        // Turned on, not toggled: a scene sets things, and may come twice.
+        if let Some(entity) = scene.ha_entity.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            tasks.push(self.read_ha(Some((entity.to_string(), true))));
+        }
         // The changed tiles light up in turn, as the grid has them.
         changed.retain(|t| self.prefs.tiles.contains(t));
         changed.sort_by_key(|t| self.prefs.tiles.iter().position(|s| s == t));
@@ -2462,6 +2776,95 @@ impl App {
             self.waved = Some((changed, Instant::now()));
         }
         Task::batch(tasks)
+    }
+
+    /// The sound output with `part` in its name made the default one. One
+    /// not there yet (a headset just connecting, which is what brought the
+    /// scene) is waited for a while: see `Message::Audio`.
+    fn want_output(&mut self, part: String) -> app::Task<Message> {
+        let lower = part.to_ascii_lowercase();
+        let named = |d: &&audio::Output| d.description.to_ascii_lowercase().contains(&lower) || d.name.to_ascii_lowercase().contains(&lower);
+        match self.audio.outputs.iter().find(named).map(|d| d.name.clone()) {
+            Some(name) => {
+                self.output_wanted = None;
+                self.update(Message::Output(name))
+            }
+            None => {
+                self.output_wanted.get_or_insert((part, Instant::now()));
+                Task::none()
+            }
+        }
+    }
+
+    /// Home Assistant's entities read, after one is switched: toggled by
+    /// its card, turned `on` by a scene. Nothing where it isn't set up.
+    fn read_ha(&self, switch: Option<(String, bool)>) -> app::Task<Message> {
+        if private() {
+            return run(async { Message::HaEntities(Ok(Vec::new())) });
+        }
+        let (url, token, ids) = (self.prefs.ha_url.clone(), self.prefs.ha_token.clone(), self.prefs.ha_entities.clone());
+        run(async move {
+            if let Some((entity, on)) = switch
+                && let Err(err) = crate::homeassistant::switch_entity(url.clone(), token.clone(), entity, on).await
+            {
+                return Message::HaEntities(Err(err));
+            }
+            Message::HaEntities(crate::homeassistant::fetch_states(url, token, ids).await)
+        })
+    }
+
+    /// The clipboard's history changed, and kept if `change` says it did:
+    /// on what is saved now, as the applet and the desktop widgets (another
+    /// process) each keep it. A preview's is made up, and stays so.
+    /// Saved at the next second, not at each change (see `Tick`): things can
+    /// be copied many times a second, and a save is synced to disk. An
+    /// image's file goes with its entry.
+    fn clipboard_change(&mut self, change: impl FnOnce(&mut Vec<crate::clipboard::Entry>) -> bool) {
+        self.clipboard_fresh();
+        let images = |list: &[crate::clipboard::Entry]| list.iter().filter_map(|e| e.image.clone()).collect::<Vec<_>>();
+        let had = images(&self.clipboard_history);
+        if change(&mut self.clipboard_history) && !private() {
+            self.clipboard_dirty = true;
+            let left = images(&self.clipboard_history);
+            for gone in had.iter().filter(|file| !left.contains(file)) {
+                self.clipboard_thumbs.remove(gone);
+                crate::clipboard::remove_image(gone);
+            }
+        }
+    }
+
+    /// The clipboard's history as saved, if the other process saved it
+    /// since it was read here (and nothing here waits to be saved).
+    fn clipboard_fresh(&mut self) {
+        if !private() && !self.clipboard_dirty && crate::config::newer("clipboard.json", &mut self.clipboard_seen) {
+            self.clipboard_history = crate::clipboard::load();
+            let history = &self.clipboard_history;
+            self.clipboard_thumbs.retain(|file, _| history.iter().any(|e| e.image.as_ref() == Some(file)));
+        }
+    }
+
+    /// The pictures of the copied images that have none yet, read and made
+    /// small off the thread that draws; each asked for once.
+    fn read_clipboard_thumbs(&mut self) -> app::Task<Message> {
+        let files: Vec<String> = (self.clipboard_history.iter().filter_map(|e| e.image.clone())).filter(|file| !self.clipboard_thumbs.contains_key(file)).collect();
+        if files.is_empty() || private() {
+            return Task::none();
+        }
+        self.clipboard_thumbs.extend(files.iter().map(|file| (file.clone(), None)));
+        run(async move { Message::ClipboardThumbs(tokio::task::spawn_blocking(move || crate::clipboard::load_thumbs(&files)).await.unwrap_or_default()) })
+    }
+
+    /// The habits changed, and kept if `change` says so: on what is saved
+    /// now, as `clipboard_change`, but saved at once (a click's worth).
+    fn habits_change(&mut self, change: impl FnOnce(&mut Vec<crate::habits::Habit>) -> bool) {
+        if !private() && crate::config::newer("habits.json", &mut self.habits_seen) {
+            self.habits = crate::habits::load();
+        }
+        if change(&mut self.habits) && !private() {
+            crate::habits::save(&self.habits);
+            // Our own save is no news.
+            crate::config::newer("habits.json", &mut self.habits_seen);
+        }
     }
 
     /// One of the sound theme's sounds, if they're on; none in a preview.
@@ -2642,6 +3045,7 @@ impl App {
             Tile::GameMode => self.gamemode.is_some(),
             // Kept while one runs, so it can be stopped.
             Tile::Record => self.recorder || self.recording.is_some(),
+            Tile::Ocr => self.ocr_ready,
             // Shown with something plugged in.
             Tile::Drives => !self.drives.is_empty(),
             Tile::Custom(id) => self.prefs.custom.iter().any(|c| c.id == id),
@@ -2754,6 +3158,13 @@ impl App {
             return self.update(Message::KeepAwake(None));
         }
         let at = Instant::now();
+        // The applet's alone to tell: the desktop widgets' process ticks too.
+        self.eye_care.set_enabled(self.prefs.eye_care && !self.mode_widgets, at);
+        let eye_task = if self.eye_care.tick(at) && !self.dnd {
+            fire(desktop::remind(T.eye_care.to_string(), T.eye_care_notify.to_string()))
+        } else {
+            Task::none()
+        };
         let focused = self.pomodoro.focused(at);
         if let Some(phase) = self.pomodoro.tick(at) {
             // Quiet under the user's do not disturb; not under the one a
@@ -2773,7 +3184,7 @@ impl App {
                 pomodoro::Phase::Focus => (T.pomodoro_focus_again, T.focus),
                 _ => (T.pomodoro_break_time, self.phase_name()),
             };
-            return fire(desktop::notify(summary.to_string(), body.to_string()));
+            return Task::batch([eye_task, fire(desktop::notify(summary.to_string(), body.to_string()))]);
         }
         let now = ZonedDateTime::now();
         // A new day, maybe after a night suspended (Instants stood still):
@@ -2789,10 +3200,10 @@ impl App {
             self.meetings_active.clear();
             self.expire_countdown();
             let weather = if self.weather_wanted() { self.update(Message::CheckWeather) } else { Task::none() };
-            return Task::batch([self.load_events(), weather]);
+            return Task::batch([eye_task, self.load_events(), weather]);
         }
         self.now = now;
-        self.meeting_started()
+        Task::batch([eye_task, self.meeting_started()])
     }
 
     /// The next meeting wanted, on the panel or as it starts or ends.
@@ -2807,6 +3218,25 @@ impl App {
         self.prefs.scenes.iter().any(|s| s.triggers.contains(trigger))
     }
 
+    /// The open windows pictured for their card (`new`: only those without
+    /// a picture yet), where it is in sight: the compositor reads each
+    /// window back for it, which no one should pay for a card not shown.
+    fn capture_windows(&self, new: bool) {
+        let shown = if self.mode_widgets {
+            self.prefs.is_pinned(Section::Windows)
+        } else {
+            self.popup.is_some() && self.prefs.sections.contains(&Section::Windows) && !self.prefs.hidden_in_popup(Section::Windows)
+        };
+        let ids: Vec<String> =
+            self.open_windows.iter().filter(|w| !new || !self.window_thumbs.contains_key(&w.id)).map(|w| w.id.clone()).collect();
+        if shown
+            && !ids.is_empty()
+            && let Some(tx) = &self.workspaces
+        {
+            _ = tx.send(workspaces::Command::CaptureWindows(ids));
+        }
+    }
+
     /// Scenes whose time or battery level just came.
     fn scenes_by_time(&mut self) -> app::Task<Message> {
         let battery = self.battery.as_ref().map(|b| (b.percent, b.charging));
@@ -2816,8 +3246,10 @@ impl App {
 
     /// Scenes switched on by themselves: set as by a click, with a word on
     /// why things changed. Not in a preview: it'd change the user's system.
+    /// Nor by the desktop widgets' process, which sees the same triggers:
+    /// the applet sets them, once (a command run, a light turned on).
     fn scenes_on(&mut self, ids: Vec<u32>) -> app::Task<Message> {
-        if preview().is_some() {
+        if preview().is_some() || self.mode_widgets {
             return Task::none();
         }
         let scenes: Vec<_> = ids.iter().filter_map(|id| self.prefs.scenes.iter().find(|s| s.id == *id).cloned()).collect();
@@ -2919,16 +3351,28 @@ impl App {
     /// The columns set, as many as the screen has room for (and a side
     /// panel's margin).
     fn columns(&self) -> usize {
-        let room = ((self.screen.0 as f32 - 40.0 + GAP) / (WIDTH + GAP)) as usize;
-        self.prefs.columns().min(room.max(1))
+        // Each at its own width: one that doesn't fit gives its cards to the
+        // last that does, rather than all of them squeezed.
+        columns_that_fit((0..self.prefs.columns()).map(|c| self.prefs.column_slots(c)), self.screen.0 as f32 - 40.0, GAP)
+    }
+
+    /// Effective pixel width of each visible column, honoring per-column 1..=5 slot counts.
+    fn column_widths(&self) -> Vec<f32> {
+        let n = self.columns();
+        let slots: Vec<u8> = (0..n).map(|c| self.prefs.column_slots(c)).collect();
+        let extra = if self.prefs.islands { GUTTER } else { 0.0 };
+        let max_total = (self.screen.0 as f32 - 40.0 - extra).max(column_width(1));
+        fit_column_widths(&slots, max_total, GAP)
     }
 
     /// The main page's width: its columns side by side.
     fn main_width(&self) -> f32 {
-        let n = self.columns() as f32;
+        let widths = self.column_widths();
+        let sum: f32 = widths.iter().sum();
+        let gaps = GAP * widths.len().saturating_sub(1) as f32;
         // A demo's card at its own width, the frame and the air beside it more.
         let demo = if demo::card().is_some() { GUTTER + 8.0 } else { 0.0 };
-        WIDTH * n + GAP * (n - 1.0) + if self.prefs.islands { GUTTER } else { 0.0 } + demo
+        sum + gaps + if self.prefs.islands { GUTTER } else { 0.0 } + demo
     }
 
     /// The snoozed notifications saved: the others go with the session,
@@ -3093,13 +3537,13 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://github.com/danielhanzs/cosmic-ext-applet-orbit/releases/tag/v";
 
 /// A section on its own surface (islands), or as part of the one.
-fn shape<'a>((element, look): (Element<'a, Message>, Look), islands: bool, dense: bool) -> Element<'a, Message> {
+fn shape<'a>((element, look): (Element<'a, Message>, Look), width: f32, islands: bool, dense: bool) -> Element<'a, Message> {
     match (look, islands) {
-        (Look::Padded, true) => frost::pane(panel(container(element).padding(if dense { 9 } else { 14 }).into(), WIDTH)).into(),
+        (Look::Padded, true) => frost::pane(panel(container(element).padding(if dense { 9 } else { 14 }).into(), width)).into(),
         (Look::Padded, false) => element,
-        (Look::Slim, true) => frost::pane(panel(container(element).padding(if dense { [7, 9] } else { [10, 14] }).into(), WIDTH)).into(),
+        (Look::Slim, true) => frost::pane(panel(container(element).padding(if dense { [7, 9] } else { [10, 14] }).into(), width)).into(),
         (Look::Slim, false) => element,
-        (Look::Flush, true) => frost::pane(panel(element, WIDTH).padding(0)).into(),
+        (Look::Flush, true) => frost::pane(panel(element, width).padding(0)).into(),
         (Look::Flush, false) => container(element).width(Length::Fill).class(theme::Container::Card).into(),
     }
 }
@@ -3280,6 +3724,14 @@ pub(crate) fn section_name(section: Section) -> &'static str {
         Section::Ports => T.section_ports,
         Section::Vms => T.section_vms,
         Section::Phone => T.section_phone,
+        Section::Tailscale => "Tailscale",
+        Section::Clipboard => T.section_clipboard,
+        Section::Git => T.section_git,
+        Section::Uptime => T.section_uptime,
+        Section::Backups => T.section_backups,
+        Section::HomeAssistant => T.section_homeassistant,
+        Section::Habits => T.section_habits,
+        Section::Windows => T.section_windows,
         // Its own name is in the user's list (see `settings`).
         Section::Script(_) => T.script_card,
     }
@@ -3300,6 +3752,11 @@ fn condition_name(condition: weather::Condition) -> &'static str {
 }
 
 /// An icon from the icon theme.
+/// Pixels as a picture to draw.
+fn picture(pixels: image::RgbaImage) -> iced::widget::image::Handle {
+    iced::widget::image::Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
+}
+
 fn named(name: &str) -> icon::Handle {
     icon::from_name(name.to_string()).symbolic(true).handle()
 }
@@ -3388,10 +3845,39 @@ impl cosmic::Application for App {
             user: None,
             seek_drag: None,
             docker: None,
+            tailscale: None,
+            tailscale_open: false,
+            tailscale_busy: false,
+            tailscale_error: None,
+            // A preview's are made up: its screenshots go public.
+            clipboard_history: if private() { crate::clipboard::sample() } else { crate::clipboard::load() },
+            clipboard_dirty: false,
+            clipboard_seen: None,
+            habits_seen: None,
+            clipboard_thumbs: std::collections::HashMap::new(),
+            unkept: None,
+            clipboard_query: String::new(),
+            clipboard_open: false,
+            git_repos: Vec::new(),
+            uptime_statuses: Vec::new(),
+            backups: Vec::new(),
+            ha_entities: Vec::new(),
+            ha_error: None,
+            habits: if private() { crate::habits::sample(ZonedDateTime::now().date()) } else { crate::habits::load() },
+            habit_input: String::new(),
+            eye_care: pomodoro::EyeCare::default(),
+            output_wanted: None,
+            ocr_ready: true,
+            open_windows: Vec::new(),
+            window_thumbs: std::collections::HashMap::new(),
+            installed_apps: Vec::new(),
+            search_selected: 0,
             docker_open: Vec::new(),
             docker_busy: Vec::new(),
             usage: Vec::new(),
             usage_at: None,
+            slow_at: None,
+            apps_at: None,
             usage_told: Vec::new(),
             usage_reading: false,
             usage_history: None,
@@ -3595,6 +4081,12 @@ impl cosmic::Application for App {
                 // Nor where they connect to, or what they run.
                 app.prefs.recent_ssh.clear();
                 app.prefs.pinned_services.clear();
+                // Nor their folders, their servers, their home: those cards show made-up ones.
+                app.prefs.git_roots.clear();
+                app.prefs.uptime_endpoints.clear();
+                app.prefs.backup_custom_cmd.clear();
+                app.prefs.ha_url.clear();
+                app.prefs.ha_token.clear();
             }
             // Folded but for what the options open, however the cards were left.
             app.prefs.calendar_open = false;
@@ -3699,6 +4191,10 @@ impl cosmic::Application for App {
         }));
         app.apply_clock();
         app.find_zone();
+        // The applet keeps the clipboard: its leftover pictures are its to clear.
+        if !app.mode_widgets && !private() {
+            crate::clipboard::tidy(&app.clipboard_history);
+        }
         if app.mode_widgets {
             tasks.extend(app.read_shown());
             tasks.push(app.reconcile_widgets());
@@ -3753,6 +4249,9 @@ impl cosmic::Application for App {
                 self.keyed = self.popup.is_none();
                 return self.update(Message::Toggle);
             }
+            Message::Tab(back) if self.popup.is_some() && !self.query.is_empty() && self.page == Page::Main => {
+                self.search_move(if back { -1 } else { 1 });
+            }
             Message::Tab(back) if self.popup.is_some() => {
                 use iced::advanced::widget::operation::{focusable, scoped};
                 let action = if back {
@@ -3771,20 +4270,29 @@ impl cosmic::Application for App {
             Message::PopupFocused(_) => {}
             // Not at first a space: that's not a search yet.
             Message::SearchType(text) if self.popup.is_some() && self.page == Page::Main && !(self.query.is_empty() && text.trim().is_empty()) => {
+                let was_empty = self.query.is_empty();
                 self.query.push_str(&text);
-                // Off the button that had it: Enter is the first thing found's.
-                use iced::advanced::widget::operation::{focusable, scoped};
-                return iced::runtime::task::effect(iced::runtime::Action::widget(scoped(widget::Id::new(POPUP), focusable::unfocus())));
+                self.search_selected = 0;
+                // Only unfocus the popup once when entering search mode (not on every letter).
+                if was_empty {
+                    use iced::advanced::widget::operation::{focusable, scoped};
+                    return iced::runtime::task::effect(iced::runtime::Action::widget(scoped(widget::Id::new(POPUP), focusable::unfocus())));
+                }
             }
             Message::SearchType(_) => {}
             Message::SearchBack => {
                 self.query.pop();
+                self.search_selected = 0;
             }
+            Message::SearchMove(delta) if self.popup.is_some() && self.page == Page::Main && !self.query.is_empty() => {
+                self.search_move(delta);
+            }
+            Message::SearchMove(_) => {}
             Message::SearchGo if !self.query.is_empty() => {
-                if let Some(hit) = self.first_hit() {
+                if let Some((_, hit)) = self.selected_hit() {
                     // A sum stays in sight, to show it was copied.
                     if !matches!(hit, Message::Copy(_)) {
-                        self.query.clear();
+                        self.clear_search();
                     }
                     return self.update(hit);
                 }
@@ -3847,7 +4355,7 @@ impl cosmic::Application for App {
                 }
                 self.bt_error = None;
                 self.page = page;
-                self.query.clear();
+                self.clear_search();
                 self.paged = Instant::now();
                 self.cheer();
                 self.show_qr = false;
@@ -3889,9 +4397,9 @@ impl cosmic::Application for App {
             Message::PrefsChanged => {
                 // Saved by the settings window (or by this applet: the same again).
                 let mut fresh = Prefs::load_shared();
-                // The user's own tiles too: saved by the window just before.
-                fresh.custom = crate::config::load_custom();
-                fresh.scripts = crate::config::load_scripts();
+                // What's kept privately too (the user's own tiles, the
+                // commands, Home Assistant's): saved by the window just before.
+                crate::config::load_private(&mut fresh);
                 // A script card changed: read anew (on the next tick, if open).
                 self.scripts.retain(|id, _| {
                     let command = |p: &Prefs| p.scripts.iter().find(|c| c.id == *id).map(|c| c.command.clone());
@@ -3903,6 +4411,11 @@ impl cosmic::Application for App {
                 let usage_was = self.usage_wanted();
                 let meeting_was = self.meeting_wanted();
                 let old = std::mem::replace(&mut self.prefs, fresh);
+                // What the slow cards ask about changed, or which of them show: asked again.
+                let asked = |p: &Prefs| (p.sections.clone(), p.git_roots.clone(), p.uptime_endpoints.clone(), p.backup_custom_cmd.clone(), p.ha_url.clone(), p.ha_token.clone(), p.ha_entities.clone());
+                if asked(&old) != asked(&self.prefs) {
+                    self.slow_at = None;
+                }
                 self.pomodoro.configure(
                     self.prefs.pomodoro_focus,
                     self.prefs.pomodoro_break,
@@ -4067,6 +4580,205 @@ impl cosmic::Application for App {
             Message::DockerDone(key, stacks) => {
                 self.docker_busy.retain(|k| *k != key);
                 self.docker = stacks;
+            }
+            Message::Tailscale(status) => {
+                self.tailscale = if private() { Some(tailscale::preview()) } else { status };
+            }
+            Message::TailscaleRefresh => {
+                self.spun = Some(("tailscale", Instant::now()));
+                self.tailscale_error = None;
+                return self.read_tailscale();
+            }
+            Message::TailscaleToggle(up) => {
+                self.tailscale_busy = true;
+                self.tailscale_error = None;
+                return run(async move {
+                    let result = tailscale::set_connected(up).await;
+                    Message::TailscaleDone(result, tailscale::status().await)
+                });
+            }
+            Message::TailscalePeersToggle => {
+                self.tailscale_open = !self.tailscale_open;
+                self.toggled = Some(("tailscale", Instant::now()));
+            }
+            Message::TailscaleExitNode(ip) => {
+                self.tailscale_busy = true;
+                self.tailscale_error = None;
+                return run(async move {
+                    let result = tailscale::set_exit_node(ip).await;
+                    Message::TailscaleDone(result, tailscale::status().await)
+                });
+            }
+            Message::TailscaleSsh(target) => {
+                tailscale::ssh(&target);
+                return self.close();
+            }
+            Message::TailscaleDone(result, status) => {
+                self.tailscale_busy = false;
+                self.tailscale_error = result.err();
+                self.tailscale = if private() { Some(tailscale::preview()) } else { status };
+            }
+            Message::ClipboardRead(captured) => {
+                let limit = self.prefs.clipboard_limit as usize;
+                match captured {
+                    // A one-time code Orbit itself copied isn't history.
+                    crate::clipboard::Captured::Text(text) if self.unkept.as_ref() == Some(&text) => {}
+                    crate::clipboard::Captured::Text(text) => self.clipboard_change(|list| crate::clipboard::push(list, text, limit)),
+                    crate::clipboard::Captured::Image { filename, size, thumb } => {
+                        self.clipboard_thumbs.insert(filename.clone(), Some(picture(thumb)));
+                        self.clipboard_change(|list| crate::clipboard::push_image(list, filename, size, limit));
+                    }
+                }
+            }
+            Message::ClipboardThumbs(thumbs) => self.clipboard_thumbs.extend(thumbs.into_iter().map(|(file, thumb)| (file, Some(picture(thumb))))),
+            Message::CopyCode(code) => {
+                self.unkept = Some(code.clone());
+                return self.update(Message::Copy(code));
+            }
+            Message::ClipboardCopyImage(filename) => {
+                self.copied = Some((filename.clone(), Instant::now()));
+                crate::clipboard::copy_image(filename);
+            }
+            Message::ClipboardQuery(q) => {
+                if !q.trim().is_empty() {
+                    self.clipboard_open = true;
+                }
+                self.clipboard_query = q;
+            }
+            Message::ClipboardToggle => {
+                self.clipboard_open = !self.clipboard_open;
+                self.toggled = Some(("clipboard", Instant::now()));
+            }
+            Message::ClipboardPin(id) => self.clipboard_change(|list| crate::clipboard::toggle_pin(list, id)),
+            Message::ClipboardDelete(id) => self.clipboard_change(|list| crate::clipboard::remove(list, id)),
+            Message::ClipboardClear => {
+                self.confirming = None;
+                self.clipboard_change(crate::clipboard::clear_unpinned);
+            }
+            // A preview's cards show made-up things: its screenshots go public.
+            Message::GitRepos(repos) => self.git_repos = if private() { crate::git::preview() } else { repos },
+            Message::GitRefresh => {
+                self.spun = Some(("git", Instant::now()));
+                return self.read_git();
+            }
+            Message::GitOpenTerminal(path) => {
+                docker::terminal_in(&path);
+                return self.close();
+            }
+            Message::UptimeStatuses(statuses) => self.uptime_statuses = if private() { crate::uptime::preview() } else { statuses },
+            Message::UptimeRefresh => {
+                self.spun = Some(("uptime", Instant::now()));
+                return self.read_uptime();
+            }
+            Message::Backups(sources) => self.backups = if private() { crate::backups::preview() } else { sources },
+            Message::BackupsRefresh => {
+                self.spun = Some(("backups", Instant::now()));
+                return self.read_backups();
+            }
+            Message::HaEntities(_) if private() => self.ha_entities = crate::homeassistant::preview(),
+            Message::HaEntities(Ok(list)) => {
+                self.ha_entities = list;
+                self.ha_error = None;
+            }
+            Message::HaEntities(Err(err)) => {
+                self.ha_error = Some(err);
+            }
+            Message::HaRefresh => {
+                self.spun = Some(("ha", Instant::now()));
+                return self.read_ha(None);
+            }
+            Message::HaToggle(entity) if private() => {
+                if let Some(e) = self.ha_entities.iter_mut().find(|e| e.entity_id == entity) {
+                    e.state = if e.is_on() { "off".into() } else { "on".into() };
+                }
+            }
+            Message::HaToggle(entity) => return self.read_ha(Some((entity, false))),
+            Message::HabitInput(s) => self.habit_input = s,
+            Message::HabitAdd => {
+                let name = std::mem::take(&mut self.habit_input);
+                self.habits_change(|list| crate::habits::add(list, name));
+            }
+            Message::HabitQuickAdd(name) => {
+                self.clear_search();
+                self.habits_change(|list| crate::habits::add(list, name));
+            }
+            Message::HabitToggle(id) => {
+                let today = self.now.date();
+                self.habits_change(|list| crate::habits::toggle(list, id, today));
+            }
+            Message::HabitDelete(id) => {
+                self.confirming = None;
+                self.habits_change(|list| crate::habits::remove(list, id));
+            }
+            Message::OcrReady(ready) => self.ocr_ready = ready,
+            // The popup's closed: told in a notification, as a picked colour is.
+            Message::OcrDone(Ok(Some(text))) if !text.is_empty() => {
+                let shown = crate::clipboard::one_line(&text, 80);
+                return Task::batch([cosmic::iced::clipboard::write(text), fire(desktop::notify(T.ocr_copied.to_string(), shown))]);
+            }
+            Message::OcrDone(Ok(Some(_))) => return fire(desktop::notify(T.ocr.to_string(), T.ocr_empty.to_string())),
+            // Cancelled: nothing to tell.
+            Message::OcrDone(Ok(None)) => {}
+            Message::OcrDone(Err(err)) => {
+                return fire(desktop::notify(T.ocr.to_string(), err));
+            }
+            Message::QuickTask(summary) => {
+                self.clear_search();
+                self.task_input = summary;
+                return self.update(Message::AddTask);
+            }
+            Message::QuickNote(line) => {
+                self.clear_search();
+                // The note as saved, unless an edit here waits to be: the
+                // desktop's card may have written it since.
+                let mut text = if self.note_changed.is_none() && !private() { crate::config::load_note() } else { self.note.text() };
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&line);
+                self.note = iced::widget::text_editor::Content::with_text(&text);
+                // Kept as an edit of the card is (see `save_note`).
+                self.note_changed = Some(Instant::now());
+            }
+            Message::EyeCareToggle(on) => {
+                self.pref(|p| p.eye_care = on);
+                self.eye_care.set_enabled(on, Instant::now());
+            }
+            Message::AppPoll => return run(async { Message::AppsRunning(crate::autoscene::running().await) }),
+            // Not read this time: no news, and nothing "starts" when the next read works.
+            Message::AppsRunning(None) => {}
+            Message::AppsRunning(Some(list)) => {
+                let ids = self.scene_watch.apps(&self.prefs.scenes, &list);
+                return self.scenes_on(ids);
+            }
+            Message::InstalledApps(apps) => {
+                self.installed_apps = apps;
+            }
+            Message::WindowsCapture => {
+                self.spun = Some(("windows", Instant::now()));
+                self.capture_windows(false);
+            }
+            Message::WindowActivate(id) => {
+                self.clear_search();
+                if let Some(tx) = &self.workspaces {
+                    _ = tx.send(workspaces::Command::ActivateWindow(id));
+                }
+                return self.close();
+            }
+            Message::WindowClose(id) if private() => {
+                self.open_windows.retain(|w| w.id != id);
+            }
+            Message::WindowClose(id) => {
+                if let Some(tx) = &self.workspaces {
+                    _ = tx.send(workspaces::Command::CloseWindow(id));
+                }
+            }
+            Message::LaunchApp(id) => {
+                self.clear_search();
+                if let Some(app) = self.installed_apps.iter().find(|a| a.id == id) {
+                    crate::apps::launch(app);
+                }
+                return self.close();
             }
             Message::Usage(providers) => {
                 self.usage_reading = false;
@@ -4320,6 +5032,12 @@ impl cosmic::Application for App {
                 if !self.adjusting() {
                     self.monitors = monitors;
                 }
+                // The monitors have settled (see `ddc_due`), at start all of
+                // them, and their DDC is read: now the scenes of one that
+                // came or went, which may set its brightness.
+                let names: Vec<String> = self.desktop_outputs.iter().map(|o| o.name.clone()).collect();
+                let ids = self.scene_watch.monitors(&self.prefs.scenes, &names);
+                return self.scenes_on(ids);
             }
             Message::MonitorLevel(display, level) => {
                 let Some(m) = self.monitors.iter_mut().find(|m| m.bus == display) else { return Task::none() };
@@ -4468,8 +5186,20 @@ impl cosmic::Application for App {
                 // The desktop widgets' process shares the alarms: each reads what
                 // the other saved, and only the applet rings them.
                 // ponytail: a small file read a second; inotify on alarms.json if that costs.
+                if std::mem::take(&mut self.clipboard_dirty) {
+                    crate::clipboard::save_later(self.clipboard_history.clone());
+                }
                 if !self.prefs.desktop_stacks.is_empty() && !private() {
                     self.alarms = crate::config::load_alarms();
+                    // The habits and the clipboard's history too, where their
+                    // cards are out there: read again when the other process saved them.
+                    if self.prefs.is_pinned(Section::Habits) && crate::config::newer("habits.json", &mut self.habits_seen) {
+                        self.habits = crate::habits::load();
+                    }
+                    if self.prefs.is_pinned(Section::Clipboard) {
+                        self.clipboard_fresh();
+                        tasks.push(self.read_clipboard_thumbs());
+                    }
                 }
                 // Alarms go by the wall clock: right after a suspend too.
                 if !self.mode_widgets && self.alarms.iter().any(|a| a.at <= wall.as_second()) {
@@ -4496,6 +5226,11 @@ impl cosmic::Application for App {
                     if at.elapsed() >= lasts {
                         self.wifi_lost = None;
                     }
+                }
+                // On the desktop no popup opens to read them again: every five minutes.
+                if self.mode_widgets && self.slow_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) {
+                    let pinned: Vec<Section> = self.prefs.desktop_stacks.iter().flat_map(|stack| stack.cards.iter().copied()).collect();
+                    tasks.extend(self.read_slow(|section| pinned.contains(&section)));
                 }
                 // The AI assistants' limits every five minutes, for the panel.
                 if self.usage_wanted() && self.usage_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(300)) {
@@ -4650,6 +5385,7 @@ impl cosmic::Application for App {
                 // headsets' profiles read again only when one connects or goes.
                 let connected = |bt: &Bluetooth| bt.devices.iter().filter(|d| d.connected).map(|d| d.path.clone()).collect::<Vec<_>>();
                 let was = connected(&self.bt);
+                let read = bt.is_some();
                 self.bt = bt.unwrap_or_default();
                 let cards = if connected(&self.bt) == was { Task::none() } else { self.read_bt_cards() };
                 // Turned off: BlueZ stopped looking by itself. On, with its page open: look.
@@ -4657,7 +5393,11 @@ impl cosmic::Application for App {
                     self.bt_looking = false;
                 }
                 let looking = self.discover(self.bt_looking || (self.page == Page::Bluetooth && self.popup.is_some() && self.bt.powered));
-                let settled = Task::batch([self.settled(Source::Bluetooth), cards]);
+                // Not read: nothing "connects" when the next read works.
+                let bt_names: Vec<String> = self.bt.devices.iter().filter(|d| d.connected).map(|d| d.name.clone()).collect();
+                let bt_scenes = if read { self.scene_watch.bluetooth(&self.prefs.scenes, &bt_names) } else { Vec::new() };
+                let bt_task = self.scenes_on(bt_scenes);
+                let settled = Task::batch([self.settled(Source::Bluetooth), cards, bt_task]);
                 return match looking {
                     Some(looking) => Task::batch([looking, settled]),
                     None => settled,
@@ -4704,8 +5444,16 @@ impl cosmic::Application for App {
                 if std::mem::take(&mut self.audio_dirty) {
                     return self.update(Message::AudioChanged);
                 }
+                // The output a scene asked for, now that it may be there.
+                let output = match self.output_wanted.clone() {
+                    Some((part, since)) if since.elapsed() < Duration::from_secs(15) => self.want_output(part),
+                    _ => {
+                        self.output_wanted = None;
+                        Task::none()
+                    }
+                };
                 // A headset's profile changed elsewhere, or it came or went.
-                return self.read_bt_cards();
+                return Task::batch([output, self.read_bt_cards()]);
             }
             // A preview's: only a made-up one (of no player), never what plays.
             Message::Media(media) if private() => {
@@ -5233,11 +5981,11 @@ impl cosmic::Application for App {
             }
             Message::StartTimer(length, name) => {
                 self.timer_input.clear();
-                self.query.clear();
+                self.clear_search();
                 self.timers.push((Instant::now() + length, length, name));
             }
             Message::QuickAlarm(time, name) => {
-                self.query.clear();
+                self.clear_search();
                 let id = self.alarms.iter().map(|a| a.id + 1).max().unwrap_or(0);
                 let at = crate::alarms::next(time, &ZonedDateTime::now()).as_second();
                 self.alarms.push(crate::alarms::Alarm { id, hour: time.hour(), minute: time.minute(), name, daily: false, weekdays: false, at });
@@ -5512,9 +6260,22 @@ impl cosmic::Application for App {
                 desktop::ReaderResponse::IsEnabled(_) => {}
                 desktop::ReaderResponse::Error(err) => tracing::debug!("screen reader: {err}"),
             },
+            // The windows come after it, and are pictured as they do.
             Message::Workspaces(workspaces::Event::Ready(tx)) => self.workspaces = Some(tx),
             Message::Workspaces(workspaces::Event::Tiling(on)) => self.tiling = Some(on),
             Message::Workspaces(workspaces::Event::Layout(i)) => self.layout = i,
+            // A preview shows none of the user's windows.
+            Message::Workspaces(workspaces::Event::Windows(_) | workspaces::Event::WindowThumb(_)) if private() => {}
+            Message::Workspaces(workspaces::Event::Windows(windows)) => {
+                let live_ids: std::collections::HashSet<&str> = windows.iter().map(|w| w.id.as_str()).collect();
+                self.window_thumbs.retain(|k, _| live_ids.contains(k.as_str()));
+                self.open_windows = windows;
+                self.capture_windows(true);
+            }
+            Message::Workspaces(workspaces::Event::WindowThumb(thumb)) => {
+                let handle = iced::widget::image::Handle::from_rgba(thumb.width, thumb.height, thumb.rgba);
+                self.window_thumbs.insert(thumb.id, handle);
+            }
             Message::KeyboardLayout(i) => {
                 if let Some(tx) = &self.workspaces {
                     _ = tx.send(workspaces::Command::Layout(i as u32));
@@ -5801,6 +6562,19 @@ impl cosmic::Application for App {
             desktop::screen_reader().map(Message::Reader),
             workspaces::subscription().map(Message::Workspaces),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
+            if !self.mode_widgets && preview().is_none() && (self.prefs.sections.contains(&Section::Clipboard) || self.prefs.is_pinned(Section::Clipboard)) {
+                crate::clipboard::subscription().map(Message::ClipboardRead)
+            } else {
+                Subscription::none()
+            },
+            if !self.mode_widgets
+                && preview().is_none()
+                && self.prefs.scenes.iter().any(|s| s.triggers.iter().any(|t| matches!(t, crate::config::Trigger::AppRunning(_))))
+            {
+                iced::time::every(Duration::from_secs(5)).map(|_| Message::AppPoll)
+            } else {
+                Subscription::none()
+            },
             // Seconds on the panel: drawn oftener than they turn, or a tick
             // landing by a second's edge shows one twice and skips the next.
             if !self.mode_widgets && self.prefs.clock && self.prefs.clock_seconds {
@@ -5846,6 +6620,28 @@ impl cosmic::Application for App {
                         ..
                     }) if status == iced::event::Status::Ignored && !modifiers.control() => Some(Message::Tab(modifiers.shift())),
                     // The search's keys, when no field or button took them.
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown),
+                        ..
+                    }) if status == iced::event::Status::Ignored => Some(Message::SearchMove(1)),
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowUp),
+                        ..
+                    }) if status == iced::event::Status::Ignored => Some(Message::SearchMove(-1)),
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Character(ref c),
+                        modifiers,
+                        ..
+                    }) if status == iced::event::Status::Ignored && modifiers.control() && (c.eq_ignore_ascii_case("n") || c.eq_ignore_ascii_case("j")) => {
+                        Some(Message::SearchMove(1))
+                    }
+                    iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                        key: iced::keyboard::Key::Character(ref c),
+                        modifiers,
+                        ..
+                    }) if status == iced::event::Status::Ignored && modifiers.control() && (c.eq_ignore_ascii_case("p") || c.eq_ignore_ascii_case("k")) => {
+                        Some(Message::SearchMove(-1))
+                    }
                     iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                         key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Backspace),
                         ..
@@ -6051,7 +6847,7 @@ impl cosmic::Application for App {
                     continue;
                 }
                 let view = self.tile(*tile);
-                let shortcut = matches!(tile, Tile::Screenshot | Tile::Workspaces | Tile::ColorPicker);
+                let shortcut = matches!(tile, Tile::Screenshot | Tile::Workspaces | Tile::ColorPicker | Tile::Ocr);
                 let shade = match self.prefs.panel_icons {
                     PanelIcons::Active if view.on => Shade::Plain,
                     PanelIcons::All if !shortcut => if view.on { Shade::Plain } else { Shade::Faint },
@@ -6346,5 +7142,32 @@ mod tests {
         assert_eq!(packed_wrap.len(), 2);
         assert_eq!(packed_wrap[0], vec![(0, Tile::Bluetooth), (1, Tile::Vpn), (2, Tile::Dnd)]);
         assert_eq!(packed_wrap[1], vec![(3, Tile::Wifi)]);
+
+        // A one-slot column takes two halves a row, a five-slot one all of these.
+        assert_eq!(rows_with_cap(&tiles, &small, 2).iter().map(Vec::len).collect::<Vec<_>>(), [1, 2, 1, 1]);
+        assert_eq!(rows_with_cap(&tiles, &small, 10).len(), 1);
+    }
+
+    #[test]
+    fn column_widths_scale_by_slot_count() {
+        assert_eq!(column_width(1), 198.0);
+        assert_eq!(column_width(2), WIDTH);
+        assert_eq!(column_width(3), 562.0);
+        assert_eq!(column_width(4), 744.0);
+        assert_eq!(column_width(5), 926.0);
+        assert!((1..=5).all(|n| slots_for(column_width(n)) == n as usize));
+        assert_eq!((slots_for(100.0), slots_for(4000.0)), (1, 5));
+        // Three of the usual fit a 1280 wide screen as before; a wide one in the middle leaves two.
+        assert_eq!(columns_that_fit([2, 2, 2, 2].into_iter(), 1240.0, GAP), 3);
+        assert_eq!(columns_that_fit([2, 5, 2].into_iter(), 1240.0, GAP), 1);
+        assert_eq!(columns_that_fit([5, 5].into_iter(), 600.0, GAP), 1);
+        // 2 | 5 | 2 fits unscaled on 1920px wide screen.
+        assert_eq!(columns_that_fit([2, 5, 2].into_iter(), 1880.0, GAP), 3);
+        let widths = fit_column_widths(&[2, 5, 2], 1880.0, GAP);
+        assert_eq!(widths, vec![380.0, 926.0, 380.0]);
+        // Narrower screen scales proportionally to fit within max_total.
+        let shrunk = fit_column_widths(&[2, 5, 2], 1000.0, GAP);
+        assert!(shrunk.iter().sum::<f32>() + 2.0 * GAP <= 1000.0 + 1.0);
+        assert!(shrunk[1] > shrunk[0] * 2.0);
     }
 }

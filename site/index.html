@@ -50,15 +50,17 @@
   "sameAs": ["https://github.com/danielhanzs/cosmic-ext-applet-orbit"],
   "softwareHelp": "https://github.com/danielhanzs/cosmic-ext-applet-orbit#readme",
   "featureList": [
-    "Quick tiles: Wi-Fi, Bluetooth, VPN, power mode, Do not disturb, dark style",
+    "Quick tiles: Wi-Fi, Bluetooth, VPN, power mode, Do not disturb, dark style, Screen OCR",
     "Volume, brightness and keyboard backlight sliders",
+    "Open windows with live preview thumbnails in 1-5 columns per row",
+    "Start Menu launcher search across open windows, installed apps, quick commands and calculator",
+    "Native Wayland clipboard history for text and images",
     "Calendar with meetings and Join buttons",
     "Weather, air quality and pollen with alerts",
-    "Notification history",
-    "KDE Connect phone card",
-    "System monitor",
-    "AI coding assistants' usage limits",
-    "Custom tiles and script cards"
+    "Notification history and daily habits",
+    "KDE Connect phone card and Home Assistant LAN control",
+    "System monitor, Git projects, Uptime, Backups, Tailscale, Docker and AI assistant usage",
+    "Desktop widget stacks with named profiles, custom tiles and script cards"
   ]
 }
 </script>
@@ -411,6 +413,38 @@
           <img src="demos/phone.webp" alt="Phone (KDE Connect): Battery, ring, ping and sharing." loading="lazy">
           <figcaption><strong>Phone (KDE Connect)</strong><span>Battery, ring, ping and sharing.</span></figcaption>
         </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/windows.webp" alt="Open windows: Live window previews in 1–5 columns per row, switch or close." loading="lazy">
+          <figcaption><strong>Open windows</strong><span>Live window previews in 1–5 columns per row, switch or close.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/clipboard.webp" alt="Clipboard history: Text and image previews in a grid, pinned and searchable as you type." loading="lazy">
+          <figcaption><strong>Clipboard history</strong><span>Text and image previews in a grid, pinned and searchable as you type.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/habits.webp" alt="Habits: Daily checkable routines, streaks, 7-day history and quick add." loading="lazy">
+          <figcaption><strong>Habits</strong><span>Daily checkable routines, streaks, 7-day history and quick add.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/git.webp" alt="Git projects: Branches, dirty and ahead/behind counts across local repos." loading="lazy">
+          <figcaption><strong>Git projects</strong><span>Branches, dirty and ahead/behind counts across local repos.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/uptime.webp" alt="Uptime &amp; ping: HTTP status codes and latency for your servers and sites." loading="lazy">
+          <figcaption><strong>Uptime &amp; ping</strong><span>HTTP status codes and latency for your servers and sites.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/backups.webp" alt="Backups &amp; snapshots: Timeshift, Snapper and systemd backup status at a glance." loading="lazy">
+          <figcaption><strong>Backups &amp; snapshots</strong><span>Timeshift, Snapper and systemd backup status at a glance.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/homeassistant.webp" alt="Home Assistant: Local lights, switches, scenes and sensors over LAN." loading="lazy">
+          <figcaption><strong>Home Assistant</strong><span>Local lights, switches, scenes and sensors over LAN.</span></figcaption>
+        </figure>
+        <figure class="demo-card reveal">
+          <img src="demos/tailscale.webp" alt="Tailscale: Tailnet status, peers, exit nodes and one-click SSH." loading="lazy">
+          <figcaption><strong>Tailscale</strong><span>Tailnet status, peers, exit nodes and one-click SSH.</span></figcaption>
+        </figure>
       </div>
     </div>
   </section>
@@ -424,7 +458,7 @@
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg></div>
           <h3>Quick tiles</h3>
-          <p>Wi-Fi, Bluetooth, VPN, power mode, Do not disturb, dark style, airplane mode, hotspot, keyboard layout, DNS, displays, drives, Game Mode, screen recording, a color picker and more. Their arrows open more, like Wi-Fi networks or Bluetooth pairing. Lock, log out, suspend or shut down from the header.</p>
+          <p>Wi-Fi, Bluetooth, VPN, power mode, Do not disturb, dark style, airplane mode, hotspot, pomodoro (with 20-20-20 eye-break reminders), keyboard layout, DNS, displays, drives, Game Mode, screen recording, color picker, Screen OCR and more. Lock, log out, suspend or shut down from the header.</p>
         </div>
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></div>
@@ -459,22 +493,32 @@
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5Z"/></svg></div>
           <h3>Scenes</h3>
-          <p>One tile setting several things at once: Do not disturb, dark style, volume, brightness and the power mode. Even by themselves: at 22:00, when the camera comes on or a meeting starts.</p>
+          <p>One tile setting several things at once: Do not disturb, dark style, volume, screen &amp; external brightness, audio output, power mode, Home Assistant entities, shell commands and widget profiles. Triggered by time, camera, meetings, battery, Wi-Fi, monitors, Bluetooth or launching an app.</p>
         </div>
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 17l6-5-6-5M12 19h8"/></svg></div>
           <h3>For developers</h3>
-          <p>Docker Compose stacks, systemd services, SSH hosts, open ports and virtual machines. Your AI coding assistants' usage limits, with a forecast of when they run out.</p>
+          <p>Git projects, Uptime &amp; ping monitor, Backups &amp; snapshots (Timeshift, Snapper, systemd timers), Tailscale, Docker Compose stacks, systemd services, SSH hosts, open ports, virtual machines and AI coding assistant limits.</p>
+        </div>
+        <div class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg></div>
+          <h3>Windows &amp; launcher</h3>
+          <p>Live open-window preview thumbnails in 1–5 items per row (configurable per column), plus instant Start Menu search across open windows, installed applications, quick commands, calculator and settings — navigable with arrow keys and Enter.</p>
+        </div>
+        <div class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></div>
+          <h3>Clipboard &amp; habits</h3>
+          <p>Native Wayland clipboard history for both text and images (in a 1–5 column grid) with search, pinning and password-manager filtering — alongside daily checkable habits with streaks and Home Assistant LAN control.</p>
         </div>
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2"/><path d="M9 12h6"/></svg></div>
           <h3>Make it yours</h3>
-          <p>Tiles that run your own commands, and cards drawn from what your scripts print. Dropdown, side panel or fullscreen, in one to three columns. Cards that rise in, slide from the panel or the sides, or come a column at a time, with a bounce if you like. Search the settings, and take them to another computer as a file.</p>
+          <p>Tiles that run your own commands, and cards drawn from what your scripts print. Dropdown, side panel or fullscreen, in 1–3 columns where each column can be 1–5 items wide (like 2 | 5 | 2 in fullscreen). Search the settings, and export or import them as a file.</p>
         </div>
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></div>
           <h3>Keyboard friendly</h3>
-          <p>Open Orbit with a shortcut of your choice, then just type to find a tile, a card or a setting, or to work out "12*7" or "5 km mi". Tab, Enter, Space and Esc work too.</p>
+          <p>Open Orbit with a shortcut of your choice, then just type to launch apps, switch windows, run quick commands ("timer 10 tea", "todo …", "ssh …"), calculate ("12*7", "5 km mi") or open settings. Arrow keys, Tab, Enter and Esc work throughout.</p>
         </div>
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l3 2"/></svg></div>
@@ -484,7 +528,7 @@
         <div class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><rect x="6" y="7" width="5" height="8" rx="1"/><rect x="13" y="7" width="5" height="4" rx="1"/><path d="M8 21h8"/></svg></div>
           <h3>Desktop widgets</h3>
-          <p>Pin any card onto your desktop as auto-height Masonry stacks with COSMIC panel and dock awareness. Arrange and resize them in the drag-and-drop Layout Editor, choose Background, Top or Overlay layers with optional click-through, split Desktop-only from Desktop + Popup cards, and toggle panel-bar mini-indicators per card.</p>
+          <p>Pin any card onto your desktop as auto-height Masonry stacks with COSMIC panel and dock awareness. Arrange and resize them in the drag-and-drop Layout Editor, save and switch named Widget profiles (also from Scenes), choose Background, Top or Overlay layers with optional click-through, and split Desktop-only from Desktop + Popup cards.</p>
         </div>
       </div>
     </div>
@@ -510,6 +554,8 @@
             <li><strong>Docker:</strong> Docker with Compose, working without <code>sudo</code>.</li>
             <li><strong>Virtual machines:</strong> libvirt and <code>virt-viewer</code>.</li>
             <li><strong>Game Mode:</strong> <code>gamemode</code>.</li>
+            <li><strong>Screen OCR:</strong> <code>tesseract-ocr</code> (and optional language packs).</li>
+            <li><strong>Tailscale:</strong> <code>tailscale</code>.</li>
           </ul>
         </details>
         <details>

@@ -199,6 +199,9 @@ fn spawn_daemon(open_edit: bool) {
     };
     let mut cmd = ProcessCommand::new(exe);
     cmd.env_remove("WAYLAND_SOCKET");
+    // The applet's own connection to the compositor (see `workspaces::run`):
+    // two processes on one would end it for both.
+    cmd.env_remove("X_PRIVILEGED_WAYLAND_SOCKET");
     // The applet runs under forced tiny-skia inside cosmic-panel, but --widgets
     // talks directly to the compositor and needs full GPU rendering (`wgpu`).
     if crate::FORCED_TINY_SKIA.load(std::sync::atomic::Ordering::Relaxed) {

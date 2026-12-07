@@ -114,9 +114,73 @@ fn parse_hex(out: &str) -> Option<String> {
     (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit())).then(|| out.to_ascii_lowercase())
 }
 
+/// Whether `tesseract` is installed on the host for screen OCR.
+pub async fn ocr_available() -> bool {
+    crate::host::output("sh", &["-c", "command -v tesseract >/dev/null 2>&1"], 3).await.is_ok()
+}
+
+/// Captures an interactive screenshot via the desktop portal and runs
+/// `tesseract` on it, returning the recognized text (empty where it read
+/// none; `None` if cancelled).
+pub async fn ocr_screen() -> Result<Option<String>, String> {
+    let results = crate::bus::portal("org.freedesktop.portal.Screenshot", "Screenshot", |token| {
+        (
+            "",
+            HashMap::from([
+                ("handle_token", Value::from(token)),
+                ("interactive", Value::from(true)),
+            ]),
+        )
+    })
+    .await?;
+    let Some(results) = results else { return Ok(None) };
+    let uri = results
+        .get("uri")
+        .and_then(|v| String::try_from(v.clone()).ok())
+        .ok_or_else(|| "no screenshot uri".to_string())?;
+    let path = url::Url::parse(&uri)
+        .ok()
+        .and_then(|u| u.to_file_path().ok())
+        .ok_or_else(|| format!("invalid uri: {uri}"))?;
+    let path_str = path.to_string_lossy().into_owned();
+    let mut args = vec![path_str.as_str(), "stdout", "--psm", "6"];
+    let languages = ocr_languages().await;
+    if let Some(languages) = &languages {
+        args.extend(["-l", languages]);
+    }
+    let text = crate::host::output("tesseract", &args, 30).await;
+    // The picture was taken for its text only.
+    _ = tokio::fs::remove_file(&path).await;
+    Ok(Some(text?.trim().to_string()))
+}
+
+/// The languages `tesseract` has data for, as it takes them ("eng+hun"):
+/// what's installed is what the user reads. None to leave it its default
+/// (English), where it doesn't say, or has more than it reads well at once.
+async fn ocr_languages() -> Option<String> {
+    let list = crate::host::output("tesseract", &["--list-langs"], 5).await.ok()?;
+    parse_languages(&list)
+}
+
+fn parse_languages(list: &str) -> Option<String> {
+    // Not the heading, nor the data that isn't a language (orientation, equations).
+    let word = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !matches!(*l, "osd" | "equ");
+    let languages: Vec<&str> = list.lines().map(str::trim).filter(word).collect();
+    // ponytail: every language at once is slow and reads worse; pick by the UI's language if someone installs them all.
+    (1..=5).contains(&languages.len()).then(|| languages.join("+"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ocr_reads_the_languages_installed() {
+        let list = "List of available languages in \"/usr/share/tesseract-ocr/5/tessdata/\" (4):\neng\nhun\nosd\nchi_sim\n";
+        assert_eq!(parse_languages(list).as_deref(), Some("eng+hun+chi_sim"));
+        assert_eq!(parse_languages(""), None);
+        assert_eq!(parse_languages("a\nb\nc\nd\ne\nf\n"), None);
+    }
 
     #[test]
     fn colors() {

@@ -27,6 +27,11 @@ pub struct Watch {
     /// Wi-Fi read at least once, and the SSID last seen.
     wifi_seen: bool,
     last_ssid: Option<String>,
+    /// The monitors, the connected Bluetooth devices and the processes
+    /// (lowercased) at the last look; None before the first.
+    seen_monitors: Option<HashSet<String>>,
+    seen_bt: Option<HashSet<String>>,
+    seen_apps: Option<HashSet<String>>,
 }
 
 impl Watch {
@@ -73,7 +78,15 @@ impl Watch {
                             on.push(scene.id);
                         }
                     }
-                    Trigger::CameraOn | Trigger::CameraOff | Trigger::MeetingStarts | Trigger::MeetingEnds | Trigger::WifiConnected(_) => {}
+                    Trigger::CameraOn
+                    | Trigger::CameraOff
+                    | Trigger::MeetingStarts
+                    | Trigger::MeetingEnds
+                    | Trigger::WifiConnected(_)
+                    | Trigger::MonitorConnected(_)
+                    | Trigger::MonitorDisconnected(_)
+                    | Trigger::BluetoothConnected(_)
+                    | Trigger::AppRunning(_) => {}
                 }
             }
         }
@@ -118,6 +131,61 @@ impl Watch {
         }
         dedup(on)
     }
+
+    /// Connected monitors updated: fires `MonitorConnected` / `MonitorDisconnected`.
+    pub fn monitors(&mut self, scenes: &[Scene], outputs: &[String]) -> Vec<u32> {
+        let (added, removed) = turnover(&mut self.seen_monitors, outputs.iter().map(|s| s.trim().to_string()));
+        // Without a name: any monitor.
+        let among = |name: &str, list: &[String]| {
+            !list.is_empty() && (name.trim().is_empty() || list.iter().any(|m| m.eq_ignore_ascii_case(name.trim())))
+        };
+        firing(scenes, |t| match t {
+            Trigger::MonitorConnected(name) => among(name, &added),
+            Trigger::MonitorDisconnected(name) => among(name, &removed),
+            _ => false,
+        })
+    }
+
+    /// Connected Bluetooth device names updated: fires `BluetoothConnected`
+    /// for a device with the trigger's words in its name (none: any device).
+    pub fn bluetooth(&mut self, scenes: &[Scene], connected: &[String]) -> Vec<u32> {
+        let (added, _) = turnover(&mut self.seen_bt, connected.iter().map(|s| s.trim().to_ascii_lowercase()));
+        firing(scenes, |t| matches!(t, Trigger::BluetoothConnected(name) if added.iter().any(|d| d.contains(&name.trim().to_ascii_lowercase()))))
+    }
+
+    /// Running process names updated: fires `AppRunning` when a matching process starts.
+    pub fn apps(&mut self, scenes: &[Scene], running: &[String]) -> Vec<u32> {
+        let (added, _) = turnover(&mut self.seen_apps, running.iter().map(|s| s.trim().to_ascii_lowercase()));
+        firing(scenes, |t| {
+            // The kernel keeps 15 letters of a name: a longer one is known by those.
+            let cut = |name: &str| name.trim().to_ascii_lowercase().chars().take(15).collect::<String>();
+            matches!(t, Trigger::AppRunning(name) if !name.trim().is_empty() && added.iter().any(|a| a.contains(&cut(name))))
+        })
+    }
+}
+
+/// What came and what went since the last look at a set of names. Nothing
+/// at the first look: what was there already didn't just come.
+fn turnover(seen: &mut Option<HashSet<String>>, now: impl Iterator<Item = String>) -> (Vec<String>, Vec<String>) {
+    let now: HashSet<String> = now.filter(|name| !name.is_empty()).collect();
+    let moved = match seen.as_ref() {
+        Some(before) => (now.difference(before).cloned().collect(), before.difference(&now).cloned().collect()),
+        None => Default::default(),
+    };
+    *seen = Some(now);
+    moved
+}
+
+/// The scenes with a trigger that `hit`, each once.
+fn firing(scenes: &[Scene], hit: impl Fn(&Trigger) -> bool) -> Vec<u32> {
+    scenes.iter().filter(|s| s.triggers.iter().any(&hit)).map(|s| s.id).collect()
+}
+
+/// The names of what's running, as `ps` gives them (cut at 15 letters,
+/// see `Watch::apps`). None: it couldn't be asked this time.
+pub async fn running() -> Option<Vec<String>> {
+    let read = crate::host::output("ps", &["-eo", "comm="], 3).await.ok()?;
+    Some(read.lines().map(|line| line.trim().to_string()).collect())
 }
 
 /// The scenes `trigger` switches on.
@@ -160,6 +228,38 @@ mod tests {
         assert_eq!(w.tick(&scenes, date(2026, 3, 3).at(22, 0, 2, 0), None), [1]);
         assert!(w.tick(&scenes, date(2026, 3, 3).at(21, 0, 0, 0), None).is_empty());
         assert!(w.tick(&scenes, date(2026, 3, 3).at(22, 0, 0, 0), None).is_empty());
+    }
+
+    #[test]
+    fn monitor_bt_and_app_triggers() {
+        let scenes = [
+            scene(1, vec![Trigger::MonitorConnected("DP-1".into())]),
+            scene(2, vec![Trigger::MonitorDisconnected(String::new())]),
+            scene(3, vec![Trigger::BluetoothConnected("sony".into())]),
+            scene(4, vec![Trigger::AppRunning("obs".into())]),
+        ];
+        let mut w = Watch::default();
+        // Baseline observations never fire.
+        assert!(w.monitors(&scenes, &["eDP-1".into()]).is_empty());
+        assert!(w.bluetooth(&scenes, &[]).is_empty());
+        assert!(w.apps(&scenes, &["bash".into()]).is_empty());
+
+        // Plugging in DP-1 fires scene 1.
+        assert_eq!(w.monitors(&scenes, &["eDP-1".into(), "DP-1".into()]), [1]);
+        // Unplugging DP-1 fires scene 2.
+        assert_eq!(w.monitors(&scenes, &["eDP-1".into()]), [2]);
+        // Connecting Sony headphones fires scene 3.
+        assert_eq!(w.bluetooth(&scenes, &["Sony WH-1000XM5".into()]), [3]);
+        // Starting obs fires scene 4 once.
+        assert_eq!(w.apps(&scenes, &["bash".into(), "obs".into()]), [4]);
+        assert!(w.apps(&scenes, &["bash".into(), "obs".into()]).is_empty());
+        // A long name is known by the 15 letters the kernel keeps of it.
+        let long = [scene(5, vec![Trigger::AppRunning("gnome-calculator".into())])];
+        assert_eq!(w.apps(&long, &["bash".into(), "obs".into(), "gnome-calculato".into()]), [5]);
+        // Any monitor going fires scene 2 once, though two went together.
+        w.monitors(&scenes, &["eDP-1".into(), "DP-1".into(), "DP-2".into()]);
+        assert_eq!(w.monitors(&scenes, &["eDP-1".into()]), [2]);
+        assert!(w.monitors(&scenes, &["eDP-1".into()]).is_empty());
     }
 
     #[test]

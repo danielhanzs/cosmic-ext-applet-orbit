@@ -73,7 +73,7 @@ Each card on its own, doing what a click on it does.
 </tr>
 </table>
 <details>
-<summary><b>12 more cards at work</b></summary>
+<summary><b>20 more cards at work</b></summary>
 <br>
 
 <table>
@@ -91,6 +91,14 @@ Each card on its own, doing what a click on it does.
 <br><b>SSH hosts</b><br><sub>The config&#x27;s hosts, narrowed as typed.</sub><br><br>
 <img src="data/demos/phone.gif" width="380" alt="Phone (KDE Connect): Battery, ring, ping and sharing.">
 <br><b>Phone (KDE Connect)</b><br><sub>Battery, ring, ping and sharing.</sub><br><br>
+<img src="data/demos/clipboard.gif" width="380" alt="Clipboard history: Text and image previews in a grid, pinned and searchable as you type.">
+<br><b>Clipboard history</b><br><sub>Text and image previews in a grid, pinned and searchable as you type.</sub><br><br>
+<img src="data/demos/git.gif" width="380" alt="Git projects: Branches, dirty and ahead/behind counts across local repos.">
+<br><b>Git projects</b><br><sub>Branches, dirty and ahead/behind counts across local repos.</sub><br><br>
+<img src="data/demos/uptime.gif" width="380" alt="Uptime &amp; ping: HTTP status codes and latency for your servers and sites.">
+<br><b>Uptime &amp; ping</b><br><sub>HTTP status codes and latency for your servers and sites.</sub><br><br>
+<img src="data/demos/homeassistant.gif" width="380" alt="Home Assistant: Local lights, switches, scenes and sensors over LAN.">
+<br><b>Home Assistant</b><br><sub>Local lights, switches, scenes and sensors over LAN.</sub><br><br>
 </td>
 <td align="center" valign="top" width="50%">
 <img src="data/demos/notes.gif" width="380" alt="Quick note: A checklist typed, its lines ticked under the note.">
@@ -105,6 +113,14 @@ Each card on its own, doing what a click on it does.
 <br><b>Open ports</b><br><sub>What listens, narrowed as typed.</sub><br><br>
 <img src="data/demos/island.gif" width="380" alt="Now playing: Paused, played, the next track.">
 <br><b>Now playing</b><br><sub>Paused, played, the next track.</sub><br><br>
+<img src="data/demos/windows.gif" width="380" alt="Open windows: Live window previews in 1–5 columns per row, switch or close.">
+<br><b>Open windows</b><br><sub>Live window previews in 1–5 columns per row, switch or close.</sub><br><br>
+<img src="data/demos/habits.gif" width="380" alt="Habits: Daily checkable routines, streaks, 7-day history and quick add.">
+<br><b>Habits</b><br><sub>Daily checkable routines, streaks, 7-day history and quick add.</sub><br><br>
+<img src="data/demos/backups.gif" width="380" alt="Backups &amp; snapshots: Timeshift, Snapper and systemd backup status at a glance.">
+<br><b>Backups &amp; snapshots</b><br><sub>Timeshift, Snapper and systemd backup status at a glance.</sub><br><br>
+<img src="data/demos/tailscale.gif" width="380" alt="Tailscale: Tailnet status, peers, exit nodes and one-click SSH.">
+<br><b>Tailscale</b><br><sub>Tailnet status, peers, exit nodes and one-click SSH.</sub><br><br>
 </td>
 </tr>
 </table>
@@ -171,6 +187,8 @@ Orbit needs COSMIC 1.11 or newer. A few parts need extra packages:
 - **Docker:** Docker with Compose, working without `sudo`.
 - **Virtual machines:** libvirt and `virt-viewer`.
 - **Game Mode:** `gamemode`.
+- **Screen OCR:** `tesseract-ocr` (plus language packs like `tesseract-ocr-hun` if wanted).
+- **Tailscale:** `tailscale`.
 
 </details>
 
@@ -185,29 +203,42 @@ with a timer while the screen is recorded. Icons that come and go sit before
 the ones always there, so those keep their place.
 
 **Tiles:** Wi-Fi, Bluetooth, VPN, power mode, Do not disturb, dark style,
-airplane mode, microphone, keep awake, tiling, hotspot, pomodoro, keyboard
-layout, DNS, displays, drives, Game Mode, touchpad, accessibility, screen
-recording (with gpu-screen-recorder) and a color picker. Click a tile to
-switch it. Its arrow opens more, like Wi-Fi networks, Bluetooth devices or
-the battery's health and today's charge. You can also make tiles that run
-your own commands, and **scenes**: one tile setting several things at once,
-like Do not disturb, dark style, volume, brightness and the power mode. A
-scene can also switch on by itself: at a time of day, when the camera comes
-on, when a meeting starts or when the battery runs low.
+airplane mode, microphone, keep awake, tiling, hotspot, pomodoro (with daily
+focus stats and an optional 20-20-20 eye-break reminder), keyboard layout,
+DNS, displays, drives, Game Mode, touchpad, accessibility, screen recording
+(with gpu-screen-recorder), a color picker and Screen OCR (`tesseract`). Click
+a tile to switch it. Its arrow opens more, like Wi-Fi networks, Bluetooth
+devices or the battery's health and today's charge. You can also make tiles
+that run your own commands, and **scenes**: one tile setting several things at
+once, including Do not disturb, dark style, volume, screen & external DDC
+brightness, audio output, power mode, custom commands, Home Assistant scenes
+and desktop widget profiles. A scene can also switch on by itself: at a time of
+day, when the camera comes on, when a meeting starts, when the battery runs
+low, on charger or Wi-Fi changes, when a monitor or Bluetooth device connects,
+or when an app starts.
 
 **Sliders:** volume, screen brightness, external monitor brightness and
 keyboard backlight. The mouse wheel moves them too.
 
 **Mouse and keyboard:** scroll over Orbit's panel button to change the
 volume, middle-click it to mute. Scroll over the calendar to change months.
-Esc goes back a page or closes the popup; Tab moves between buttons and
-Enter or Space presses one. Start typing in the popup to find a tile, a card
-or its settings, or to work out a sum or convert units ("5 km mi"). To open Orbit from the keyboard, add a custom shortcut in
-COSMIC Settings that runs `cosmic-ext-applet-orbit --toggle` (Flatpak:
-`flatpak run io.github.danielhanzs.CosmicExtAppletOrbit --toggle`).
+Esc goes back a page or closes the popup; Tab, `↑`/`↓` (or `Ctrl+N`/`P`,
+`Ctrl+J`/`K`) navigate results and Enter launches the highlighted item. Start
+typing anywhere in the popup to search **open windows**, **installed
+applications** (like a Start Menu / launcher), tiles, cards or settings, run
+quick commands (`timer 10 tea`, `alarm 7:30`, `todo ...`, `note ...`, `ssh ...`,
+`docker restart ...`, `habit ...`), or work out sums, unit conversions
+("5 km mi") and time zones. To open Orbit from the keyboard, add a custom
+shortcut in COSMIC Settings that runs `cosmic-ext-applet-orbit --toggle`
+(Flatpak: `flatpak run io.github.danielhanzs.CosmicExtAppletOrbit --toggle`).
 
 **Cards:**
 
+- **Open windows** with live preview thumbnails in **1–5 items per row**
+  (following each column's configured width), click to focus or `×` to close
+- **Clipboard history** (collapsible, search auto-expands) for both text and
+  images — consecutive copied images pack 1–5 per row, with 1-click native
+  Wayland copy-back, pinning, and automatic password-manager filtering
 - **Calendar** with your synced events and **Join** buttons for video calls,
   as a month or the next 7, 14 or 30 days; choose which calendars show.
   Week numbers (click one for that week's events), holidays in red, and a
@@ -222,17 +253,23 @@ COSMIC Settings that runs `cosmic-ext-applet-orbit --toggle` (Flatpak:
 - **Dynamic island** for what's playing (with a switch for the sound
   output), calls about to start and apps using your camera or microphone
 - **Sound**, **System** (with temperatures, GPU and disks), **Tasks**,
+  **Habits** (daily checkable routines with streaks and 7-day history),
   **Note** (with checklists) and **Clocks** (with alarms and named timers)
+- **Home Assistant** over local LAN: lights, switches, scenes and sensors,
+  also triggerable from Orbit scenes
 - **Script cards**: cards drawn from what your own commands print
-- **Docker**, **Services**, **SSH**, **Open ports**, **Virtual machines** and
-  **AI usage** for developers
+- **Git projects**, **Uptime & ping**, **Backups & snapshots** (Timeshift,
+  Snapper, systemd timers), **Tailscale**, **Docker**, **Services**, **SSH**,
+  **Open ports**, **Virtual machines** and **AI usage** for developers
 
-The popup can open as a dropdown, a side panel or fullscreen, in one to three
-columns, with tight spacing or as a compact popup that keeps the rest under
-"More". Its cards come in rising, from the panel, from the side or both
-sides, diagonally, a column at a time or all together, with a bounce if you
-like. In its header, your name opens Lock, Log out and Account settings,
-and the power button Suspend, Restart and Shut down.
+The popup can open as a dropdown, a side panel or fullscreen, in **1 to 3
+columns** where **each column's width is independently configurable from 1 to 5
+items per row** (e.g. `2 | 5 | 2` in Fullscreen for a wide center launcher and
+open-window overview flanked by normal cards), with tight spacing or as a
+compact popup that keeps the rest under "More". Its cards come in rising, from
+the panel, from the side or both sides, diagonally, a column at a time or all
+together, with a bounce if you like. In its header, your name opens Lock, Log
+out and Account settings, and the power button Suspend, Restart and Shut down.
 
 **Desktop widgets:** Pin any built-in or script card directly onto your COSMIC
 desktop under **Settings → Desktop** (or open the editor directly with
@@ -240,12 +277,13 @@ desktop under **Settings → Desktop** (or open the editor directly with
 stacks that never overlap your COSMIC panel or dock, with uniform screen-edge
 and card spacing. Use the GPU-rendered drag-and-drop **Layout Editor** to snap
 stacks to edges or neighbours, resize stack widths, reorder cards, or split a
-card into a new stack. Each stack chooses its overlap layer (**Background**,
-**Top**, or **Overlay** with optional **Click-through**), and Orbit's panel
-popup always rises above every desktop stack so settings stay reachable. Each
-pinned card can stay **Desktop only** or appear in **Desktop + Popup**, and
-you can toggle globally or per card whether Desktop-only cards keep their
-mini-indicators on the panel bar.
+card into a new stack. Save and switch named **Widget profiles** (e.g. "Work"
+vs. "Home", also switchable automatically via Scenes). Each stack chooses its
+overlap layer (**Background**, **Top**, or **Overlay** with optional
+**Click-through**), and Orbit's panel popup always rises above every desktop
+stack so settings stay reachable. Each pinned card can stay **Desktop only** or
+appear in **Desktop + Popup**, and you can toggle globally or per card whether
+Desktop-only cards keep their mini-indicators on the panel bar.
 
 Click Orbit's icon with the pencil in the popup for its settings window:
 tiles, cards, columns and each card's own settings. You can search the

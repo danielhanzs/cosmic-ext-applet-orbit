@@ -105,6 +105,69 @@ impl App {
                 self.docker_open.extend(stacks.first().map(|s| s.name.clone()));
                 self.docker = Some(stacks);
             }
+            Section::Tailscale => {
+                self.tailscale_open = true;
+                self.tailscale = Some(crate::tailscale::preview());
+            }
+            Section::Windows => {
+                self.open_windows = crate::workspaces::preview_windows();
+                self.installed_apps = [
+                    ("com.system76.CosmicEdit", "accessories-text-editor-symbolic"),
+                    ("org.mozilla.firefox", "web-browser-symbolic"),
+                    ("com.system76.CosmicTerm", "utilities-terminal-symbolic"),
+                    ("com.system76.CosmicFiles", "system-file-manager-symbolic"),
+                ]
+                .into_iter()
+                .map(|(id, icon)| crate::apps::DesktopApp {
+                    id: id.into(),
+                    name: id.into(),
+                    comment: String::new(),
+                    icon: icon.into(),
+                    exec: String::new(),
+                    terminal: false,
+                    wm_class: id.into(),
+                    name_folded: id.to_lowercase(),
+                    search_key: id.to_lowercase(),
+                })
+                .collect();
+                self.window_thumbs.clear();
+                for t in crate::workspaces::preview_thumbs() {
+                    self.window_thumbs.insert(
+                        t.id,
+                        cosmic::iced::widget::image::Handle::from_rgba(t.width, t.height, t.rgba),
+                    );
+                }
+            }
+            Section::Clipboard => {
+                self.clipboard_open = false;
+                self.clipboard_query.clear();
+                self.clipboard_history = crate::clipboard::sample();
+                self.clipboard_thumbs.clear();
+                self.clipboard_thumbs.extend(crate::clipboard::sample_thumbs().into_iter().map(|(file, thumb)| (file, Some(super::picture(thumb)))));
+            }
+            Section::Habits => {
+                self.habits = crate::habits::sample(today);
+            }
+            Section::Git => {
+                self.git_repos = crate::git::preview();
+            }
+            Section::Uptime => {
+                prefs.uptime_endpoints = vec![
+                    crate::uptime::Endpoint { name: "orbit.dhanzs.dev".into(), target: "https://orbit.dhanzs.dev".into() },
+                    crate::uptime::Endpoint { name: "API Gateway".into(), target: "https://api.example.com".into() },
+                    crate::uptime::Endpoint { name: "Home NAS".into(), target: "10.0.0.10".into() },
+                    crate::uptime::Endpoint { name: "Staging DB".into(), target: "10.0.0.42".into() },
+                ];
+                self.uptime_statuses = crate::uptime::preview();
+            }
+            Section::Backups => {
+                self.backups = crate::backups::preview();
+            }
+            Section::HomeAssistant => {
+                prefs.ha_url = "http://homeassistant.local:8123".into();
+                prefs.ha_token = "demo".into();
+                self.ha_entities = crate::homeassistant::preview();
+            }
             _ => {}
         }
     }
@@ -199,6 +262,41 @@ impl App {
                 moves.extend([(3.0, Message::PortsQuery(String::new())), (4.0, Message::PortsRefresh)]);
                 moves
             }
+            Section::Windows => vec![
+                (1.6, Message::WindowClose(s("demo-4"))),
+                (3.6, Message::WindowsCapture),
+            ],
+            Section::Clipboard => {
+                let mut moves = vec![
+                    (0.8, Message::ClipboardToggle),
+                    (2.2, Message::ClipboardPin(4)),
+                ];
+                moves.extend(typed(3.2, "cargo", Message::ClipboardQuery));
+                moves.push((5.0, Message::ClipboardQuery(String::new())));
+                moves
+            }
+            Section::Habits => {
+                let mut moves = vec![
+                    (1.0, Message::HabitToggle(2)),
+                    (2.2, Message::HabitToggle(3)),
+                ];
+                moves.extend(typed(3.2, "Read 20 pages", Message::HabitInput));
+                moves.push((5.0, Message::HabitAdd));
+                moves
+            }
+            Section::Git => vec![(2.2, Message::GitRefresh)],
+            Section::Uptime => vec![(2.2, Message::UptimeRefresh)],
+            Section::Backups => vec![(2.2, Message::BackupsRefresh)],
+            Section::HomeAssistant => vec![
+                (1.2, Message::HaToggle(s("light.desk"))),
+                (2.6, Message::HaToggle(s("switch.heater"))),
+                (4.2, Message::HaToggle(s("light.desk"))),
+            ],
+            Section::Tailscale => vec![
+                (1.6, Message::TailscalePeersToggle),
+                (3.2, Message::TailscalePeersToggle),
+                (4.8, Message::TailscaleRefresh),
+            ],
             _ => Vec::new(),
         }
     }

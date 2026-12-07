@@ -126,6 +126,28 @@ fn set(change: impl Fn(&mut Prefs) + Send + Sync + 'static) -> Message {
     Message::Set(Change(Arc::new(change)))
 }
 
+/// The lines of text kept as typed only when asked to (Enter, or Save):
+/// not at each letter, half a command or an address isn't one to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    GitRoots,
+    BackupCommand,
+    HomeAssistant,
+}
+
+/// The settings as saved now, with what of them is kept privately: the
+/// commands (a scene's, the backups'), Home Assistant's address and token.
+fn saved() -> Prefs {
+    let mut prefs = Prefs::load_shared();
+    crate::config::load_own(&mut prefs);
+    prefs
+}
+
+/// "a, b": the names in a line of them.
+fn list(line: &str) -> Vec<String> {
+    line.split(',').map(str::trim).filter(|name| !name.is_empty()).map(str::to_string).collect()
+}
+
 /// Where a place search is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CityStatus {
@@ -177,6 +199,9 @@ pub enum Message {
     Copy(String),
     /// COSMIC Settings, on its keyboard page (the shortcuts are there).
     OpenShortcuts,
+    /// Bind or unbind COSMIC's bare Super key to toggle Orbit.
+    SuperKey(bool),
+    SuperKeyRead,
     /// A tile in the grid taken, moved over another, let go (or clicked:
     /// wide to small and back).
     TileDragStart(usize),
@@ -196,6 +221,17 @@ pub enum Message {
     CancelCustom,
     Suggestions(Vec<Suggestion>),
     KdeConnect(bool),
+    TailscalePrefs(Option<crate::tailscale::Prefs>),
+    TailscaleSet(String),
+    TailscaleDone(Result<(), String>, Option<crate::tailscale::Prefs>),
+    /// A line being typed, into the draft it names; kept by `Keep`.
+    Draft(fn(&mut Settings) -> &mut String, String),
+    Keep(Kept),
+    UptimeAdd,
+    UptimeRemove(usize),
+    WidgetProfileSave,
+    WidgetProfileApply(String),
+    WidgetProfileDelete(String),
     /// The calendars there are, for the calendar card's page.
     Calendars(Vec<crate::calendar::Listed>),
     /// A calendar shown on the card (true) or not, by its uid.
@@ -347,6 +383,19 @@ pub struct Settings {
     suggestions: Vec<Suggestion>,
     /// KDE Connect there: the phone card offered.
     kdeconnect: bool,
+    /// Tailscale daemon preferences for the Tailscale card settings page.
+    tailscale_prefs: Option<crate::tailscale::Prefs>,
+    tailscale_hostname: String,
+    tailscale_busy: bool,
+    tailscale_error: Option<String>,
+    git_roots_input: String,
+    uptime_name_input: String,
+    uptime_target_input: String,
+    backup_cmd_input: String,
+    ha_url_input: String,
+    ha_token_input: String,
+    ha_entities_input: String,
+    widget_profile_input: String,
     /// The calendars there are (read as the calendar's page opens).
     calendars: Vec<crate::calendar::Listed>,
     /// A scene being made or changed.
@@ -367,6 +416,10 @@ pub struct Settings {
     found: Vec<usize>,
     /// What was copied last, and when: its button shows a check mark.
     copied: Option<(String, std::time::Instant)>,
+    /// Whether COSMIC's bare Super key is bound to toggle Orbit (off by default).
+    super_key: bool,
+    /// The last try at COSMIC's shortcuts didn't go through.
+    super_key_failed: bool,
     /// Clicks on the About page's icon; when its moon set off round it.
     taps: flourish::Taps,
     orbiting: Option<std::time::Instant>,
@@ -382,9 +435,37 @@ impl Settings {
     /// Made on what is saved now, not on what was read before: the applet
     /// saves too (a card opened or closed).
     fn change(&mut self, change: impl FnOnce(&mut Prefs)) {
-        self.prefs = Prefs::load_shared();
+        self.prefs = saved();
         change(&mut self.prefs);
         self.prefs.save();
+    }
+
+    /// A command of the settings' own changed (a scene's, the backups'):
+    /// kept privately first, as `change_custom` keeps the tiles.
+    fn change_commands(&mut self, change: impl FnOnce(&mut Prefs)) {
+        self.prefs = saved();
+        change(&mut self.prefs);
+        crate::config::save_commands(&self.prefs);
+        self.prefs.save();
+    }
+
+    /// The lines being typed, as what is saved has them.
+    fn drafts(&mut self) {
+        self.git_roots_input = self.prefs.git_roots.join(", ");
+        self.backup_cmd_input = self.prefs.backup_custom_cmd.clone();
+        self.ha_url_input = self.prefs.ha_url.clone();
+        self.ha_token_input = self.prefs.ha_token.clone();
+        self.ha_entities_input = self.prefs.ha_entities.join(", ");
+    }
+
+    /// A line of text with its Save, which is lit while `changed`.
+    fn kept_line<'a>(&self, input: widget::TextInput<'a, Message>, draft: fn(&mut Settings) -> &mut String, kept: Kept, changed: bool) -> Element<'a, Message> {
+        widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(input.on_input(move |text| Message::Draft(draft, text)).on_submit(move |_| Message::Keep(kept)))
+            .push(button::standard(T.save).on_press_maybe(changed.then_some(Message::Keep(kept))))
+            .into()
     }
 
     /// A display's size and the panels' insets on it (`None`: the primary one).
@@ -406,7 +487,7 @@ impl Settings {
     /// shared ones tell it to look.
     fn change_custom(&mut self, change: impl FnOnce(&mut Vec<Custom>, &mut Prefs)) {
         self.custom = crate::config::load_custom();
-        self.prefs = Prefs::load_shared();
+        self.prefs = saved();
         change(&mut self.custom, &mut self.prefs);
         crate::config::save_custom(&self.custom);
         self.prefs.save();
@@ -415,7 +496,7 @@ impl Settings {
     /// The user's script cards changed, with the cards shown: as `change_custom`.
     fn change_scripts(&mut self, change: impl FnOnce(&mut Vec<ScriptCard>, &mut Prefs)) {
         self.scripts = crate::config::load_scripts();
-        self.prefs = Prefs::load_shared();
+        self.prefs = saved();
         change(&mut self.scripts, &mut self.prefs);
         crate::config::save_scripts(&self.scripts);
         self.prefs.save();
@@ -512,8 +593,30 @@ impl Settings {
                 vec![(1u8, "1"), (2, "2"), (3, "3")],
                 p.columns() as u8,
                 |p, v| p.columns = Some(v),
-            )))
-            .add(settings::item(T.islands, switch(p.islands, |p, on| p.islands = on)));
+            )));
+        let col_count = p.columns();
+        for c in 0..col_count {
+            let title = if col_count == 1 {
+                T.column_width.to_string()
+            } else {
+                format!("{} #{}", T.column_width, c + 1)
+            };
+            let mut item = settings::item::builder(title);
+            if c == 0 {
+                item = item.description(T.column_width_hint);
+            }
+            let setters: [fn(&mut Prefs, u8); 3] = [
+                |p, v| p.set_column_slots(0, v),
+                |p, v| p.set_column_slots(1, v),
+                |p, v| p.set_column_slots(2, v),
+            ];
+            layout = layout.add(item.control(segments(
+                vec![(1u8, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5")],
+                p.column_slots(c),
+                setters[c],
+            )));
+        }
+        layout = layout.add(settings::item(T.islands, switch(p.islands, |p, on| p.islands = on)));
         // One column only: with more, every card has room.
         if p.columns() == 1 {
             layout = layout.add(
@@ -671,16 +774,6 @@ impl Settings {
     fn desktop(&self) -> Element<'_, Message> {
         let p = &self.prefs;
 
-        let stepper = |val: String, dec: Message, inc: Message| -> Element<'static, Message> {
-            widget::Row::new()
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .push(button::standard("-").on_press(dec))
-                .push(widget::container(text::body(val)).width(44).center_x(Length::Shrink))
-                .push(button::standard("+").on_press(inc))
-                .into()
-        };
-
         let gap_step = |delta: i32| {
             let geometry: Vec<_> = p
                 .desktop_stacks
@@ -729,6 +822,45 @@ impl Settings {
             );
 
         let mut sections: Vec<Element<'_, Message>> = vec![overview.into()];
+
+        // Widget layout profiles (e.g. "Work", "Home")
+        let mut prof_sec = settings::section().title(T.widget_profiles);
+        for prof in &p.widget_profiles {
+            let pname = prof.name.clone();
+            let pname_del = prof.name.clone();
+            let is_active = prof.stacks == p.desktop_stacks;
+            let apply_btn = if is_active {
+                button::suggested(T.on).on_press(Message::WidgetProfileApply(pname))
+            } else {
+                button::standard(T.run).on_press(Message::WidgetProfileApply(pname))
+            };
+            prof_sec = prof_sec.add(
+                settings::item::builder(prof.name.as_str())
+                    .description(prof.stacks.iter().flat_map(|s| s.cards.iter()).map(|card| self.card_name(*card)).collect::<Vec<_>>().join(", "))
+                    .control(
+                        widget::Row::new()
+                            .spacing(6)
+                            .align_y(Alignment::Center)
+                            .push(apply_btn)
+                            .push(
+                                button::icon(icon::from_name("edit-delete-symbolic"))
+                                    .on_press(Message::WidgetProfileDelete(pname_del)),
+                            ),
+                    ),
+            );
+        }
+        prof_sec = prof_sec.add(
+            widget::Row::new()
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(
+                    widget::text_input(T.widget_profile_name, self.widget_profile_input.as_str())
+                        .on_input(|text| Message::Draft(|s| &mut s.widget_profile_input, text))
+                        .on_submit(|_| Message::WidgetProfileSave),
+                )
+                .push(button::standard(T.widget_profile_save).on_press(Message::WidgetProfileSave)),
+        );
+        sections.push(prof_sec.into());
 
         if p.desktop_stacks.is_empty() {
             sections.push(
@@ -855,7 +987,7 @@ impl Settings {
 
                     stack_sec = stack_sec.add(
                         settings::item::builder(title)
-                            .icon(icon::from_name(section_icon(sec)).size(20))
+                            .icon(icon::icon(section_icon_handle(sec)).size(20))
                             .control(controls),
                     );
                 }
@@ -909,7 +1041,7 @@ impl Settings {
                 };
                 add_sec = add_sec.add(
                     settings::item::builder(title)
-                        .icon(icon::from_name(section_icon(sec)).size(20))
+                        .icon(icon::icon(section_icon_handle(sec)).size(20))
                         .description(section_hint(sec))
                         .control(button::standard("Pin to desktop").on_press(Message::PinDesktop(sec))),
                 );
@@ -1069,13 +1201,14 @@ impl Settings {
 
     /// How to open the popup from the keyboard: COSMIC's custom shortcuts run a command.
     fn shortcut(&self) -> Element<'_, Message> {
-        let command = if crate::host::in_flatpak() {
-            format!("flatpak run {} --toggle", crate::APP_ID)
-        } else {
-            "cosmic-ext-applet-orbit --toggle".to_string()
-        };
+        let command = crate::shortcut::toggle_command();
         settings::section()
             .title(T.keyboard_shortcut)
+            .add(
+                settings::item::builder(T.super_key_orbit)
+                    .description(if self.super_key_failed { T.super_key_failed } else { T.super_key_orbit_hint })
+                    .toggler(self.super_key, Message::SuperKey),
+            )
             .add(
                 settings::item::builder(T.shortcut_command)
                     .description(T.shortcut_hint)
@@ -1187,7 +1320,21 @@ impl Settings {
     /// what it shows written out (no hovering to find out) and its Add.
     fn add_cards(&self) -> Vec<Element<'_, Message>> {
         let is_system = |s: Section| {
-            matches!(s, Section::System | Section::Docker | Section::Services | Section::Usage | Section::Ssh | Section::Ports | Section::Vms)
+            matches!(
+                s,
+                Section::System
+                    | Section::Docker
+                    | Section::Services
+                    | Section::Usage
+                    | Section::Ssh
+                    | Section::Ports
+                    | Section::Vms
+                    | Section::Tailscale
+                    | Section::Git
+                    | Section::Uptime
+                    | Section::Backups
+                    | Section::HomeAssistant
+            )
         };
         let hidden = self.hidden();
         let mut sections = Vec::new();
@@ -1199,7 +1346,7 @@ impl Settings {
                 group = group.add(
                     settings::item::builder(section_name(section))
                         .description(section_hint(section))
-                        .icon(icon::from_name(section_icon(section)).size(20))
+                        .icon(icon::icon(section_icon_handle(section)).size(20))
                         .control(button::standard(T.add).leading_icon(icon::from_name("list-add-symbolic")).on_press(show(section, true))),
                 );
             }
@@ -1451,6 +1598,78 @@ impl Settings {
                 column.push(text::caption(T.usage_hint).into());
                 column.extend(self.usage_settings());
             }
+            Sub::Card(Section::Tailscale) => {
+                column.push(text::caption(T.card_tailscale_hint).into());
+                column.extend(self.tailscale_settings());
+            }
+            Sub::Card(Section::Clipboard) => {
+                column.push(text::caption(T.card_clipboard_hint).into());
+                let step = |by: i32| set(move |p| p.clipboard_limit = (p.clipboard_limit as i32 + by).clamp(5, 200) as u16);
+                column.push(settings::section().add(settings::item(T.clipboard_limit, stepper(self.prefs.clipboard_limit, step(-5), step(5)))).into());
+            }
+            Sub::Card(Section::Git) => {
+                column.push(text::caption(T.card_git_hint).into());
+                let changed = list(&self.git_roots_input) != self.prefs.git_roots;
+                let roots = widget::text_input("~/Projects, ~/src", self.git_roots_input.as_str());
+                column.push(settings::section().title(T.git_roots).add(self.kept_line(roots, |s| &mut s.git_roots_input, Kept::GitRoots, changed)).into());
+            }
+            Sub::Card(Section::Uptime) => {
+                column.push(text::caption(T.card_uptime_hint).into());
+                let mut sec = settings::section().title(T.uptime_endpoints);
+                for (i, ep) in self.prefs.uptime_endpoints.iter().enumerate() {
+                    sec = sec.add(
+                        settings::item::builder(if ep.name.is_empty() { ep.target.as_str() } else { ep.name.as_str() })
+                            .description(ep.target.as_str())
+                            .control(
+                                button::icon(icon::from_name("edit-delete-symbolic"))
+                                    .on_press(Message::UptimeRemove(i)),
+                            ),
+                    );
+                }
+                let add_row = widget::Row::new()
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .push(widget::text_input(T.name, self.uptime_name_input.as_str()).on_input(|text| Message::Draft(|s| &mut s.uptime_name_input, text)))
+                    .push(
+                        widget::text_input(T.uptime_target, self.uptime_target_input.as_str())
+                            .on_input(|text| Message::Draft(|s| &mut s.uptime_target_input, text))
+                            .on_submit(|_| Message::UptimeAdd),
+                    )
+                    .push(button::suggested(T.uptime_add).on_press(Message::UptimeAdd));
+                sec = sec.add(add_row);
+                column.push(sec.into());
+            }
+            Sub::Card(Section::Backups) => {
+                column.push(text::caption(T.card_backups_hint).into());
+                let step = |by: i32| set(move |p| p.backup_warn_days = (p.backup_warn_days as i32 + by).clamp(1, 90) as u16);
+                let changed = self.backup_cmd_input.trim() != self.prefs.backup_custom_cmd;
+                let command = widget::text_input("restic snapshots --latest 1", self.backup_cmd_input.as_str());
+                column.push(
+                    settings::section()
+                        .add(settings::item(T.backups_warn_days, stepper(self.prefs.backup_warn_days, step(-1), step(1))))
+                        .add(settings::item::builder(T.backups_custom_cmd).flex_control(self.kept_line(command, |s| &mut s.backup_cmd_input, Kept::BackupCommand, changed)))
+                        .into(),
+                );
+            }
+            Sub::Card(Section::HomeAssistant) => {
+                column.push(text::caption(T.card_ha_hint).into());
+                let p = &self.prefs;
+                let changed = self.ha_url_input.trim() != p.ha_url || self.ha_token_input.trim() != p.ha_token || list(&self.ha_entities_input) != p.ha_entities;
+                // One Save for the three: an address is no use without its token.
+                fn line<'a>(input: widget::TextInput<'a, Message>, draft: fn(&mut Settings) -> &mut String) -> widget::TextInput<'a, Message> {
+                    input.on_input(move |text| Message::Draft(draft, text)).on_submit(|_| Message::Keep(Kept::HomeAssistant))
+                }
+                let url = line(widget::text_input("http://homeassistant.local:8123", self.ha_url_input.as_str()), |s| &mut s.ha_url_input);
+                let token = line(widget::text_input("", self.ha_token_input.as_str()).password(), |s| &mut s.ha_token_input);
+                let entities = widget::text_input("light.desk, sensor.temp", self.ha_entities_input.as_str());
+                column.push(
+                    settings::section()
+                        .add(settings::item::builder(T.ha_url).flex_control(url))
+                        .add(settings::item::builder(T.ha_token).flex_control(token))
+                        .add(settings::item::builder(T.ha_entities).flex_control(self.kept_line(entities, |s| &mut s.ha_entities_input, Kept::HomeAssistant, changed)))
+                        .into(),
+                );
+            }
             Sub::Card(_) => {}
             Sub::AddCards => column.extend(self.add_cards()),
             Sub::AddTiles => column.push(self.add_tiles()),
@@ -1663,6 +1882,15 @@ impl Settings {
                 };
                 settings::item(label, widget::dropdown(vec![T.leave_as_is, on, off], Some(at), edit(f)))
             };
+            // A line of text; empty: left as it is.
+            let words = |label: &'static str, hint: &'static str, now: &Option<String>, f: fn(&mut Scene, Option<String>)| {
+                let form = form.clone();
+                settings::item::builder(label).flex_control(widget::text_input(hint, now.clone().unwrap_or_default()).on_input(move |text| {
+                    let mut s = form.clone();
+                    f(&mut s, Some(text).filter(|t| !t.trim().is_empty()));
+                    Message::SceneForm(s)
+                }))
+            };
             // A level, set or left; its slider while set.
             let level = |label: &'static str, now: Option<f32>, f: fn(&mut Scene, Option<f32>)| {
                 let toggle = {
@@ -1735,10 +1963,15 @@ impl Settings {
                 .add(tri(T.mic, form.mic_muted.map(|m| !m), T.on, T.muted, |s, i| s.mic_muted = leave_on_off(i).map(|on| !on)))
                 .add(level(T.volume, form.volume, |s, v| s.volume = v))
                 .add(level(T.brightness, form.brightness, |s, v| s.brightness = v))
+                .add(level(T.scene_ddc_brightness, form.ddc_brightness, |s, v| s.ddc_brightness = v))
                 .add(settings::item(T.power, power))
                 .add(tri(T.keep_awake, form.keep_awake, T.on, T.off, |s, i| s.keep_awake = leave_on_off(i)))
                 .add(tri(T.game_mode, form.game_mode, T.on, T.off, |s, i| s.game_mode = leave_on_off(i)))
                 .add(tri(T.airplane, form.airplane, T.on, T.off, |s, i| s.airplane = leave_on_off(i)))
+                .add(words(T.scene_audio_sink, "", &form.audio_sink, |s, v| s.audio_sink = v))
+                .add(words(T.scene_command, "", &form.command, |s, v| s.command = v))
+                .add(words(T.scene_widget_profile, "", &form.widget_profile, |s, v| s.widget_profile = v))
+                .add(words(T.scene_ha_entity, "scene.focus / light.desk", &form.ha_entity, |s, v| s.ha_entity = v))
                 .add(scene_triggers(form))
                 .add(buttons)
                 .into();
@@ -2341,7 +2574,7 @@ impl Application for Settings {
             nav.insert().text(page.title()).icon(icon::from_name(icon_name)).data(page);
         }
         nav.activate_position(0);
-        let prefs = Prefs::load_shared();
+        let prefs = saved();
         // Times here (the alarms') as COSMIC's clock writes them.
         crate::i18n::set_hours(crate::config::cosmic_clock().0);
         let mut settings = Self {
@@ -2377,10 +2610,24 @@ impl Application for Settings {
             search_id: widget::Id::unique(),
             found: Vec::new(),
             copied: None,
+            super_key: std::env::var_os("ORBIT_PREVIEW").is_none() && crate::shortcut::super_key_enabled(),
+            super_key_failed: false,
             taps: flourish::Taps::default(),
             orbiting: None,
             suggestions: Vec::new(),
             kdeconnect: false,
+            tailscale_prefs: None,
+            tailscale_hostname: String::new(),
+            tailscale_busy: false,
+            tailscale_error: None,
+            git_roots_input: String::new(),
+            uptime_name_input: String::new(),
+            uptime_target_input: String::new(),
+            backup_cmd_input: String::new(),
+            ha_url_input: String::new(),
+            ha_token_input: String::new(),
+            ha_entities_input: String::new(),
+            widget_profile_input: String::new(),
             calendars: Vec::new(),
             scene_form: None,
             displays: Vec::new(),
@@ -2396,8 +2643,11 @@ impl Application for Settings {
             Some(id) => settings.set_window_title(title, id),
             None => Task::none(),
         };
+        settings.drafts();
         let probe_task = if settings.sub == Some(Sub::Card(Section::Usage)) {
             settings.probe_usage()
+        } else if settings.sub == Some(Sub::Card(Section::Tailscale)) {
+            read_tailscale_prefs()
         } else {
             Task::none()
         };
@@ -2452,6 +2702,9 @@ impl Application for Settings {
             if self.sub == Some(Sub::Card(Section::Usage)) {
                 tasks.push(self.probe_usage());
             }
+            if self.sub == Some(Sub::Card(Section::Tailscale)) {
+                tasks.push(read_tailscale_prefs());
+            }
         }
         if let Some(token) = msg.activation_token {
             tasks.push(cosmic::task::message(cosmic::Action::Cosmic(app::Action::Activate(token))));
@@ -2464,7 +2717,7 @@ impl Application for Settings {
             Message::Set(Change(change)) => self.change(|p| change(p)),
             Message::Reload => {
                 let custom = std::mem::take(&mut self.prefs.custom);
-                self.prefs = Prefs::load_shared();
+                self.prefs = saved();
                 self.prefs.custom = custom;
                 self.custom = crate::config::load_custom();
                 self.scripts = crate::config::load_scripts();
@@ -2599,9 +2852,11 @@ impl Application for Settings {
             }
             Message::CancelScript => self.script_form = None,
             Message::Export => {
-                let text = crate::config::export(&Prefs::load_shared(), &crate::config::load_custom(), &crate::config::load_scripts());
+                let text = crate::config::export(&saved(), &crate::config::load_custom(), &crate::config::load_scripts());
                 let write = async move {
                     let Some(path) = pick_file(true).await? else { return Ok(None) };
+                    // With every command of the user's in it: theirs alone to read.
+                    tokio::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).await.map_err(|err| err.to_string())?;
                     tokio::fs::write(&path, text).await.map_err(|err| err.to_string())?;
                     Ok(Some(file_shown(&path)))
                 };
@@ -2621,7 +2876,7 @@ impl Application for Settings {
             // the user to see them.
             Message::Imported(Ok(Some((file, text)))) => match crate::config::import(&text) {
                 Ok((prefs, tiles, scripts)) => {
-                    let commands = crate::config::commands(&tiles, &scripts);
+                    let commands = crate::config::commands(&prefs, &tiles, &scripts);
                     let straight = commands.is_empty();
                     self.transfer = None;
                     self.importing = Some(Importing { file, prefs, tiles, scripts, commands });
@@ -2645,9 +2900,10 @@ impl Application for Settings {
                         self.custom_form = None;
                         self.script_form = None;
                         self.scene_form = None;
-                        self.prefs = Prefs::load_shared();
+                        self.prefs = saved();
                         self.custom = crate::config::load_custom();
                         self.scripts = crate::config::load_scripts();
+                        self.drafts();
                         self.city_input = self.prefs.weather_place.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                     }
                     Err(err) => self.transfer = Some(Err(err)),
@@ -2712,7 +2968,7 @@ impl Application for Settings {
             }
             Message::SaveScene => {
                 if let Some(form) = self.scene_form.take().filter(|f| !f.name.trim().is_empty()) {
-                    self.change(move |p| match p.scenes.iter_mut().find(|s| s.id == form.id && form.id != 0) {
+                    self.change_commands(move |p| match p.scenes.iter_mut().find(|s| s.id == form.id && form.id != 0) {
                         Some(s) => *s = form,
                         None => add_scene(p, form),
                     });
@@ -2720,7 +2976,8 @@ impl Application for Settings {
             }
             Message::DeleteScene => {
                 if let Some(form) = self.scene_form.take() {
-                    self.change(move |p| {
+                    // Its command with it: the next scene made may get its id.
+                    self.change_commands(move |p| {
                         p.scenes.retain(|s| s.id != form.id);
                         p.tiles.retain(|t| *t != Tile::Scene(form.id));
                         p.small.retain(|t| *t != Tile::Scene(form.id));
@@ -2739,6 +2996,9 @@ impl Application for Settings {
                     // Accounts may have been added meanwhile.
                     if sub == Some(Sub::Card(Section::Calendar)) {
                         return Task::batch([self.scroll_top(), read_calendars()]);
+                    }
+                    if sub == Some(Sub::Card(Section::Tailscale)) {
+                        return Task::batch([self.scroll_top(), read_tailscale_prefs()]);
                     }
                     return self.scroll_top();
                 }
@@ -2882,6 +3142,75 @@ impl Application for Settings {
                     self.usage_status = Some(status);
                 }
             }
+            Message::TailscalePrefs(prefs) => {
+                if let Some(p) = &prefs {
+                    self.tailscale_hostname = p.hostname.clone();
+                }
+                self.tailscale_prefs = prefs;
+            }
+            Message::TailscaleSet(flag) => {
+                if !self.tailscale_busy {
+                    self.tailscale_busy = true;
+                    self.tailscale_error = None;
+                    return Task::perform(
+                        async move {
+                            let res = crate::tailscale::set_flag(flag).await;
+                            let prefs = crate::tailscale::prefs().await;
+                            (res, prefs)
+                        },
+                        |(res, prefs)| cosmic::Action::App(Message::TailscaleDone(res, prefs)),
+                    );
+                }
+            }
+            Message::TailscaleDone(res, prefs) => {
+                self.tailscale_busy = false;
+                self.tailscale_error = res.err();
+                if let Some(p) = &prefs {
+                    self.tailscale_hostname = p.hostname.clone();
+                }
+                self.tailscale_prefs = prefs;
+            }
+            Message::Draft(draft, text) => *draft(self) = text,
+            Message::Keep(Kept::GitRoots) => {
+                let roots = list(&self.git_roots_input);
+                self.change_commands(|p| p.git_roots = roots);
+            }
+            Message::Keep(Kept::BackupCommand) => {
+                let command = self.backup_cmd_input.trim().to_string();
+                self.change_commands(|p| p.backup_custom_cmd = command);
+            }
+            Message::Keep(Kept::HomeAssistant) => {
+                // The address and the token privately, before the settings
+                // are saved: that tells the applet to read them again.
+                crate::config::save_text(crate::config::HA_URL, &self.ha_url_input);
+                crate::config::save_text(crate::config::HA_TOKEN, &self.ha_token_input);
+                let entities = list(&self.ha_entities_input);
+                self.change(|p| p.ha_entities = entities);
+            }
+            Message::UptimeAdd => {
+                let target = self.uptime_target_input.trim().to_string();
+                if !target.is_empty() {
+                    let name = std::mem::take(&mut self.uptime_name_input).trim().to_string();
+                    self.uptime_target_input.clear();
+                    self.change_commands(|p| p.uptime_endpoints.push(crate::uptime::Endpoint { name, target }));
+                }
+            }
+            Message::UptimeRemove(i) => {
+                // The one shown there, wherever it is in what's saved now.
+                if let Some(gone) = self.prefs.uptime_endpoints.get(i).cloned() {
+                    self.change_commands(|p| p.uptime_endpoints.retain(|ep| *ep != gone));
+                }
+            }
+            // The desktop as saved now: the applet moves the stacks too.
+            Message::WidgetProfileSave => {
+                let name = std::mem::take(&mut self.widget_profile_input);
+                self.change(|p| p.save_widget_profile(&name));
+            }
+            Message::WidgetProfileApply(name) => {
+                let scripts = self.scripts.clone();
+                self.change(|p| _ = p.apply_widget_profile(&name, &scripts));
+            }
+            Message::WidgetProfileDelete(name) => self.change(|p| p.widget_profiles.retain(|profile| profile.name != name)),
             Message::SetupClaude => {
                 if !self.claude_setting_up {
                     self.claude_setting_up = true;
@@ -2914,6 +3243,22 @@ impl Application for Settings {
             }
             Message::Frame => {}
             Message::OpenShortcuts => crate::host::spawn("cosmic-settings", &["keyboard"]),
+            Message::SuperKey(on) => {
+                if std::env::var_os("ORBIT_PREVIEW").is_some() {
+                    self.super_key = on;
+                } else {
+                    let set = crate::shortcut::set_super_key(on);
+                    if let Err(err) = &set {
+                        tracing::warn!("cannot set Super key shortcut: {err}");
+                    }
+                    // Said in the switch's line: it springs back otherwise without a word.
+                    self.super_key_failed = set.is_err();
+                    self.super_key = crate::shortcut::super_key_enabled();
+                }
+            }
+            // Back at this window: COSMIC's settings may have given the key to something else.
+            Message::SuperKeyRead if std::env::var_os("ORBIT_PREVIEW").is_none() => self.super_key = crate::shortcut::super_key_enabled(),
+            Message::SuperKeyRead => {}
             Message::OpenDesktopGrid => widgets::ensure_running(true),
             Message::SetPinTarget(target) => self.pin_target_output = target,
             Message::PinDesktop(section) => {
@@ -2940,7 +3285,8 @@ impl Application for Settings {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let mut changes = crate::config::prefs_changes().map(|()| Message::Reload);
+        let focused = iced::event::listen_with(|event, _, _| matches!(event, iced::Event::Window(iced::window::Event::Focused)).then_some(Message::SuperKeyRead));
+        let mut changes = Subscription::batch([crate::config::prefs_changes().map(|()| Message::Reload), focused]);
         // Esc ends a search, the field in focus (it takes the key) or not.
         if !self.search.is_empty() {
             let escape = iced::event::listen_with(|event, _, _| match event {
@@ -3069,6 +3415,7 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.remember_open, Some(T.remember_open_hint), Page::Popup, None),
         (T.dense, Some(T.dense_hint), Page::Popup, None),
         (T.columns, Some(T.columns_hint), Page::Popup, None),
+        (T.column_width, Some(T.column_width_hint), Page::Popup, None),
         (T.islands, None, Page::Popup, None),
         (T.compact_popup, Some(T.compact_popup_hint), Page::Popup, None),
         (T.cards, Some(T.cards_drag_hint), Page::Popup, None),
@@ -3103,6 +3450,7 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.shown_for, None, Page::Panel, None),
         (T.meeting_notify, Some(T.meeting_notify_hint), Page::Panel, None),
         (T.keyboard_shortcut, Some(T.shortcut_command), Page::Panel, None),
+        (T.super_key_orbit, Some(T.super_key_orbit_hint), Page::Panel, None),
         // ---- Weather card
         (T.city, None, Page::Popup, weather),
         (T.more_places, None, Page::Popup, weather),
@@ -3240,6 +3588,18 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
     };
     let mut column = widget::Column::new().spacing(8).push(text::body(T.switch_on_by_itself));
     for (at, trigger) in form.triggers.iter().enumerate() {
+        let named = |row: widget::Row<'static, Message, cosmic::Theme>, label: &'static str, hint: &'static str, val: &str, ctor: fn(String) -> Trigger| {
+            let f = form.clone();
+            row.push(text::body(label).width(Length::Fill)).push(
+                widget::text_input(hint, val.to_string())
+                    .on_input(move |v| {
+                        let mut s = f.clone();
+                        s.triggers[at] = ctor(v);
+                        Message::SceneForm(s)
+                    })
+                    .width(Length::Fixed(160.0)),
+            )
+        };
         let mut row = widget::Row::new().spacing(8).align_y(Alignment::Center);
         row = match trigger {
             Trigger::At { hour, minute } => row
@@ -3273,18 +3633,11 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
             Trigger::MeetingEnds => row.push(text::body(T.trigger_meeting_ends).width(Length::Fill)),
             Trigger::PluggedIn => row.push(text::body(T.trigger_plugged_in).width(Length::Fill)),
             Trigger::Unplugged => row.push(text::body(T.trigger_unplugged).width(Length::Fill)),
-            Trigger::WifiConnected(ssid) => {
-                let form_for_ssid = form.clone();
-                row.push(text::body(T.trigger_wifi).width(Length::Fill)).push(
-                    widget::text_input(T.wifi_name_hint, ssid.clone())
-                        .on_input(move |val| {
-                            let mut s = form_for_ssid.clone();
-                            s.triggers[at] = Trigger::WifiConnected(val);
-                            Message::SceneForm(s)
-                        })
-                        .width(Length::Fixed(160.0)),
-                )
-            }
+            Trigger::WifiConnected(name) => named(row, T.trigger_wifi, T.wifi_name_hint, name, Trigger::WifiConnected),
+            Trigger::MonitorConnected(name) => named(row, T.trigger_monitor_connected, "DP-1", name, Trigger::MonitorConnected),
+            Trigger::MonitorDisconnected(name) => named(row, T.trigger_monitor_disconnected, "DP-1", name, Trigger::MonitorDisconnected),
+            Trigger::BluetoothConnected(name) => named(row, T.trigger_bt_connected, "WH-1000XM5", name, Trigger::BluetoothConnected),
+            Trigger::AppRunning(name) => named(row, T.trigger_app_running, "obs", name, Trigger::AppRunning),
         };
         let mut without = form.clone();
         without.triggers.remove(at);
@@ -3303,7 +3656,11 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
                 5 => Trigger::BatteryBelow(20),
                 6 => Trigger::PluggedIn,
                 7 => Trigger::Unplugged,
-                _ => Trigger::WifiConnected(String::new()),
+                8 => Trigger::WifiConnected(String::new()),
+                9 => Trigger::MonitorConnected(String::new()),
+                10 => Trigger::MonitorDisconnected(String::new()),
+                11 => Trigger::BluetoothConnected(String::new()),
+                _ => Trigger::AppRunning(String::new()),
             };
             s.triggers.push(chosen);
             Message::SceneForm(s)
@@ -3319,6 +3676,10 @@ fn scene_triggers(form: &Scene) -> Element<'static, Message> {
         T.trigger_plugged_in,
         T.trigger_unplugged,
         T.trigger_wifi,
+        T.trigger_monitor_connected,
+        T.trigger_monitor_disconnected,
+        T.trigger_bt_connected,
+        T.trigger_app_running,
     ];
     column.push(settings::item(T.add, widget::dropdown(kinds, None, add))).into()
 }
@@ -3680,7 +4041,7 @@ fn card_label<'a>(section: Section, name: String, arrow: bool) -> Element<'a, Me
     let row = widget::Row::new()
         .spacing(8)
         .align_y(Alignment::Center)
-        .push(icon::from_name(section_icon(section)).size(16))
+        .push(icon::icon(section_icon_handle(section)).size(16))
         .push(widget::container(text::body(name).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true));
     if arrow { row.push(icon::from_name("go-next-symbolic").size(16)).into() } else { row.into() }
 }
@@ -3798,12 +4159,139 @@ fn section_hint(section: Section) -> &'static str {
         Section::Ports => T.card_ports_hint,
         Section::Vms => T.card_vms_hint,
         Section::Phone => T.card_phone_hint,
+        Section::Tailscale => T.card_tailscale_hint,
+        Section::Clipboard => T.card_clipboard_hint,
+        Section::Git => T.card_git_hint,
+        Section::Uptime => T.card_uptime_hint,
+        Section::Backups => T.card_backups_hint,
+        Section::HomeAssistant => T.card_ha_hint,
+        Section::Habits => T.card_habits_hint,
+        Section::Windows => T.card_windows_hint,
         Section::Script(_) => T.script_cards_hint,
     }
 }
 
+impl Settings {
+    /// The Tailscale card's settings, read from the host daemon.
+    fn tailscale_settings(&self) -> Vec<Element<'_, Message>> {
+        use crate::tailscale::NetfilterMode;
+
+        let Some(p) = &self.tailscale_prefs else {
+            return vec![text::caption(T.tailscale_unavailable).into()];
+        };
+        let busy = self.tailscale_busy;
+        let toggle = |on: bool, flag: &'static str| -> Element<'_, Message> {
+            widget::toggler(on)
+                .on_toggle_maybe((!busy).then_some(move |v| Message::TailscaleSet(format!("{flag}={v}"))))
+                .into()
+        };
+
+        let mut sections: Vec<Element<'_, Message>> = Vec::new();
+        if let Some(err) = &self.tailscale_error {
+            sections.push(text::caption(err.as_str()).into());
+        }
+
+        // Tailscale
+        let hostname_dirty = self.tailscale_hostname.trim() != p.hostname;
+        let save_hostname = format!("--hostname={}", self.tailscale_hostname.trim());
+        let hostname_control = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(
+                widget::text_input("", self.tailscale_hostname.as_str())
+                    .width(Length::Fixed(200.0))
+                    .on_input(|text| Message::Draft(|s| &mut s.tailscale_hostname, text))
+                    .on_submit_maybe((!busy && hostname_dirty).then_some(|v: String| Message::TailscaleSet(format!("--hostname={}", v.trim())))),
+            )
+            .push(
+                button::standard(T.save)
+                    .on_press_maybe((!busy && hostname_dirty).then_some(Message::TailscaleSet(save_hostname))),
+            );
+        sections.push(
+            settings::section()
+                .title("Tailscale")
+                .add(settings::item::builder(T.tailscale_hostname).flex_control(hostname_control))
+                .add(settings::item(T.tailscale_ssh, toggle(p.run_ssh, "--ssh")))
+                .add(settings::item(T.tailscale_shields_up, toggle(p.shields_up, "--shields-up")))
+                .add(settings::item(T.tailscale_accept_dns, toggle(p.accept_dns, "--accept-dns")))
+                .into(),
+        );
+
+        // Routing & Firewall
+        let nf_buttons = [
+            (NetfilterMode::Off, T.off),
+            (NetfilterMode::NoDivert, T.tailscale_netfilter_nodivert),
+            (NetfilterMode::On, T.on),
+        ]
+        .into_iter()
+        .fold(widget::Row::new().spacing(4), |row, (mode, label)| {
+            let active = p.netfilter_mode == mode;
+            let msg = (!busy && !active)
+                .then(|| Message::TailscaleSet(format!("--netfilter-mode={}", mode.as_flag())));
+            let btn = if active {
+                button::suggested(label).on_press_maybe(msg)
+            } else {
+                button::standard(label).on_press_maybe(msg)
+            };
+            row.push(btn)
+        });
+        sections.push(
+            settings::section()
+                .title(T.tailscale_routing)
+                .add(settings::item(T.tailscale_accept_routes, toggle(p.accept_routes, "--accept-routes")))
+                .add(settings::item(T.tailscale_allow_lan, toggle(p.allow_lan_access, "--exit-node-allow-lan-access")))
+                .add(settings::item(T.tailscale_stateful_filtering, toggle(p.stateful_filtering, "--stateful-filtering")))
+                .add(settings::item::builder(T.tailscale_netfilter_mode).flex_control(nf_buttons))
+                .add(settings::item(T.tailscale_advertise_connector, toggle(p.advertise_connector, "--advertise-connector")))
+                .into(),
+        );
+
+        // Management
+        sections.push(
+            settings::section()
+                .title(T.tailscale_management)
+                .add(settings::item(T.tailscale_report_posture, toggle(p.report_posture, "--report-posture")))
+                .add(settings::item(T.tailscale_webclient, toggle(p.webclient, "--webclient")))
+                .add(settings::item(T.tailscale_update_check, toggle(p.update_check, "--update-check")))
+                .add(settings::item(T.tailscale_auto_update, toggle(p.auto_update, "--auto-update")))
+                .into(),
+        );
+
+        sections
+    }
+}
+
+/// A number with a button to each side of it.
+fn stepper(value: impl ToString, less: Message, more: Message) -> Element<'static, Message> {
+    widget::Row::new()
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .push(button::icon(icon::from_name("list-remove-symbolic")).on_press(less))
+        .push(text::body(value.to_string()))
+        .push(button::icon(icon::from_name("list-add-symbolic")).on_press(more))
+        .into()
+}
+
+fn read_tailscale_prefs() -> app::Task<Message> {
+    Task::perform(crate::tailscale::prefs(), |prefs| cosmic::Action::App(Message::TailscalePrefs(prefs)))
+}
+
 fn has_settings(section: Section) -> bool {
-    matches!(section, Section::Weather | Section::Calendar | Section::Clocks | Section::Controls | Section::Usage | Section::Notifications)
+    matches!(
+        section,
+        Section::Weather
+            | Section::Calendar
+            | Section::Clocks
+            | Section::Controls
+            | Section::Usage
+            | Section::Notifications
+            | Section::Tailscale
+            | Section::Clipboard
+            | Section::Git
+            | Section::Uptime
+            | Section::Backups
+            | Section::HomeAssistant
+    )
 }
 
 /// The card's sign in the layout.
@@ -3827,7 +4315,23 @@ pub(crate) fn section_icon(section: Section) -> &'static str {
         Section::Ports => "network-wired-symbolic",
         Section::Vms => "computer-symbolic",
         Section::Phone => "phone-symbolic",
+        Section::Tailscale => "network-vpn-symbolic",
+        Section::Clipboard => "edit-paste-symbolic",
+        Section::Git => "utilities-terminal-symbolic",
+        Section::Uptime => "network-server-symbolic",
+        Section::Backups => "drive-harddisk-system-symbolic",
+        Section::HomeAssistant => "go-home-symbolic",
+        Section::Habits => "emblem-ok-symbolic",
+        Section::Windows => "focus-windows-symbolic",
         Section::Script(_) => "utilities-terminal-symbolic",
+    }
+}
+
+/// The card's icon handle, using Orbit's own symbolic SVGs where themes lack one.
+pub(crate) fn section_icon_handle(section: Section) -> icon::Handle {
+    match section {
+        Section::Git => crate::icons::git(),
+        _ => icon::from_name(section_icon(section)).handle(),
     }
 }
 
@@ -3869,6 +4373,7 @@ pub fn open(card: Option<&str>) {
         .args(card)
         // The panel's connection is the applet's; the window gets the desktop's.
         .env_remove("WAYLAND_SOCKET")
+        .env_remove("X_PRIVILEGED_WAYLAND_SOCKET")
         .env_remove("XDG_ACTIVATION_TOKEN")
         .env_remove("DESKTOP_STARTUP_ID");
     if crate::FORCED_TINY_SKIA.load(std::sync::atomic::Ordering::Relaxed) {

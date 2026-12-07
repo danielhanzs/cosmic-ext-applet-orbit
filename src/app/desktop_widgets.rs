@@ -1110,8 +1110,14 @@ impl App {
         let max_h = (scr.1 as i32 - insets.bottom - top - gap as i32).max(120) as f32;
 
         let mut col = widget::Column::new().spacing(gap).width(Length::Fixed(width));
+        let stack_slots = super::slots_for(width);
         for &sec in &stack.cards {
-            let card: Element<'_, Message> = if let Some((el, look)) = self.section(sec) {
+            let rendered = match sec {
+                Section::Windows => Some((self.windows_view(stack_slots), Look::Padded)),
+                Section::Clipboard => Some((self.clipboard_view(stack_slots), Look::Flush)),
+                _ => self.section(sec),
+            };
+            let card: Element<'_, Message> = if let Some((el, look)) = rendered {
                 let pad = match look {
                     Look::Padded => iced::Padding::from(if dense { 9 } else { 14 }),
                     Look::Slim => iced::Padding::from(if dense { [7, 9] } else { [10, 14] }),
@@ -1245,7 +1251,7 @@ impl App {
                         widget::Row::new()
                             .spacing(10)
                             .align_y(Alignment::Center)
-                            .push(icon::from_name(crate::settings::section_icon(sec)).size(18))
+                            .push(icon::icon(crate::settings::section_icon_handle(sec)).size(18))
                             .push(text::body(self.widget_title(sec)).width(Length::Fill))
                             .push(action),
                     )

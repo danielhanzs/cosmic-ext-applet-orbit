@@ -43,6 +43,8 @@ where
         .msg_type(zbus::message::Type::Signal)
         .interface("org.freedesktop.portal.Request")
         .and_then(|r| r.member("Response"))
+        // The portal's own answer: the path can be guessed by anyone on the bus.
+        .and_then(|r| r.sender("org.freedesktop.portal.Desktop"))
         .and_then(|r| r.path(path.as_str()))
         .map_err(fail)?
         .build();
