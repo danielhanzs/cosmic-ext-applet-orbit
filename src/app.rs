@@ -446,8 +446,9 @@ pub struct App {
     uptime_statuses: Vec<crate::uptime::Status>,
     /// Local backup & snapshot sources.
     backups: Vec<crate::backups::Source>,
-    /// Offline Recent Files card items, in-flight guard, and last scan time.
+    /// Offline Recent Files card items, thumbnail cache, in-flight guard, and last scan time.
     recent_files: Vec<crate::recent_files::RecentFile>,
+    recent_file_thumbs: std::collections::HashMap<(String, i64), Option<iced::widget::image::Handle>>,
     recent_files_scanning: bool,
     recent_files_at: Option<Instant>,
     /// Local Home Assistant entities & last error.
@@ -882,6 +883,8 @@ pub enum Message {
     Backups(Vec<crate::backups::Source>),
     BackupsRefresh,
     RecentFiles(Vec<crate::recent_files::RecentFile>),
+    RecentFileThumbs(Vec<((String, i64), image::RgbaImage)>),
+    RecentFilesToggle,
     RecentFilesRefresh,
     RecentFileOpen(String),
     RecentFileFolder(String),
@@ -1723,12 +1726,13 @@ impl App {
         // Not kept as left: every card starts folded (here, not at the
         // closing: the setting may have changed since, or Orbit started anew).
         let p = &self.prefs;
-        if preview().is_none() && !p.remember_open && (p.calendar_open || p.weather_open || p.mixer_open || p.notifications_open) {
+        if preview().is_none() && !p.remember_open && (p.calendar_open || p.weather_open || p.mixer_open || p.notifications_open || p.recent_files_open) {
             self.pref(|p| {
                 p.calendar_open = false;
                 p.weather_open = false;
                 p.mixer_open = false;
                 p.notifications_open = false;
+                p.recent_files_open = false;
             });
         }
         self.show()
@@ -1891,6 +1895,34 @@ impl App {
         self.recent_files_at = Some(Instant::now());
         let prefs = self.prefs.recent_files.clone();
         run(async move { Message::RecentFiles(crate::recent_files::scan(prefs).await) })
+    }
+
+    fn read_recent_file_thumbs(&mut self) -> app::Task<Message> {
+        self.recent_file_thumbs.retain(|(p, ts), _| {
+            self.recent_files.iter().any(|f| f.path == *p && f.timestamp == *ts)
+        });
+        if self.prefs.recent_files.view != crate::recent_files::RecentFilesView::Grid {
+            return Task::none();
+        }
+        if private() {
+            for (key, thumb) in crate::recent_files::sample_thumbs_for(&self.recent_files) {
+                self.recent_file_thumbs.insert(key, Some(picture(thumb)));
+            }
+            return Task::none();
+        }
+        let missing: Vec<(String, i64)> = self
+            .recent_files
+            .iter()
+            .map(|f| (f.path.clone(), f.timestamp))
+            .filter(|key| !self.recent_file_thumbs.contains_key(key))
+            .collect();
+        if missing.is_empty() {
+            return Task::none();
+        }
+        for key in &missing {
+            self.recent_file_thumbs.insert(key.clone(), None);
+        }
+        run(async move { Message::RecentFileThumbs(crate::recent_files::load_thumbs(missing).await) })
     }
 
     fn read_shown(&mut self) -> Vec<app::Task<Message>> {
@@ -2494,7 +2526,7 @@ impl App {
             Section::HomeAssistant => (self.homeassistant_view(), Look::Padded),
             Section::Habits => (self.habits_view(), Look::Padded),
             Section::Windows => (self.windows_view(self.section_slots(Section::Windows)), Look::Padded),
-            Section::RecentFiles => (self.recent_files_view(), Look::Padded),
+            Section::RecentFiles => (self.recent_files_view(self.section_slots(Section::RecentFiles)), Look::Flush),
             Section::Script(id) => (self.script_view(id)?, Look::Padded),
             Section::Notes => (self.note_view(), Look::Padded),
         })
@@ -3909,6 +3941,7 @@ impl cosmic::Application for App {
             uptime_statuses: Vec::new(),
             backups: Vec::new(),
             recent_files: Vec::new(),
+            recent_file_thumbs: std::collections::HashMap::new(),
             recent_files_scanning: false,
             recent_files_at: None,
             ha_entities: Vec::new(),
@@ -4143,6 +4176,7 @@ impl cosmic::Application for App {
             app.prefs.weather_open = false;
             app.prefs.mixer_open = false;
             app.prefs.notifications_open = false;
+            app.prefs.recent_files_open = false;
             app.prefs.more_open = false;
             for option in preview.split(',') {
                 match option {
@@ -4202,6 +4236,9 @@ impl cosmic::Application for App {
                         }
                         if section == Section::Clocks && app.prefs.clocks.is_empty() {
                             app.prefs.clocks = vec!["America/New_York".into(), "Asia/Tokyo".into()];
+                        }
+                        if section == Section::RecentFiles {
+                            app.prefs.recent_files_open = true;
                         }
                     }
                 }
@@ -4529,7 +4566,19 @@ impl cosmic::Application for App {
                 if old.recent_files != self.prefs.recent_files
                     && (self.prefs.sections.contains(&Section::RecentFiles) || self.prefs.is_pinned(Section::RecentFiles))
                 {
-                    tasks.push(self.read_recent_files());
+                    let sources_changed = old.recent_files.recently_used != self.prefs.recent_files.recently_used
+                        || old.recent_files.downloads != self.prefs.recent_files.downloads
+                        || old.recent_files.pictures != self.prefs.recent_files.pictures
+                        || old.recent_files.documents != self.prefs.recent_files.documents
+                        || old.recent_files.desktop != self.prefs.recent_files.desktop
+                        || old.recent_files.limit != self.prefs.recent_files.limit;
+                    if sources_changed {
+                        tasks.push(self.read_recent_files());
+                    } else if old.recent_files.view != self.prefs.recent_files.view
+                        && self.prefs.recent_files.view == crate::recent_files::RecentFilesView::Grid
+                    {
+                        tasks.push(self.read_recent_file_thumbs());
+                    }
                 }
                 if self.mode_widgets {
                     if old.desktop_stacks != self.prefs.desktop_stacks
@@ -4740,6 +4789,18 @@ impl cosmic::Application for App {
             Message::RecentFiles(items) => {
                 self.recent_files_scanning = false;
                 self.recent_files = if private() { crate::recent_files::preview() } else { items };
+                return self.read_recent_file_thumbs();
+            }
+            Message::RecentFileThumbs(thumbs) => {
+                for (key, thumb) in thumbs {
+                    if self.recent_files.iter().any(|f| f.path == key.0 && f.timestamp == key.1) {
+                        self.recent_file_thumbs.insert(key, Some(picture(thumb)));
+                    }
+                }
+            }
+            Message::RecentFilesToggle => {
+                self.toggled = Some(("recent_files", Instant::now()));
+                self.pref(|p| p.recent_files_open = !p.recent_files_open);
             }
             Message::RecentFilesRefresh => {
                 self.spun = Some(("recent_files", Instant::now()));

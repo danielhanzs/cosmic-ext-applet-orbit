@@ -676,6 +676,8 @@ pub struct Prefs {
     pub popup_layouts: Vec<crate::profiles::PopupLayout>,
     /// Per-card settings for the opt-in Recent Files card.
     pub recent_files: crate::recent_files::RecentFilesPrefs,
+    /// Whether the Recent Files card is unfolded in the popup/widgets.
+    pub recent_files_open: bool,
 }
 
 /// A saved desktop widget layout profile.
@@ -854,6 +856,7 @@ impl Default for Prefs {
             eye_care: false,
             popup_layouts: Vec::new(),
             recent_files: crate::recent_files::RecentFilesPrefs::default(),
+            recent_files_open: true,
         }
     }
 }
@@ -2196,5 +2199,15 @@ mod tests {
         assert!(prefs.is_pinned(Section::Weather));
         assert!(prefs.is_pinned_on_resolved(Section::Weather, Some("DP-3"), None));
         assert_eq!(prefs.desktop_stacks[1].cards, vec![Section::System]);
+    }
+
+    #[test]
+    fn recent_files_open_defaults_true_and_roundtrips() {
+        let mut prefs = Prefs::default();
+        assert!(prefs.recent_files_open);
+        prefs.recent_files_open = false;
+        let json = serde_json::to_string(&prefs).unwrap();
+        let loaded: Prefs = serde_json::from_str(&json).unwrap();
+        assert!(!loaded.recent_files_open);
     }
 }

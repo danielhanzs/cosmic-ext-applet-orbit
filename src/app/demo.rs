@@ -164,7 +164,12 @@ impl App {
                 self.backups = crate::backups::preview();
             }
             Section::RecentFiles => {
+                self.prefs.recent_files_open = true;
                 self.recent_files = crate::recent_files::preview();
+                self.recent_file_thumbs.clear();
+                for (key, thumb) in crate::recent_files::sample_thumbs_for(&self.recent_files) {
+                    self.recent_file_thumbs.insert(key, Some(super::picture(thumb)));
+                }
             }
             Section::HomeAssistant => {
                 prefs.ha_url = "http://homeassistant.local:8123".into();

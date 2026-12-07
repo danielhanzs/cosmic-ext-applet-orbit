@@ -2009,6 +2009,14 @@ impl Settings {
                             rf.limit,
                             |p, v| p.recent_files.limit = v,
                         )))
+                        .add(settings::item::builder(T.recent_files_view).flex_control(segments(
+                            vec![
+                                (crate::recent_files::RecentFilesView::Grid, T.recent_files_view_grid),
+                                (crate::recent_files::RecentFilesView::Rows, T.recent_files_view_rows),
+                            ],
+                            rf.view,
+                            |p, v| p.recent_files.view = v,
+                        )))
                         .into(),
                 );
             }
@@ -3969,6 +3977,7 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.recent_files_documents, None, Page::Popup, card(Section::RecentFiles)),
         (T.recent_files_desktop, None, Page::Popup, card(Section::RecentFiles)),
         (T.recent_files_limit, None, Page::Popup, card(Section::RecentFiles)),
+        (T.recent_files_view, None, Page::Popup, card(Section::RecentFiles)),
         // ---- Clipboard / Git / Uptime / Backups / Home Assistant
         (T.clipboard_limit, None, Page::Popup, card(Section::Clipboard)),
         (T.git_roots, None, Page::Popup, card(Section::Git)),

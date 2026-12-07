@@ -2141,37 +2141,124 @@ impl App {
         column.into()
     }
 
-    /// Offline recent user files from built-in XDG home folders & recently-used.xbel.
-    pub(super) fn recent_files_view(&self) -> Element<'_, Message> {
-        let mut column = self.card_head_busy(
-            named("document-open-recent-symbolic"),
-            T.section_recent_files,
-            Some(("recent_files", self.recent_files_scanning, Message::RecentFilesRefresh)),
-        );
-        if self.recent_files.is_empty() {
-            return column.push(text::caption(T.recent_files_empty)).push(card_settings_cta(Section::RecentFiles)).into();
+    /// Offline recent user files from built-in XDG home folders & recently-used.xbel:
+    /// collapsible header, rendered either as a `1..=5` thumbnail tile grid or compact rows.
+    pub(super) fn recent_files_view(&self, slots: usize) -> Element<'_, Message> {
+        let count = self.recent_files.len();
+        let shown = self.openness("recent_files", self.prefs.recent_files_open);
+        let toggle = button::custom(
+            widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(icon::icon(named("document-open-recent-symbolic")).size(18))
+                .push(
+                    container(text::heading(T.section_recent_files).wrapping(iced::widget::text::Wrapping::None))
+                        .width(Length::Fill)
+                        .clip(true),
+                )
+                .push_maybe((count > 0).then(|| text::caption(count.to_string())))
+                .push(self.chevron(shown)),
+        )
+        .class(style::flat())
+        .padding(12)
+        .width(Length::Fill)
+        .on_press(Message::RecentFilesToggle);
+        let refresh = self.refresh_button("recent_files", self.recent_files_scanning, Message::RecentFilesRefresh);
+        let head = widget::Row::new()
+            .spacing(2)
+            .align_y(Alignment::Center)
+            .push(toggle)
+            .push(container(refresh).padding([0, 6, 0, 0]));
+        if shown <= 0.0 {
+            return head.into();
         }
-        let now_sec = jiff::Timestamp::now().as_second();
-        for item in &self.recent_files {
-            let age = crate::recent_files::format_age(item.timestamp, now_sec);
-            let detail = match (item.folder.is_empty(), age.is_empty()) {
-                (false, false) => format!("{} · {age}", item.folder),
-                (false, true) => item.folder.clone(),
-                (true, false) => age,
-                (true, true) => String::new(),
+        let is_grid = self.prefs.recent_files.view == crate::recent_files::RecentFilesView::Grid;
+        let per_row = slots.clamp(1, 5);
+        let mut body = widget::Column::new()
+            .spacing(if is_grid { 8 } else { 4 })
+            .padding([0, 12, 12, 12]);
+        let fold_height = if self.recent_files.is_empty() {
+            body = body.push(text::caption(T.recent_files_empty)).push(card_settings_cta(Section::RecentFiles));
+            140.0
+        } else {
+            let now_sec = jiff::Timestamp::now().as_second();
+            let detail_for = |item: &crate::recent_files::RecentFile| {
+                let age = crate::recent_files::format_age(item.timestamp, now_sec);
+                match (item.folder.is_empty(), age.is_empty()) {
+                    (false, false) => format!("{} · {age}", item.folder),
+                    (false, true) => item.folder.clone(),
+                    (true, false) => age,
+                    (true, true) => String::new(),
+                }
             };
-            let lead = icon::icon(named(item.icon)).size(16).into();
-            let line = flat_row(
-                Some(lead),
-                item.name.clone(),
-                (!detail.is_empty()).then_some(detail),
-                None,
-                Some(Message::RecentFileOpen(item.path.clone())),
-            );
-            let folder = tip_button("folder-open-symbolic", T.open_folder, Some(Message::RecentFileFolder(item.path.clone())));
-            column = column.push(widget::Row::new().spacing(2).align_y(Alignment::Center).push(line).push(folder));
-        }
-        column.into()
+            if is_grid {
+                for group in self.recent_files.chunks(per_row) {
+                    let mut row = widget::Row::new().spacing(8).width(Length::Fill);
+                    for item in group {
+                        let thumb: Element<'_, Message> = match self
+                            .recent_file_thumbs
+                            .get(&(item.path.clone(), item.timestamp))
+                            .and_then(Option::as_ref)
+                        {
+                            Some(handle) => iced::widget::image(handle.clone())
+                                .width(Length::Fill)
+                                .height(Length::Fixed(86.0))
+                                .content_fit(iced::ContentFit::Contain)
+                                .into(),
+                            None => container(icon::icon(named(item.icon)).size(32))
+                                .center_x(Length::Fill)
+                                .center_y(Length::Fixed(86.0))
+                                .into(),
+                        };
+                        let framed = container(thumb).width(Length::Fill).clip(true).class(style::thumb_frame());
+                        let name = container(
+                            text::caption(crate::clipboard::one_line(&item.name, 48))
+                                .wrapping(iced::widget::text::Wrapping::None),
+                        )
+                        .width(Length::Fill)
+                        .clip(true);
+                        let tile = button::custom(widget::Column::new().spacing(6).push(framed).push(name))
+                            .padding(6)
+                            .width(Length::Fill)
+                            .class(style::window_tile(false))
+                            .on_press(Message::RecentFileOpen(item.path.clone()));
+                        let detail = detail_for(item);
+                        let foot = widget::Row::new()
+                            .spacing(4)
+                            .align_y(Alignment::Center)
+                            .push(
+                                container(text::caption(detail).wrapping(iced::widget::text::Wrapping::None))
+                                    .width(Length::Fill)
+                                    .clip(true),
+                            )
+                            .push(tip_button(
+                                "folder-open-symbolic",
+                                T.open_folder,
+                                Some(Message::RecentFileFolder(item.path.clone())),
+                            ));
+                        row = row.push(widget::Column::new().spacing(4).width(Length::Fill).push(tile).push(foot));
+                    }
+                    body = body.push(row.extend((group.len()..per_row).map(|_| widget::space().width(Length::Fill).into())));
+                }
+                (count.div_ceil(per_row).max(1) as f32 * 160.0).max(200.0)
+            } else {
+                for item in &self.recent_files {
+                    let detail = detail_for(item);
+                    let lead = icon::icon(named(item.icon)).size(16).into();
+                    let line = flat_row(
+                        Some(lead),
+                        item.name.clone(),
+                        (!detail.is_empty()).then_some(detail),
+                        None,
+                        Some(Message::RecentFileOpen(item.path.clone())),
+                    );
+                    let folder = tip_button("folder-open-symbolic", T.open_folder, Some(Message::RecentFileFolder(item.path.clone())));
+                    body = body.push(widget::Row::new().spacing(2).align_y(Alignment::Center).push(line).push(folder));
+                }
+                (count.max(1) as f32 * 52.0).max(160.0)
+            }
+        };
+        widget::Column::new().push(head).push(fold(body.into(), shown, fold_height)).into()
     }
 
     /// Local Home Assistant entities (lights, switches, scenes, sensors).

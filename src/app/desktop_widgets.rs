@@ -1115,6 +1115,7 @@ impl App {
             let rendered = match sec {
                 Section::Windows => Some((self.windows_view(stack_slots), Look::Padded)),
                 Section::Clipboard => Some((self.clipboard_view(stack_slots), Look::Flush)),
+                Section::RecentFiles => Some((self.recent_files_view(stack_slots), Look::Flush)),
                 _ => self.section(sec),
             };
             let card: Element<'_, Message> = if let Some((el, look)) = rendered {

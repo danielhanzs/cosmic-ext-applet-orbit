@@ -21,6 +21,18 @@ const MAX_XBEL_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES_PER_DIR: usize = 2_000;
 const MAX_XBEL_CANDIDATES: usize = 64;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(2);
+const THUMB_SIZE: (u32, u32) = (260, 120);
+const MAX_DIRECT_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CACHED_THUMB_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Display mode for the Recent Files card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentFilesView {
+    #[default]
+    Grid,
+    Rows,
+}
 
 /// Per-card settings for the Recent Files card (embedded in `Prefs`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -33,6 +45,8 @@ pub struct RecentFilesPrefs {
     pub desktop: bool,
     /// Maximum items displayed on the card (5, 8, or 12).
     pub limit: u8,
+    /// Visual layout: thumbnail tile grid (`Grid`) or compact file rows (`Rows`).
+    pub view: RecentFilesView,
 }
 
 impl Default for RecentFilesPrefs {
@@ -44,6 +58,7 @@ impl Default for RecentFilesPrefs {
             documents: false,
             desktop: false,
             limit: 8,
+            view: RecentFilesView::Grid,
         }
     }
 }
@@ -842,6 +857,321 @@ pub fn preview() -> Vec<RecentFile> {
     ]
 }
 
+/// Computes the lowercase hex RFC 1321 MD5 digest of `data` (used for
+/// Freedesktop Thumbnail Managing Standard cache filenames).
+pub fn md5_hex(data: &[u8]) -> String {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(((data.len() + 8) / 64 + 1) * 64);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+
+    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut m = [0u32; 16];
+        for (i, word) in m.iter_mut().enumerate() {
+            *word = u32::from_le_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | (!d)), (7 * i) % 16),
+            };
+            let temp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]).rotate_left(S[i]));
+            a = temp;
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+    let mut hex = String::with_capacity(32);
+    for word in [a0, b0, c0, d0] {
+        for byte in word.to_le_bytes() {
+            use std::fmt::Write;
+            let _ = write!(hex, "{byte:02x}");
+        }
+    }
+    hex
+}
+
+/// Returns `<md5(file://URI)>.png` per the Freedesktop Thumbnail Managing Standard.
+pub fn freedesktop_thumb_name(canon_path: &Path) -> Option<String> {
+    let uri = url::Url::from_file_path(canon_path).ok()?;
+    Some(format!("{}.png", md5_hex(uri.as_str().as_bytes())))
+}
+
+/// True for image extensions that Orbit can decode directly without an external tool.
+pub fn is_direct_image(name: &str) -> bool {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
+}
+
+fn decode_thumb_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
+    let rgba = img.to_rgba8();
+    if rgba.width() == 0 || rgba.height() == 0 {
+        return None;
+    }
+    Some(crate::clipboard::fit(rgba, THUMB_SIZE))
+}
+
+fn read_regular_bounded(path: &Path, max_bytes: u64, min_mtime: Option<i64>) -> Option<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
+        return None;
+    }
+    if let Some(min_ts) = min_mtime {
+        let mtime = meta.modified().ok().and_then(system_time_secs).unwrap_or(0);
+        if mtime < min_ts {
+            return None;
+        }
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    file.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= max_bytes).then_some(buf)
+}
+
+/// Loads thumbnails natively for `items` `(path, timestamp)`, decoding direct images
+/// inside `$HOME` and falling back to Freedesktop cached PNGs in `cache_home/thumbnails`.
+pub fn load_thumbs_native(items: &[(String, i64)], home: &Path, cache_home: &Path) -> Vec<((String, i64), image::RgbaImage)> {
+    let Ok(canon_home) = fs::canonicalize(home) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (raw_path, ts) in items {
+        let p = Path::new(raw_path);
+        let Ok(meta) = fs::symlink_metadata(p) else { continue };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Ok(canon) = fs::canonicalize(p) else { continue };
+        if !is_allowed_in_home(&canon, &canon_home) {
+            continue;
+        }
+        let mut thumb = None;
+        if is_direct_image(raw_path)
+            && let Some(bytes) = read_regular_bounded(&canon, MAX_DIRECT_IMAGE_BYTES, None)
+        {
+            thumb = decode_thumb_bytes(&bytes);
+        }
+        if thumb.is_none()
+            && let Some(thumb_name) = freedesktop_thumb_name(&canon)
+        {
+            let min_mtime = (*ts > 0).then_some(*ts);
+            for dir_name in ["large", "normal"] {
+                let candidate = cache_home.join("thumbnails").join(dir_name).join(&thumb_name);
+                if let Some(bytes) = read_regular_bounded(&candidate, MAX_CACHED_THUMB_BYTES, min_mtime)
+                    && let Some(img) = decode_thumb_bytes(&bytes)
+                {
+                    thumb = Some(img);
+                    break;
+                }
+            }
+        }
+        if let Some(img) = thumb {
+            out.push(((raw_path.clone(), *ts), img));
+        }
+    }
+    out
+}
+
+/// Synthetic RGBA thumbnails matching `ORBIT_PREVIEW` screenshot item(s).
+pub fn sample_thumbs_for(items: &[RecentFile]) -> Vec<((String, i64), image::RgbaImage)> {
+    let Some(first) = items.first() else {
+        return Vec::new();
+    };
+    let Some((_, img)) = crate::clipboard::sample_thumbs().into_iter().next() else {
+        return Vec::new();
+    };
+    vec![((first.path.clone(), first.timestamp), crate::clipboard::fit(img, THUMB_SIZE))]
+}
+
+fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for &b in input {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+const FLATPAK_THUMB_SCRIPT: &str = r#"
+cache_base="${XDG_CACHE_HOME:-$HOME/.cache}/thumbnails"
+while [ "$#" -ge 5 ]; do
+    idx="$1"; is_img="$2"; p="$3"; ts="$4"; tname="$5"
+    shift 5
+    [ -f "$p" ] && [ ! -L "$p" ] || continue
+    rp="$(readlink -f -- "$p" 2>/dev/null)" || continue
+    case "$rp" in "$HOME"/*) ;; *) continue ;; esac
+    src=""
+    if [ "$is_img" = "1" ]; then
+        sz="$(wc -c < "$rp" 2>/dev/null)"
+        if [ -n "$sz" ] && [ "$sz" -gt 0 ] && [ "$sz" -le 16777216 ]; then
+            src="$rp"
+        fi
+    fi
+    if [ -z "$src" ] && [ -n "$tname" ]; then
+        for sub in large normal; do
+            tf="$cache_base/$sub/$tname"
+            [ -f "$tf" ] && [ ! -L "$tf" ] || continue
+            sz="$(wc -c < "$tf" 2>/dev/null)"
+            [ -n "$sz" ] && [ "$sz" -gt 0 ] && [ "$sz" -le 4194304 ] || continue
+            if [ "$ts" -gt 0 ] 2>/dev/null; then
+                mt="$(stat -c %Y -- "$tf" 2>/dev/null)"
+                [ -n "$mt" ] && [ "$mt" -ge "$ts" ] 2>/dev/null || continue
+            fi
+            src="$tf"
+            break
+        done
+    fi
+    if [ -n "$src" ]; then
+        printf 'T\0%s\0' "$idx"
+        base64 < "$src" 2>/dev/null | tr -d '\n'
+        printf '\0'
+    fi
+done
+"#;
+
+/// Parses NUL-delimited `T\0<idx>\0<base64>\0` records emitted by `FLATPAK_THUMB_SCRIPT`.
+pub fn parse_flatpak_thumbs(stdout: &[u8], items: &[(String, i64)]) -> Vec<((String, i64), image::RgbaImage)> {
+    let tokens: Vec<&[u8]> = stdout.split(|&b| b == 0).collect();
+    let mut seen = vec![false; items.len()];
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 2 < tokens.len() {
+        if tokens[i] == b"T" {
+            if let Ok(idx_str) = std::str::from_utf8(tokens[i + 1])
+                && let Ok(idx) = idx_str.parse::<usize>()
+                && let Some(item) = items.get(idx)
+                && !seen[idx]
+            {
+                seen[idx] = true;
+                if let Some(bytes) = decode_base64(tokens[i + 2])
+                    && let Some(img) = decode_thumb_bytes(&bytes)
+                {
+                    out.push((item.clone(), img));
+                }
+            }
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+async fn load_thumbs_flatpak(items: &[(String, i64)]) -> Vec<((String, i64), image::RgbaImage)> {
+    let mut cmd = crate::host::command("sh");
+    cmd.arg("-c").arg(FLATPAK_THUMB_SCRIPT).arg("--");
+    for (idx, (path, ts)) in items.iter().enumerate() {
+        let is_img = if is_direct_image(path) { "1" } else { "0" };
+        let thumb_name = freedesktop_thumb_name(Path::new(path)).unwrap_or_default();
+        cmd.arg(idx.to_string())
+            .arg(is_img)
+            .arg(path)
+            .arg(ts.to_string())
+            .arg(thumb_name);
+    }
+    cmd.kill_on_drop(true);
+    let Ok(Ok(out)) = tokio::time::timeout(SCAN_TIMEOUT * 2, cmd.output()).await else {
+        tracing::warn!("recent_files: Flatpak thumbnail probe timed out or failed");
+        return Vec::new();
+    };
+    parse_flatpak_thumbs(&out.stdout, items)
+}
+
+/// Async entry point loading thumbnails for `(path, timestamp)` entries in native or Flatpak mode.
+pub async fn load_thumbs(items: Vec<(String, i64)>) -> Vec<((String, i64), image::RgbaImage)> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    if crate::host::in_flatpak() {
+        return load_thumbs_flatpak(&items).await;
+    }
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let cache_home = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".cache"));
+    match tokio::time::timeout(
+        SCAN_TIMEOUT * 2,
+        tokio::task::spawn_blocking(move || load_thumbs_native(&items, &home, &cache_home)),
+    )
+    .await
+    {
+        Ok(Ok(thumbs)) => thumbs,
+        Ok(Err(err)) => {
+            tracing::warn!("recent_files: thumbnail task panicked: {err}");
+            Vec::new()
+        }
+        Err(_) => {
+            tracing::warn!("recent_files: thumbnail task timed out");
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,6 +1275,7 @@ XDG_DESKTOP_DIR="$HOME/Asztal"
             documents: false,
             desktop: false,
             limit: 8,
+            ..Default::default()
         };
         let report = scan_native(&prefs, &home);
         let names: Vec<&str> = report.items.iter().map(|i| i.name.as_str()).collect();
@@ -991,5 +1322,139 @@ XDG_DESKTOP_DIR="$HOME/Asztal"
         let sample = preview();
         assert!(!sample.is_empty());
         assert!(sample.iter().all(|f| !f.name.is_empty() && !f.folder.is_empty()));
+    }
+
+    #[test]
+    fn md5_hex_and_freedesktop_thumb_name_match_spec() {
+        assert_eq!(md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
+        let pdf = Path::new("/home/daniel/Downloads/A & B.pdf");
+        let expected_uri = b"file:///home/daniel/Downloads/A%20&%20B.pdf";
+        assert_eq!(
+            freedesktop_thumb_name(pdf),
+            Some(format!("{}.png", md5_hex(expected_uri)))
+        );
+    }
+
+    #[test]
+    fn load_thumbs_native_decodes_images_respects_cache_and_rejects_unsafe_paths() {
+        let root = std::env::temp_dir().join(format!("orbit-recent-thumbs-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let cache = root.join("cache");
+        let outside = root.join("outside.png");
+        fs::create_dir_all(home.join("Pictures")).unwrap();
+        fs::create_dir_all(home.join("Downloads")).unwrap();
+        fs::create_dir_all(cache.join("thumbnails/normal")).unwrap();
+        fs::create_dir_all(cache.join("thumbnails/large")).unwrap();
+
+        let write_png = |path: &Path, w: u32, h: u32| {
+            let img = image::RgbaImage::from_pixel(w, h, image::Rgba([20, 120, 220, 255]));
+            let mut bytes = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+            fs::write(path, bytes).unwrap();
+        };
+
+        let shot = home.join("Pictures/shot.png");
+        write_png(&shot, 400, 300);
+
+        let broken = home.join("Pictures/broken.png");
+        fs::write(&broken, b"not a valid png").unwrap();
+
+        write_png(&outside, 100, 100);
+        let link = home.join("Pictures/link.png");
+        symlink(&outside, &link).unwrap();
+
+        let pdf = home.join("Downloads/doc.pdf");
+        fs::write(&pdf, b"%PDF-1.4").unwrap();
+        let pdf_canon = fs::canonicalize(&pdf).unwrap();
+        let pdf_thumb = cache.join("thumbnails/normal").join(freedesktop_thumb_name(&pdf_canon).unwrap());
+        write_png(&pdf_thumb, 128, 128);
+
+        let stale_pdf = home.join("Downloads/stale.pdf");
+        fs::write(&stale_pdf, b"%PDF-1.4").unwrap();
+        let stale_canon = fs::canonicalize(&stale_pdf).unwrap();
+        let stale_thumb = cache.join("thumbnails/large").join(freedesktop_thumb_name(&stale_canon).unwrap());
+        write_png(&stale_thumb, 128, 128);
+
+        let now = jiff::Timestamp::now().as_second();
+        let shot_canon = fs::canonicalize(&shot).unwrap();
+        let broken_canon = fs::canonicalize(&broken).unwrap();
+        let items = vec![
+            (shot_canon.to_string_lossy().into_owned(), now),
+            (broken_canon.to_string_lossy().into_owned(), now),
+            (link.to_string_lossy().into_owned(), now),
+            (outside.to_string_lossy().into_owned(), now),
+            (pdf_canon.to_string_lossy().into_owned(), now - 60),
+            (stale_canon.to_string_lossy().into_owned(), now + 3600),
+        ];
+
+        let loaded = load_thumbs_native(&items, &home, &cache);
+        let keys: Vec<&str> = loaded.iter().map(|((p, _), _)| p.as_str()).collect();
+        assert_eq!(keys.len(), 2);
+        assert!(keys.contains(&shot_canon.to_string_lossy().as_ref()));
+        assert!(keys.contains(&pdf_canon.to_string_lossy().as_ref()));
+        for (_, img) in &loaded {
+            assert!(img.width() <= 260 && img.height() <= 120);
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sample_thumbs_matches_preview_screenshot() {
+        let items = preview();
+        let thumbs = sample_thumbs_for(&items);
+        assert_eq!(thumbs.len(), 1);
+        assert_eq!(thumbs[0].0, (items[0].path.clone(), items[0].timestamp));
+        assert!(thumbs[0].1.width() <= 260 && thumbs[0].1.height() <= 120);
+    }
+
+    #[test]
+    fn parses_flatpak_thumbs_safely() {
+        let img = image::RgbaImage::from_pixel(320, 200, image::Rgba([80, 160, 240, 255]));
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).unwrap();
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::new();
+        for chunk in png_bytes.chunks(3) {
+            let b0 = chunk[0] as usize;
+            let b1 = *chunk.get(1).unwrap_or(&0) as usize;
+            let b2 = *chunk.get(2).unwrap_or(&0) as usize;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            b64.push(B64[(n >> 18) & 63] as char);
+            b64.push(B64[(n >> 12) & 63] as char);
+            b64.push(if chunk.len() > 1 { B64[(n >> 6) & 63] as char } else { '=' });
+            b64.push(if chunk.len() > 2 { B64[n & 63] as char } else { '=' });
+        }
+
+        let items = vec![
+            ("/home/daniel/Pictures/shot.png".to_string(), 1000),
+            ("/home/daniel/Downloads/bad.pdf".to_string(), 2000),
+        ];
+        let mut stdout = Vec::new();
+        stdout.extend_from_slice(b"T\x000\x00");
+        stdout.extend_from_slice(b64.as_bytes());
+        stdout.extend_from_slice(b"\x00T\x001\x00not-valid-base64!!\x00T\x0099\x00");
+        stdout.extend_from_slice(b64.as_bytes());
+        stdout.extend_from_slice(b"\0");
+
+        let parsed = parse_flatpak_thumbs(&stdout, &items);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, items[0]);
+        assert!(parsed[0].1.width() <= 260 && parsed[0].1.height() <= 120);
+    }
+
+    #[test]
+    fn recent_files_view_defaults_to_grid_and_roundtrips() {
+        let legacy: RecentFilesPrefs = serde_json::from_str(r#"{"limit":5}"#).unwrap();
+        assert_eq!(legacy.view, RecentFilesView::Grid);
+
+        let rows: RecentFilesPrefs = serde_json::from_str(r#"{"view":"rows"}"#).unwrap();
+        assert_eq!(rows.view, RecentFilesView::Rows);
+
+        let encoded = serde_json::to_string(&rows).unwrap();
+        let decoded: RecentFilesPrefs = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.view, RecentFilesView::Rows);
     }
 }
