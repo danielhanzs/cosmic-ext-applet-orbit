@@ -90,8 +90,9 @@ fn custom_shortcuts_path() -> Option<std::path::PathBuf> {
 /// Whether COSMIC's bare Super key is currently bound to toggle Orbit.
 /// Disabled by default: returns `false` when no custom override exists.
 pub fn super_key_enabled() -> bool {
+    const MAX_SHORTCUTS_BYTES: u64 = 256 * 1024;
     let Some(path) = custom_shortcuts_path() else { return false };
-    let Ok(text) = std::fs::read_to_string(&path) else { return false };
+    let Ok(text) = crate::config::read_regular_string(&path, MAX_SHORTCUTS_BYTES) else { return false };
     has_super_key_orbit(&text)
 }
 
@@ -100,25 +101,25 @@ pub fn super_key_enabled() -> bool {
 /// custom shortcuts. What the key did before is kept aside, and unbinding
 /// puts it back (nothing kept: COSMIC's own default, `Open Launcher`).
 pub fn set_super_key(enabled: bool) -> Result<(), String> {
+    const MAX_SHORTCUTS_BYTES: u64 = 256 * 1024;
     let path = custom_shortcuts_path().ok_or("no COSMIC config directory")?;
     let kept = crate::config::private(KEPT).ok_or("no folder of Orbit's own")?;
-    let read = || match std::fs::read_to_string(&path) {
+    if let Ok(meta) = std::fs::symlink_metadata(&path)
+        && meta.file_type().is_symlink()
+    {
+        return Err("refusing to overwrite symlinked shortcuts file".into());
+    }
+    let read = || match crate::config::read_regular_string(&path, MAX_SHORTCUTS_BYTES) {
         Ok(text) => Ok(Some(text)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.to_string()),
     };
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    // Written atomically for cosmic-comp, which watches the directory.
-    let tmp = path.with_extension("new");
     // ponytail: no lock is shared with COSMIC's settings. A change of theirs
     // between the read and the rename is seen, and the work done again.
     for _ in 0..3 {
         let existing = read()?;
-        let before = std::fs::read_to_string(&kept).unwrap_or_default();
+        let before = crate::config::read_regular_string(&kept, MAX_SHORTCUTS_BYTES).unwrap_or_default();
         let (updated, aside) = apply_super_key(existing.as_deref(), enabled, &toggle_command(), &before)?;
-        std::fs::write(&tmp, updated).map_err(|e| e.to_string())?;
         if read()? != existing {
             continue;
         }
@@ -126,9 +127,9 @@ pub fn set_super_key(enabled: bool) -> Result<(), String> {
         if let Some(aside) = aside {
             crate::config::write_private(&kept, aside.as_bytes()).map_err(|e| e.to_string())?;
         }
-        return std::fs::rename(&tmp, &path).map_err(|e| e.to_string());
+        // Written atomically via O_CREAT | O_EXCL temp file for cosmic-comp.
+        return crate::config::write_atomic(&path, updated.as_bytes(), false).map_err(|e| e.to_string());
     }
-    _ = std::fs::remove_file(&tmp);
     Err("COSMIC's shortcuts kept changing".into())
 }
 

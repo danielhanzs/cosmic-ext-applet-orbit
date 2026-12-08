@@ -142,12 +142,11 @@ impl Condition {
 
 /// A small JSON document over HTTPS, through the host's curl.
 pub(crate) async fn fetch(url: &str) -> Option<Value> {
-    let out = crate::host::command("curl")
-        .args(["-sf", "--globoff", "--proto", "=https", "--max-time", "10", "--max-filesize", "1000000"])
+    let mut cmd = crate::host::command("curl");
+    cmd.args(["-q", "-sf", "--globoff", "--proto", "=https", "--max-time", "10", "--max-filesize", "1000000", "--"])
         .arg(url)
-        .output()
-        .await
-        .ok()?;
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(12), cmd.output()).await.ok()?.ok()?;
     out.status.success().then(|| serde_json::from_slice(&out.stdout).ok())?
 }
 

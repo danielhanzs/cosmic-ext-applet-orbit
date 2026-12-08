@@ -61,11 +61,73 @@ fn hits_grid<'a>(caption: &'static str, slots: usize, cells: Vec<Element<'a, Mes
     column.into()
 }
 
+/// All search hits for the current query computed once per `main_page()` frame.
+pub(super) struct SearchSnapshot<'a> {
+    pub folded_query: String,
+    pub quick: Option<(String, &'static str, &'static str, Message)>,
+    pub sum: Option<(String, String)>,
+    pub tiles: Vec<(Tile, bool)>,
+    pub windows: Vec<&'a workspaces::OpenWindow>,
+    pub apps: Vec<&'a crate::apps::DesktopApp>,
+    pub settings: Vec<Option<Section>>,
+    pub selected: Option<SelectedHit>,
+}
+
 impl App {
-    /// Open windows matching the query by title or app_id.
-    pub(super) fn window_hits(&self) -> Vec<&workspaces::OpenWindow> {
+    /// Computes all search results and the currently selected hit in a single pass.
+    pub(super) fn search_snapshot(&self) -> SearchSnapshot<'_> {
         let fq = fold(&self.query);
         let words: Vec<&str> = fq.split_whitespace().collect();
+        let quick = self.quick_action();
+        let sum = if quick.is_none() { self.sum() } else { None };
+        let tiles = self.tile_matches_folded(&fq);
+        let windows = self.window_hits_words(&words);
+        let apps = self.app_hits_words(&words);
+        let settings = self.settings_hits_folded(&fq);
+
+        let mut nav_order: Vec<SelectedHit> = Vec::new();
+        if quick.is_some() {
+            nav_order.push(SelectedHit::Quick);
+        } else if sum.is_some() {
+            nav_order.push(SelectedHit::Sum);
+        }
+        for &(tile, named) in &tiles {
+            if named {
+                nav_order.push(SelectedHit::Tile(tile));
+            }
+        }
+        for i in 0..windows.len() {
+            nav_order.push(SelectedHit::Window(i));
+        }
+        for i in 0..apps.len() {
+            nav_order.push(SelectedHit::App(i));
+        }
+        for &(tile, named) in &tiles {
+            if !named {
+                nav_order.push(SelectedHit::Tile(tile));
+            }
+        }
+        for i in 0..settings.len() {
+            nav_order.push(SelectedHit::Settings(i));
+        }
+        let selected = if nav_order.is_empty() {
+            None
+        } else {
+            Some(nav_order[self.search_selected.min(nav_order.len() - 1)])
+        };
+        SearchSnapshot {
+            folded_query: fq,
+            quick,
+            sum,
+            tiles,
+            windows,
+            apps,
+            settings,
+            selected,
+        }
+    }
+
+    fn window_hits_words(&self, words: &[&str]) -> Vec<&workspaces::OpenWindow> {
         if words.is_empty() {
             return Vec::new();
         }
@@ -73,31 +135,45 @@ impl App {
             .iter()
             .filter(|w| {
                 let hay = format!("{} {}", fold(&w.title), fold(&w.app_id));
-                words_match_pre_folded(&words, &hay)
+                words_match_pre_folded(words, &hay)
             })
             // ponytail: the first six; the Windows card has them all.
             .take(6)
             .collect()
     }
 
-    /// Installed desktop applications matching the query (prefix matches ranked first).
-    pub(super) fn app_hits(&self) -> Vec<&crate::apps::DesktopApp> {
+    /// Open windows matching the query by title or app_id.
+    pub(super) fn window_hits(&self) -> Vec<&workspaces::OpenWindow> {
         let fq = fold(&self.query);
         let words: Vec<&str> = fq.split_whitespace().collect();
+        self.window_hits_words(&words)
+    }
+
+    fn app_hits_words(&self, words: &[&str]) -> Vec<&crate::apps::DesktopApp> {
         if words.is_empty() {
             return Vec::new();
         }
-        let mut ranked: Vec<_> = self.installed_apps.iter().filter_map(|app| Some((app_rank(&words, app)?, app))).collect();
+        let mut ranked: Vec<_> = self.installed_apps.iter().filter_map(|app| Some((app_rank(words, app)?, app))).collect();
         // Stable: among equals, the order they were listed in.
         ranked.sort_by_key(|(rank, _)| *rank);
         // ponytail: the best eight; more words narrow it.
         ranked.into_iter().take(8).map(|(_, app)| app).collect()
     }
 
+    /// Installed desktop applications matching the query (prefix matches ranked first).
+    pub(super) fn app_hits(&self) -> Vec<&crate::apps::DesktopApp> {
+        let fq = fold(&self.query);
+        let words: Vec<&str> = fq.split_whitespace().collect();
+        self.app_hits_words(&words)
+    }
+
     /// The tiles shown whose name or line under it matches, and whether it
     /// was the name.
     fn tile_matches(&self) -> Vec<(Tile, bool)> {
-        let fq = fold(&self.query);
+        self.tile_matches_folded(&fold(&self.query))
+    }
+
+    fn tile_matches_folded(&self, fq: &str) -> Vec<(Tile, bool)> {
         self.prefs
             .tiles
             .iter()
@@ -105,37 +181,43 @@ impl App {
             .filter(|t| self.available(*t))
             .filter_map(|t| {
                 let view = self.tile(t);
-                let named = matches_folded(&fq, &view.title);
-                (named || matches_folded(&fq, &view.subtitle)).then_some((t, named))
+                let named = matches_folded(fq, &view.title);
+                (named || matches_folded(fq, &view.subtitle)).then_some((t, named))
             })
             .collect()
     }
 
     /// A card as found: whole if its name matches; of the controls, the
     /// tiles that match, `picked` of them lit.
-    pub(super) fn found(&self, section: Section, picked: Option<Tile>) -> Option<(Element<'_, Message>, Look)> {
-        let fq = fold(&self.query);
+    pub(super) fn found_with(&self, section: Section, fq: &str, tile_hits: &[(Tile, bool)], picked: Option<Tile>) -> Option<(Element<'_, Message>, Look)> {
         let name = match section {
             Section::Script(id) => self.prefs.scripts.iter().find(|c| c.id == id).map(|c| c.name.as_str()).unwrap_or_default(),
             _ => section_name(section),
         };
-        if matches_folded(&fq, name) {
+        if matches_folded(fq, name) {
             return self.section(section);
         }
-        let hits: Vec<Tile> = if section == Section::Controls { self.tile_matches().into_iter().map(|(tile, _)| tile).collect() } else { Vec::new() };
+        let hits: Vec<Tile> = if section == Section::Controls {
+            tile_hits.iter().map(|&(tile, _)| tile).collect()
+        } else {
+            Vec::new()
+        };
         (!hits.is_empty()).then(|| (self.tiles_of(&hits, picked), Look::Padded))
     }
 
     /// Settings to open: Orbit's (None), or a card's page.
     pub(super) fn settings_hits(&self) -> Vec<Option<Section>> {
-        let fq = fold(&self.query);
+        self.settings_hits_folded(&fold(&self.query))
+    }
+
+    fn settings_hits_folded(&self, fq: &str) -> Vec<Option<Section>> {
         let mut hits: Vec<_> = Section::ALL
             .into_iter()
-            .filter(|s| matches_folded(&fq, section_name(*s)))
+            .filter(|s| matches_folded(fq, section_name(*s)))
             .take(3)
             .map(Some)
             .collect();
-        if matches_folded(&fq, T.orbit_settings) || matches_folded(&fq, T.card_settings) {
+        if matches_folded(fq, T.orbit_settings) || matches_folded(fq, T.card_settings) {
             hits.insert(0, None);
         }
         hits
@@ -286,11 +368,15 @@ impl App {
     }
 
     /// Quick command row under the search line.
-    pub(super) fn quick_line(&self, selected: Option<SelectedHit>) -> Option<(Element<'_, Message>, Look)> {
-        let (label, icon_name, section_label, msg) = self.quick_action()?;
+    pub(super) fn quick_line_from(
+        &self,
+        quick: Option<(String, &'static str, &'static str, Message)>,
+        selected: Option<SelectedHit>,
+    ) -> Option<(Element<'_, Message>, Look)> {
+        let (label, icon_name, section_label, msg) = quick?;
         Some((
             self.card_item_styled(
-                icon::from_name(icon_name).into(),
+                icons::named(icon_name),
                 label,
                 Some(section_label.to_string()),
                 false,
@@ -302,12 +388,16 @@ impl App {
     }
 
     /// Matching open windows in the search results (click to focus, × to close).
-    pub(super) fn windows_search_card(&self, slots: usize, selected: Option<SelectedHit>) -> Option<(Element<'_, Message>, Look)> {
-        let hits = self.window_hits();
+    pub(super) fn windows_search_card_from(
+        &self,
+        hits: &[&workspaces::OpenWindow],
+        slots: usize,
+        selected: Option<SelectedHit>,
+    ) -> Option<(Element<'_, Message>, Look)> {
         let cells = hits.iter().enumerate().map(|(i, win)| {
-            let icon_name = crate::apps::icon_for_app_id(&self.installed_apps, &win.app_id).unwrap_or("focus-windows-symbolic");
+            let icon_name = self.app_icon_for(&win.app_id).unwrap_or("focus-windows-symbolic");
             let main = self.card_item_styled(
-                icon::from_name(icon_name).into(),
+                icons::app_icon(icon_name),
                 crate::clipboard::one_line(&win.title, 42),
                 Some(T.open_window.to_string()),
                 win.active,
@@ -321,12 +411,16 @@ impl App {
     }
 
     /// Matching installed desktop apps in the search results (Start Menu launcher).
-    pub(super) fn apps_search_card(&self, slots: usize, selected: Option<SelectedHit>) -> Option<(Element<'_, Message>, Look)> {
-        let hits = self.app_hits();
+    pub(super) fn apps_search_card_from(
+        &self,
+        hits: &[&crate::apps::DesktopApp],
+        slots: usize,
+        selected: Option<SelectedHit>,
+    ) -> Option<(Element<'_, Message>, Look)> {
         let cells = hits.iter().enumerate().map(|(i, app)| {
             let icon_name = if app.icon.is_empty() { "application-x-executable-symbolic" } else { app.icon.as_str() };
             let subtitle = (!app.comment.is_empty()).then(|| crate::clipboard::one_line(&app.comment, 44));
-            self.card_item_styled(icon::from_name(icon_name).into(), app.name.as_str(), subtitle, false, selected == Some(SelectedHit::App(i)), Some(Message::LaunchApp(app.id.clone())))
+            self.card_item_styled(icons::app_icon(icon_name), app.name.as_str(), subtitle, false, selected == Some(SelectedHit::App(i)), Some(Message::LaunchApp(app.id.clone())))
         });
         (!hits.is_empty()).then(|| (hits_grid(T.installed_apps, slots, cells.collect()), Look::Padded))
     }
@@ -336,7 +430,7 @@ impl App {
         let row = widget::Row::new()
             .spacing(10)
             .align_y(Alignment::Center)
-            .push(icon::from_name("system-search-symbolic").size(16))
+            .push(icon::icon(icons::named("system-search-symbolic")).size(16))
             .push(text::caption(T.search_apps_hint).width(Length::Fill));
         (container(row).padding([8, 12]).into(), Look::Flush)
     }
@@ -346,20 +440,24 @@ impl App {
         let row = widget::Row::new()
             .spacing(10)
             .align_y(Alignment::Center)
-            .push(icon::from_name("system-search-symbolic").size(16))
+            .push(icon::icon(icons::named("system-search-symbolic")).size(16))
             .push(text::body(self.query.clone()).width(Length::Fill))
-            .push(button::icon(icon::from_name("edit-clear-symbolic")).padding(4).on_press(Message::SearchClear));
+            .push(button::icon(icons::named("edit-clear-symbolic")).class(style::card_button()).padding(4).on_press(Message::SearchClear));
         (container(row).padding([6, 10]).into(), Look::Flush)
     }
 
     /// "= 84" under what's typed: a click (or Enter) copies it.
-    pub(super) fn sum_line(&self, selected: Option<SelectedHit>) -> Option<(Element<'_, Message>, Look)> {
-        let (value, unit) = self.sum()?;
+    pub(super) fn sum_line_from(
+        &self,
+        sum: Option<(String, String)>,
+        selected: Option<SelectedHit>,
+    ) -> Option<(Element<'_, Message>, Look)> {
+        let (value, unit) = sum?;
         let icon_name = flourish::copy_icon(self.copied.as_ref(), &value);
         let title = format!("= {value} {unit}").trim_end().to_string();
         Some((
             self.card_item_styled(
-                icon::from_name(icon_name).into(),
+                icons::named(icon_name),
                 title,
                 None,
                 false,
@@ -371,15 +469,19 @@ impl App {
     }
 
     /// Under what's found: settings to open; nothing found and none, a line saying so.
-    pub(super) fn search_end(&self, found: bool, selected: Option<SelectedHit>) -> Option<(Element<'_, Message>, Look)> {
-        let hits = self.settings_hits();
+    pub(super) fn search_end_from(
+        &self,
+        hits: &[Option<Section>],
+        found: bool,
+        selected: Option<SelectedHit>,
+    ) -> Option<(Element<'_, Message>, Look)> {
         if hits.is_empty() {
             return (!found).then(|| (text::body(T.no_matches).into(), Look::Padded));
         }
-        let column = hits.into_iter().enumerate().fold(widget::Column::new().spacing(2), |column, (i, hit)| {
+        let column = hits.iter().copied().enumerate().fold(widget::Column::new().spacing(2), |column, (i, hit)| {
             let (handle, title) = match hit {
                 Some(s) => (crate::settings::section_icon_handle(s), section_name(s)),
-                None => (icon::from_name("preferences-system-symbolic").handle(), T.orbit_settings),
+                None => (icons::named("preferences-system-symbolic"), T.orbit_settings),
             };
             let subtitle = hit.map(|_| T.card_settings.to_string());
             column.push(self.card_item_styled(

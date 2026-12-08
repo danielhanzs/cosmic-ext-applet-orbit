@@ -23,7 +23,9 @@ pub fn load() -> Vec<Habit> {
 }
 
 pub fn save(habits: &[Habit]) {
-    crate::config::save_list(crate::config::private("habits.json"), habits, "habits");
+    if let Some(path) = crate::config::private("habits.json") {
+        crate::config::write_private_later(path, serde_json::to_vec_pretty(habits).unwrap_or_default());
+    }
 }
 
 /// Made-up habits for a preview's screenshots: kept up these days.

@@ -111,7 +111,7 @@ pub fn scan() -> Vec<DesktopApp> {
     let mut apps = Vec::new();
 
     for dir in application_dirs() {
-        collect_dir(&dir, &dir, Some(&lang), &mut seen_ids, &mut seen_names, &mut apps);
+        collect_dir(&dir, &dir, 0, Some(&lang), &mut seen_ids, &mut seen_names, &mut apps);
     }
 
     apps.sort_by(|a, b| a.name_folded.cmp(&b.name_folded));
@@ -121,16 +121,24 @@ pub fn scan() -> Vec<DesktopApp> {
 fn collect_dir(
     root: &Path,
     dir: &Path,
+    depth: usize,
     lang: Option<&str>,
     seen_ids: &mut HashSet<String>,
     seen_names: &mut HashSet<String>,
     apps: &mut Vec<DesktopApp>,
 ) {
+    const MAX_DEPTH: usize = 4;
+    const MAX_DESKTOP_BYTES: u64 = 256 * 1024;
+    if depth > MAX_DEPTH {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            collect_dir(root, &path, lang, seen_ids, seen_names, apps);
+        let Ok(sym) = std::fs::symlink_metadata(&path) else { continue };
+        if sym.file_type().is_dir() {
+            // Never recurse into symlinked directories (prevents symlink loops).
+            collect_dir(root, &path, depth + 1, lang, seen_ids, seen_names, apps);
             continue;
         }
         if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
@@ -144,7 +152,17 @@ fn collect_dir(
         if !seen_ids.insert(id.clone()) {
             continue;
         }
-        let Ok(content) = std::fs::read_to_string(&path) else { continue };
+        let Ok(file) = std::fs::File::open(&path) else { continue };
+        if !file.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_DESKTOP_BYTES) {
+            continue;
+        }
+        let mut content = String::new();
+        use std::io::Read;
+        if file.take(MAX_DESKTOP_BYTES + 1).read_to_string(&mut content).is_err()
+            || content.len() as u64 > MAX_DESKTOP_BYTES
+        {
+            continue;
+        }
         if let Some(app) = parse_desktop(&id, &content, lang) {
             let dedup_key = format!("{}::{}", app.name_folded, app.exec);
             if seen_names.insert(dedup_key) {
@@ -154,36 +172,108 @@ fn collect_dir(
     }
 }
 
-/// Strips freedesktop `%f/%F/%u/%U/%i/%c/%k` field codes from an `Exec=` line.
-pub fn clean_exec(exec: &str) -> String {
-    let words = exec.split_whitespace().filter(|word| !(word.starts_with('%') && word.len() == 2)).map(|word| word.replace("%%", "%"));
-    words.collect::<Vec<_>>().join(" ")
+/// Tokenizes a Freedesktop Desktop Entry `Exec=` line into an argument vector
+/// without passing it through a shell, stripping `%f/%F/%u/%U/%i/%c/%k/...`
+/// field codes and unescaping `%%` → `%`.
+pub fn parse_exec(exec: &str) -> Vec<String> {
+    let mut tokens: Vec<(String, bool)> = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quoted_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = exec.chars();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('"') => match ch {
+                '"' => quote = None,
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                _ => current.push(ch),
+            },
+            Some('\'') => match ch {
+                '\'' => quote = None,
+                _ => current.push(ch),
+            },
+            _ => match ch {
+                '"' | '\'' => {
+                    quote = Some(ch);
+                    in_token = true;
+                    quoted_token = true;
+                }
+                '\\' => {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                c if c.is_ascii_whitespace() => {
+                    if in_token {
+                        tokens.push((std::mem::take(&mut current), quoted_token));
+                        in_token = false;
+                        quoted_token = false;
+                    }
+                }
+                _ => {
+                    in_token = true;
+                    current.push(ch);
+                }
+            },
+        }
+    }
+    if in_token {
+        tokens.push((current, quoted_token));
+    }
+
+    tokens
+        .into_iter()
+        .filter_map(|(tok, was_quoted)| {
+            // Standalone Freedesktop field codes (%f, %F, %u, %U, %i, %c, %k, deprecated %d/%D/%n/%N/%v/%m)
+            if !was_quoted && tok.len() == 2 && tok.starts_with('%') {
+                let code = tok.as_bytes()[1];
+                if matches!(code, b'f' | b'F' | b'u' | b'U' | b'i' | b'c' | b'k' | b'd' | b'D' | b'n' | b'N' | b'v' | b'm') {
+                    return None;
+                }
+            }
+            Some(tok.replace("%%", "%"))
+        })
+        .collect()
 }
 
-/// Launches a desktop application on the host.
+/// Strips freedesktop `%f/%F/%u/%U/%i/%c/%k` field codes from an `Exec=` line.
+#[cfg(test)]
+pub fn clean_exec(exec: &str) -> String {
+    parse_exec(exec).join(" ")
+}
+
+/// Launches a desktop application on the host without evaluating `Exec=` in a shell.
 pub fn launch(app: &DesktopApp) {
-    let cmd = clean_exec(&app.exec);
-    if cmd.is_empty() {
+    let argv = parse_exec(&app.exec);
+    let Some((program, rest)) = argv.split_first() else {
         return;
-    }
+    };
     if app.terminal {
-        crate::host::spawn(
-            "sh",
-            &[
-                "-c",
-                "if command -v cosmic-term >/dev/null 2>&1; then exec cosmic-term -e sh -c \"$1\"; \
-                 elif command -v x-terminal-emulator >/dev/null 2>&1; then exec x-terminal-emulator -e sh -c \"$1\"; \
-                 else exec sh -c \"$1\"; fi",
-                "sh",
-                &cmd,
-            ],
-        );
+        let mut args: Vec<&str> = vec![
+            "-c",
+            "if command -v cosmic-term >/dev/null 2>&1; then exec cosmic-term -e \"$@\"; \
+             elif command -v x-terminal-emulator >/dev/null 2>&1; then exec x-terminal-emulator -e \"$@\"; \
+             else exec \"$@\"; fi",
+            "--",
+            program.as_str(),
+        ];
+        args.extend(rest.iter().map(String::as_str));
+        crate::host::spawn("sh", &args);
     } else {
-        crate::host::spawn("sh", &["-c", &cmd]);
+        let rest_refs: Vec<&str> = rest.iter().map(String::as_str).collect();
+        crate::host::spawn(program, &rest_refs);
     }
 }
 
 /// Resolves an icon name for a Wayland window's `app_id` from installed desktop apps.
+#[cfg(test)]
 pub fn icon_for_app_id<'a>(apps: &'a [DesktopApp], app_id: &str) -> Option<&'a str> {
     let needle = app_id.trim();
     if needle.is_empty() {
@@ -222,7 +312,14 @@ Keywords=folder;manager;
         assert_eq!(app.name, "Fájlok");
         assert_eq!(app.icon, "system-file-manager");
         assert_eq!(clean_exec(&app.exec), "cosmic-files");
-        assert_eq!(clean_exec("sh -c 'echo 100%%' %f --name %c"), "sh -c 'echo 100%' --name");
+        assert_eq!(
+            parse_exec("sh -c 'echo 100%%' %f --name %c"),
+            vec!["sh", "-c", "echo 100%", "--name"]
+        );
+        assert_eq!(
+            parse_exec(r#""/opt/My App/bin/run" --arg="a \"b\"" %U --flag='x; rm -rf /'"#),
+            vec!["/opt/My App/bin/run", "--arg=a \"b\"", "--flag=x; rm -rf /"]
+        );
         // Another group's keys aren't the entry's.
         let action = "[Desktop Entry]\nType=Application\nName=Files\nExec=files\n\n[Desktop Action new]\nName=New Window\nExec=files --new\n";
         assert_eq!(parse_desktop("files", action, None).map(|app| (app.name, app.exec)), Some(("Files".into(), "files".into())));

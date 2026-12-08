@@ -44,8 +44,13 @@ pub async fn sample() -> Option<Sample> {
     let meminfo = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
     let uptime_text = tokio::fs::read_to_string("/proc/uptime").await.ok();
     let loadavg_text = tokio::fs::read_to_string("/proc/loadavg").await.ok();
-    // The sandbox's own network is only loopback: the host's counters.
-    let net = crate::host::command("cat").arg("/proc/net/dev").output().await.ok()?;
+    // Outside a sandbox read /proc/net/dev directly; in Flatpak ask the host.
+    let net_text = if crate::host::in_flatpak() {
+        let out = crate::host::command("cat").arg("/proc/net/dev").kill_on_drop(true).output().await.ok()?;
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    } else {
+        tokio::fs::read_to_string("/proc/net/dev").await.ok()?
+    };
     Some(Sample {
         at: Instant::now(),
         cpu: cpu(&stat)?,
@@ -53,7 +58,7 @@ pub async fn sample() -> Option<Sample> {
         swap: swap(&meminfo),
         uptime_secs: uptime_text.as_deref().and_then(uptime),
         load_avg: loadavg_text.as_deref().and_then(load_avg),
-        network: network(&String::from_utf8_lossy(&net.stdout)),
+        network: network(&net_text),
     })
 }
 
@@ -230,19 +235,24 @@ fn labelled(dir: &Path, labels: &[&str]) -> Option<PathBuf> {
 }
 
 pub async fn sensors() -> Sensors {
-    let p = &*PLACES;
-    let read = |path: &Option<PathBuf>| path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()?.trim().parse::<f32>().ok());
-    let mut s = Sensors {
-        cpu_temp: read(&p.cpu).map(|t| t / 1000.0),
-        gpu_temp: read(&p.gpu_temp).map(|t| t / 1000.0),
-        gpu_busy: read(&p.gpu_busy).map(|b| b / 100.0),
-    };
+    // Sysfs reads can block briefly in kernel drivers: run off SingleThreadExecutor.
+    let (mut s, ask_nvidia) = tokio::task::spawn_blocking(|| {
+        let p = &*PLACES;
+        let read = |path: &Option<PathBuf>| path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()?.trim().parse::<f32>().ok());
+        let s = Sensors {
+            cpu_temp: read(&p.cpu).map(|t| t / 1000.0),
+            gpu_temp: read(&p.gpu_temp).map(|t| t / 1000.0),
+            gpu_busy: read(&p.gpu_busy).map(|b| b / 100.0),
+        };
+        let ask_nvidia = s.gpu_temp.is_none()
+            && !NO_SMI.load(Ordering::Relaxed)
+            && p.nvidia.as_ref().is_some_and(|status| std::fs::read_to_string(status).is_ok_and(|st| st.trim() != "suspended"));
+        (s, ask_nvidia)
+    })
+    .await
+    .unwrap_or((Sensors::default(), false));
     // Asking a sleeping card would wake it, and spend the battery.
-    if s.gpu_temp.is_none()
-        && !NO_SMI.load(Ordering::Relaxed)
-        && let Some(status) = &p.nvidia
-        && std::fs::read_to_string(status).is_ok_and(|s| s.trim() != "suspended")
-    {
+    if ask_nvidia {
         let args = ["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"];
         match crate::host::output("nvidia-smi", &args, 2).await.ok().and_then(|out| nvidia(&out)) {
             Some((temp, busy)) => (s.gpu_temp, s.gpu_busy) = (Some(temp), Some(busy)),

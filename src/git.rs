@@ -91,13 +91,44 @@ pub fn parse_porcelain_v2(name: String, path: String, out: &str) -> Repo {
     Repo { name, path, branch, dirty, untracked, ahead, behind }
 }
 
+/// Returns true when a repository's `.git/config` defines custom `[filter ...]`
+/// or `[include*]` sections that could invoke arbitrary external commands
+/// during `git status`.
+pub(crate) fn has_unsafe_config(config_text: &str) -> bool {
+    config_text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with('[') {
+            return false;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        lower.starts_with("[filter") || lower.starts_with("[include")
+    })
+}
+
 /// One repository's state. Read only: no index refreshed (its lock would
-/// stop the user's own git meanwhile), and no file monitor started (a
-/// repository's own config names the program that is).
+/// stop the user's own git meanwhile), no file monitor or hooks started, and
+/// repositories with `[filter]` / `[include]` entries in `.git/config` are
+/// skipped so untrusted clones cannot execute external filter drivers.
 async fn status(path: String) -> Option<Repo> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    if !crate::host::in_flatpak() {
+        let cfg_path = std::path::Path::new(&path).join(".git/config");
+        if let Ok(cfg) = crate::config::read_regular_string(&cfg_path, 256 * 1024)
+            && has_unsafe_config(&cfg)
+        {
+            tracing::warn!("git: skipping repository with filter/include config: {path}");
+            return None;
+        }
+    }
     let name = path.rsplit('/').next().unwrap_or_default().to_string();
-    let args = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", &path, "status", "--porcelain=v2", "--branch"];
-    let out = crate::host::output("git", &args, 4).await.ok()?;
+    let script = r#"cfg="$1/.git/config"
+if [ -f "$cfg" ] && grep -qiE '^[[:space:]]*\[(filter|include)' "$cfg" 2>/dev/null; then
+    exit 2
+fi
+exec git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$1" status --porcelain=v2 --branch"#;
+    let out = crate::host::output("sh", &["-c", script, "--", &path], 4).await.ok()?;
     Some(parse_porcelain_v2(name, path, &out))
 }
 
@@ -198,5 +229,12 @@ mod tests {
         assert_eq!(expand_home("~"), home);
         assert_eq!(expand_home("~other/x"), "~other/x");
         assert_eq!(expand_home("/srv/git"), "/srv/git");
+    }
+
+    #[test]
+    fn detects_unsafe_git_config_sections() {
+        assert!(has_unsafe_config("[core]\n\tbare = false\n[filter \"lfs\"]\n\tclean = evil\n"));
+        assert!(has_unsafe_config("  [includeIf \"gitdir:~/\"]\n\tpath = /tmp/x\n"));
+        assert!(!has_unsafe_config("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://example.com/a.git\n"));
     }
 }

@@ -30,6 +30,7 @@ pub fn readable(background: Color) -> Color {
 #[derive(Clone, Copy)]
 enum State {
     Active,
+    Disabled,
     Hovered,
     Pressed,
 }
@@ -38,7 +39,7 @@ fn surface(theme: &cosmic::Theme, lit: bool, state: State, radius: bool) -> butt
     let cosmic = theme.cosmic();
     let component = if lit { &cosmic.accent_button } else { &cosmic.button };
     let background: Color = match state {
-        State::Active => component.base,
+        State::Active | State::Disabled => component.base,
         State::Hovered => component.hover,
         State::Pressed => component.pressed,
     }
@@ -58,7 +59,7 @@ fn custom(f: impl Fn(&cosmic::Theme, State) -> button::Style + Clone + 'static) 
     let (a, d, h, p) = (f.clone(), f.clone(), f.clone(), f);
     theme::Button::Custom {
         active: Box::new(move |focused, t| ring(a(t, State::Active), focused, t)),
-        disabled: Box::new(move |t| d(t, State::Active)),
+        disabled: Box::new(move |t| d(t, State::Disabled)),
         hovered: Box::new(move |focused, t| ring(h(t, State::Hovered), focused, t)),
         pressed: Box::new(move |focused, t| ring(p(t, State::Pressed), focused, t)),
     }
@@ -113,7 +114,7 @@ pub fn segment(picked: bool) -> theme::Button {
         } else {
             let mut style = button::Style::new();
             style.background = match s {
-                State::Active => None,
+                State::Active | State::Disabled => None,
                 State::Hovered => Some(Background::Color(cosmic.text_button.hover.into())),
                 State::Pressed => Some(Background::Color(cosmic.text_button.pressed.into())),
             };
@@ -144,13 +145,53 @@ pub fn flat() -> theme::Button {
         let cosmic = t.cosmic();
         let mut style = button::Style::new();
         style.background = match s {
-            State::Active => None,
+            State::Active | State::Disabled => None,
             State::Hovered => Some(Background::Color(cosmic.text_button.hover.into())),
             State::Pressed => Some(Background::Color(cosmic.text_button.pressed.into())),
         };
         style.text_color = Some(cosmic.background(t.transparent).on.into());
         style.icon_color = style.text_color;
         style.border_radius = cosmic.corner_radii.radius_s.into();
+        style
+    })
+}
+
+/// An action or icon button inside a card: transparent at rest so any row or
+/// header hover fills behind it, then COSMIC's main background with an accent
+/// border and accent icon/text on hover/press.
+pub fn card_button() -> theme::Button {
+    custom(|t, s| {
+        let cosmic = t.cosmic();
+        let mut style = button::Style::new();
+        style.border_radius = cosmic.corner_radii.radius_s.into();
+        match s {
+            State::Active => {
+                let on: Color = cosmic.background(t.transparent).on.into();
+                style.text_color = Some(on);
+                style.icon_color = Some(on);
+            }
+            State::Disabled => {
+                let muted = Color::from(cosmic.background(t.transparent).on).scale_alpha(0.38);
+                style.text_color = Some(muted);
+                style.icon_color = Some(muted);
+            }
+            State::Hovered => {
+                let accent: Color = cosmic.accent_color().into();
+                style.background = Some(Background::Color(cosmic.bg_color().into()));
+                style.border_width = 1.5;
+                style.border_color = accent;
+                style.text_color = Some(accent);
+                style.icon_color = Some(accent);
+            }
+            State::Pressed => {
+                let accent: Color = cosmic.accent_color().into();
+                style.background = Some(Background::Color(cosmic.button.pressed.into()));
+                style.border_width = 1.5;
+                style.border_color = accent;
+                style.text_color = Some(accent);
+                style.icon_color = Some(accent);
+            }
+        }
         style
     })
 }
@@ -162,8 +203,8 @@ pub fn window_tile(active: bool) -> theme::Button {
         let cosmic = t.cosmic();
         let accent: Color = cosmic.accent_color().into();
         let (background, edge, width): (Color, Color, f32) = match s {
-            State::Active if active => (Color::from(cosmic.button.base).scale_alpha(0.4), accent, 1.5),
-            State::Active => (Color::from(cosmic.button.base).scale_alpha(0.4), Color::from(cosmic.on_bg_color()).scale_alpha(0.12), 1.0),
+            State::Active | State::Disabled if active => (Color::from(cosmic.button.base).scale_alpha(0.4), accent, 1.5),
+            State::Active | State::Disabled => (Color::from(cosmic.button.base).scale_alpha(0.4), Color::from(cosmic.on_bg_color()).scale_alpha(0.12), 1.0),
             State::Hovered => (cosmic.button.hover.into(), accent.scale_alpha(0.75), 1.5),
             State::Pressed => (cosmic.button.pressed.into(), accent, 1.5),
         };
@@ -193,7 +234,7 @@ pub fn active_hover() -> theme::Button {
         let cosmic = t.cosmic();
         let mut style = button::Style::new();
         style.background = match s {
-            State::Active | State::Hovered => Some(Background::Color(cosmic.button.hover.into())),
+            State::Active | State::Disabled | State::Hovered => Some(Background::Color(cosmic.button.hover.into())),
             State::Pressed => Some(Background::Color(cosmic.button.pressed.into())),
         };
         style.text_color = Some(cosmic.background(t.transparent).on.into());
@@ -227,7 +268,7 @@ pub fn style_card(picked: bool) -> theme::Button {
         let cosmic = t.cosmic();
         let component = &cosmic.button;
         let base: Color = match s {
-            State::Active => Color::from(component.base).scale_alpha(if picked { 0.9 } else { 0.55 }),
+            State::Active | State::Disabled => Color::from(component.base).scale_alpha(if picked { 0.9 } else { 0.55 }),
             State::Hovered => component.hover.into(),
             State::Pressed => component.pressed.into(),
         };
@@ -264,7 +305,7 @@ pub fn on_tile(on: bool) -> theme::Button {
         let mut style = surface(t, on, s, true);
         let text = style.text_color.unwrap_or(Color::WHITE);
         style.background = match s {
-            State::Active => None,
+            State::Active | State::Disabled => None,
             _ => Some(Background::Color(text.scale_alpha(0.15))),
         };
         style

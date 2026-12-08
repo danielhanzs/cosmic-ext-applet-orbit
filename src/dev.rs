@@ -89,7 +89,7 @@ fn parse_ssh(text: &str) -> Vec<SshHost> {
 /// `ssh <destination>` in COSMIC's terminal.
 pub fn ssh(destination: &str) {
     if safe_word(destination) {
-        crate::host::spawn("cosmic-term", &["-e", "ssh", destination]);
+        crate::host::spawn("cosmic-term", &["-e", "ssh", "--", destination]);
     }
 }
 
@@ -253,13 +253,15 @@ fn parse_virsh(text: &str) -> Vec<Vm> {
 
 /// "start" or "shutdown" (asks the guest to shut down).
 pub async fn vm(action: &'static str, name: String) {
-    host("virsh", &["-c", LIBVIRT, action, "--domain", &name]).await;
+    if safe_word(&name) {
+        host("virsh", &["-c", LIBVIRT, action, "--domain", &name]).await;
+    }
 }
 
 /// Its screen, in virt-viewer.
 pub fn console(name: &str) {
     if safe_word(name) {
-        crate::host::spawn("virt-viewer", &["--connect", LIBVIRT, "--wait", name]);
+        crate::host::spawn("virt-viewer", &["--connect", LIBVIRT, "--wait", "--", name]);
     }
 }
 

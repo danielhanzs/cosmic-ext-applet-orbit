@@ -118,7 +118,14 @@ pub async fn set_connected(up: bool) -> Result<(), String> {
 
 /// Uses `ip` as the exit node, or clears the exit node when `None`.
 pub async fn set_exit_node(ip: Option<String>) -> Result<(), String> {
-    set_flag(format!("--exit-node={}", ip.unwrap_or_default())).await
+    let value = match ip {
+        Some(raw) if !raw.is_empty() => {
+            let parsed: std::net::IpAddr = raw.trim().parse().map_err(|_| format!("invalid exit node IP: {raw}"))?;
+            parsed.to_string()
+        }
+        _ => String::new(),
+    };
+    set_flag(format!("--exit-node={value}")).await
 }
 
 /// Current Tailscale preferences; None when unavailable.
@@ -178,7 +185,7 @@ pub fn ssh(target: &str) {
                 "-e",
                 "sh",
                 "-c",
-                "ssh \"$1\"; code=$?; if [ $code -ne 0 ]; then printf '\\n[exit %d] Press Enter to close...' \"$code\"; read -r _; fi",
+                "ssh -- \"$1\"; code=$?; if [ $code -ne 0 ]; then printf '\\n[exit %d] Press Enter to close...' \"$code\"; read -r _; fi",
                 "--",
                 target,
             ],
@@ -190,7 +197,13 @@ pub fn ssh(target: &str) {
 fn parse_status(text: &str) -> Option<Status> {
     let root: Value = serde_json::from_str(text).ok()?;
     let connected = root.get("BackendState")?.as_str()? == "Running";
-    let auth_url = root.get("AuthURL").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
+    let auth_url = root
+        .get("AuthURL")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty())
+        .and_then(|u| url::Url::parse(u).ok())
+        .filter(|u| u.scheme() == "https")
+        .map(|u| u.to_string());
 
     // This machine (online while connected), then the others.
     let mut peers: Vec<Peer> = root.get("Self").and_then(|node| peer(node, Some(connected))).into_iter().collect();
@@ -338,6 +351,9 @@ mod tests {
         assert!(parse_status("not json").is_none());
         assert!(parse_status("{}").is_none());
         assert!(parse_prefs("not json").is_none());
+        // Non-HTTPS AuthURL schemes are rejected.
+        let bad_url = r#"{"BackendState":"NeedsLogin","AuthURL":"file:///etc/passwd","Self":{"HostName":"x","DNSName":"","TailscaleIPs":[]}}"#;
+        assert_eq!(parse_status(bad_url).unwrap().auth_url, None);
     }
 
     #[test]

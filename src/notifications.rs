@@ -47,6 +47,9 @@ pub struct Notification {
     /// till it comes back as new.
     #[serde(default)]
     pub snoozed_until: Option<SystemTime>,
+    /// Precomputed 6–8 digit OTP/2FA code (if any) so `view()` never re-parses.
+    #[serde(skip)]
+    pub otp: Option<String>,
 }
 
 /// How long "remind me later" puts one off.
@@ -165,6 +168,7 @@ pub fn load() -> Vec<Notification> {
         // Kept before icons came from the apps' entries, or a file since gone.
         notification.icon = app_icon(&notification.app, None, &notification.icon, None);
         notification.body = plain(&notification.body);
+        notification.otp = otp_code(&notification.summary, &notification.body);
     }
     notifications
 }
@@ -178,25 +182,13 @@ pub fn save<'a>(notifications: impl IntoIterator<Item = &'a Notification>) {
     let Some(file) = history_file() else {
         return;
     };
-    // Bodies can hold codes and messages: for this user's eyes only.
-    let result = (|| {
-        use std::{io::Write, os::unix::fs::{DirBuilderExt, OpenOptionsExt}};
-        if let Some(dir) = file.parent() {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        }
-        let kept: Vec<&Notification> = notifications.into_iter().filter(|n| !n.transient).collect();
-        let data = serde_json::to_vec(&kept).map_err(std::io::Error::other)?;
-        // One Orbit a panel output: each writes its own, so two saving at
-        // once leave a whole file, not one mixed from both.
-        // ponytail: the last to save wins; a lock and a merge if that loses one.
-        let part = file.with_extension(format!("{}.part", std::process::id()));
-        let mut out = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&part)?;
-        out.write_all(&data)?;
-        std::fs::rename(&part, &file)
-    })();
-    if let Err(err) = result {
-        tracing::warn!("cannot keep the notifications: {err}");
-    }
+    let kept: Vec<&Notification> = notifications.into_iter().filter(|n| !n.transient).collect();
+    let Ok(data) = serde_json::to_vec(&kept) else {
+        return;
+    };
+    // Bodies can hold codes and messages: saved privately (0o700 dir, 0o600
+    // file, O_CREAT | O_EXCL temp) on a background worker off the UI thread.
+    crate::config::write_private_later(file, data);
 }
 
 #[derive(Clone, Debug)]
@@ -290,6 +282,9 @@ pub fn subscription() -> Subscription<Event> {
                     Some(Value::Str(value)) => Some(value.to_string()),
                     _ => None,
                 };
+                let summary = args.summary.to_owned();
+                let body = plain(args.body);
+                let otp = otp_code(&summary, &body);
                 Some(Event::New(Notification {
                     id: args.id,
                     app: args.app_name.to_owned(),
@@ -305,14 +300,15 @@ pub fn subscription() -> Subscription<Event> {
                             .await
                             .unwrap_or_default()
                     },
-                    summary: args.summary.to_owned(),
-                    body: plain(args.body),
+                    summary,
+                    body,
                     actions,
                     time: SystemTime::now(),
                     restored: false,
                     key: 0,
                     snoozed_until: None,
                     transient: matches!(args.hints.get("transient"), Some(Value::Bool(true))),
+                    otp,
                 }))
             });
             let closed = closed.filter_map(|signal| async move {
@@ -395,9 +391,20 @@ fn desktop_icon(app: &str, desktop_entry: Option<&str>) -> Option<String> {
                 if path.extension().is_none_or(|e| e != "desktop") {
                     continue;
                 }
-                let Ok(text) = std::fs::read_to_string(&path) else {
+                const MAX_DESKTOP_BYTES: u64 = 256 * 1024;
+                let Ok(f) = std::fs::File::open(&path) else {
                     continue;
                 };
+                if !f.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_DESKTOP_BYTES) {
+                    continue;
+                }
+                use std::io::Read;
+                let mut text = String::new();
+                if f.take(MAX_DESKTOP_BYTES + 1).read_to_string(&mut text).is_err()
+                    || text.len() as u64 > MAX_DESKTOP_BYTES
+                {
+                    continue;
+                }
                 let mut entry = Entry {
                     id: path.file_stem().unwrap_or_default().to_string_lossy().to_lowercase(),
                     name: String::new(),
@@ -528,6 +535,7 @@ mod tests {
             transient: false,
             key: 0,
             snoozed_until: None,
+            otp: None,
         }
     }
 

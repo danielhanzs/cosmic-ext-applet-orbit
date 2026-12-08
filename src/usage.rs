@@ -513,18 +513,20 @@ async fn antigravity() -> Option<Provider> {
     // Its running service's own note for local tools: where it listens (on
     // this computer only) and the key it answers to. The key goes to curl
     // on its input, not among its arguments, which other users could read.
-    let script = r#"for f in $(ls -t "$HOME"/.gemini/antigravity/daemon/hub_*.json 2>/dev/null | head -n 3); do
+    let script = r#"find "$HOME/.gemini/antigravity/daemon" -maxdepth 1 -type f -name 'hub_*.json' -printf '%T@\t%p\n' 2>/dev/null | sort -rn | head -n 3 | cut -f2- | while IFS= read -r f; do
+        [ -f "$f" ] || continue
         pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$f")
         port=$(sed -n 's/.*"httpPort": *\([0-9]*\).*/\1/p' "$f")
         key=$(sed -n 's/.*"csrfToken": *"\([A-Za-z0-9-]*\)".*/\1/p' "$f")
         [ -n "$pid" ] && [ -n "$port" ] && [ -n "$key" ] || continue
+        [ -O "/proc/$pid" ] || continue
         grep -qa language_server "/proc/$pid/cmdline" 2>/dev/null || continue
         # Straight to this computer, whatever proxy the session has (the key
         # would go to it in the clear); the next one if this doesn't answer.
         out=$(printf 'header = "X-Codeium-Csrf-Token: %s"\n' "$key" | curl -q -sf --noproxy '*' --connect-timeout 1 -m 1.5 --config - -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' -d '{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}' "http://127.0.0.1:$port/exa.language_server_pb.LanguageServerService/GetUserStatus") || continue
         [ -n "$out" ] || continue
         printf '%s' "$out" | head -c 1048576
-        exit 0
+        break
     done"#;
     let status: Value = serde_json::from_str(&home(script, "").await?).ok()?;
     Some(Provider { name: "Antigravity", limits: antigravity_limits(&status) })

@@ -282,19 +282,36 @@ mod keyring {
         Ok(if prompt(conn, prompt_path).await? { items } else { Vec::new() })
     }
 
+    async fn close_session(conn: &zbus::Connection, session: &OwnedObjectPath) {
+        _ = conn
+            .call_method(Some(SERVICE), session, Some("org.freedesktop.Secret.Session"), "Close", &())
+            .await;
+    }
+
     /// Shows the keyring's own dialog; true unless the user dismissed it.
     async fn prompt(conn: &zbus::Connection, path: OwnedObjectPath) -> zbus::Result<bool> {
+        let owner = crate::bus::name_owner(conn, SERVICE).await?;
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface("org.freedesktop.Secret.Prompt")?
             .member("Completed")?
-            .path(path.clone())?
+            .sender(owner.as_str())?
+            .path(path.as_str())?
             .build();
         let mut completed = zbus::MessageStream::for_match_rule(rule, conn, Some(1)).await?;
-        conn.call_method(Some(SERVICE), &path, Some("org.freedesktop.Secret.Prompt"), "Prompt", &("",))
+        conn.call_method(Some(owner.as_str()), &path, Some("org.freedesktop.Secret.Prompt"), "Prompt", &("",))
             .await?;
-        let wait = tokio::time::timeout(Duration::from_secs(100), completed.next()).await;
-        let Ok(Some(Ok(message))) = wait else { return Ok(false) };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(100);
+        let message = loop {
+            match tokio::time::timeout_at(deadline, completed.next()).await {
+                Ok(Some(Ok(msg))) => {
+                    if msg.header().sender().is_some_and(|s| s.as_str() == owner.as_str()) {
+                        break msg;
+                    }
+                }
+                _ => return Ok(false),
+            }
+        };
         let (dismissed, _): (bool, OwnedValue) = message.body().deserialize()?;
         Ok(!dismissed)
     }
@@ -331,9 +348,10 @@ mod keyring {
                     "GetSecrets",
                     &(unlocked, &session),
                 )
-                .await?;
+                .await;
+            close_session(&conn, &session).await;
             let secrets: HashMap<OwnedObjectPath, (OwnedObjectPath, Vec<u8>, Vec<u8>, String)> =
-                reply.body().deserialize()?;
+                reply?.body().deserialize()?;
             zbus::Result::Ok(
                 secrets
                     .into_values()
@@ -376,13 +394,20 @@ mod keyring {
                     "CreateItem",
                     &(props, secret, true),
                 )
-                .await?;
-            // A locked keyring asks to be unlocked first.
-            let (_, prompt_path): (OwnedObjectPath, OwnedObjectPath) = reply.body().deserialize()?;
-            if prompt_path.as_str() != "/" {
-                prompt(&conn, prompt_path).await?;
-            }
-            zbus::Result::Ok(())
+                .await;
+            let outcome = match reply {
+                Ok(reply) => {
+                    // A locked keyring asks to be unlocked first.
+                    let (_, prompt_path): (OwnedObjectPath, OwnedObjectPath) = reply.body().deserialize()?;
+                    if prompt_path.as_str() != "/" {
+                        prompt(&conn, prompt_path).await?;
+                    }
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            };
+            close_session(&conn, &session).await;
+            outcome
         }
         .await;
         if let Err(err) = result {

@@ -56,6 +56,48 @@ pub fn random<const N: usize>() -> Option<[u8; N]> {
     Some(bytes)
 }
 
+/// `N` random bytes encoded as lowercase hex.
+pub fn hex_random<const N: usize>() -> Option<String> {
+    let bytes = random::<N>()?;
+    let mut out = String::with_capacity(N * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    Some(out)
+}
+
+/// Validates that `raw` is a well-formed `http://` or `https://` URL and
+/// returns its normalized string form.
+pub fn safe_web_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.to_string())
+}
+
+/// Opens a validated `http://` or `https://` URL with the desktop's browser.
+pub fn open_url(raw: &str) -> bool {
+    let Some(url) = safe_web_url(raw) else {
+        tracing::warn!("refused to open non-web URL");
+        return false;
+    };
+    spawn("xdg-open", &[url.as_str()]);
+    true
+}
+
+/// Opens an absolute filesystem path with the desktop's default handler.
+pub fn open_path(path: &str) -> bool {
+    if !path.starts_with('/') || path.contains('\0') {
+        tracing::warn!("refused to open non-absolute path");
+        return false;
+    }
+    spawn("xdg-open", &[path]);
+    true
+}
+
 /// A host program for a thread of its own to start and wait for (`command`
 /// is the runtime's). In a sandbox it outlives Orbit.
 pub fn blocking(program: &str) -> std::process::Command {
@@ -87,4 +129,28 @@ pub fn config_dir() -> Option<PathBuf> {
         return home.map(|h| h.join(".config"));
     }
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home.map(|h| h.join(".config")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_web_url_allows_only_http_and_https() {
+        assert_eq!(safe_web_url("https://example.com/a?b=1").as_deref(), Some("https://example.com/a?b=1"));
+        assert_eq!(safe_web_url("http://localhost:8080").as_deref(), Some("http://localhost:8080/"));
+        assert_eq!(safe_web_url("file:///etc/passwd"), None);
+        assert_eq!(safe_web_url("javascript:alert(1)"), None);
+        assert_eq!(safe_web_url("ssh://host"), None);
+        assert_eq!(safe_web_url("https://example.com/\nfoo"), None);
+    }
+
+    #[test]
+    fn hex_random_returns_expected_length() {
+        let a = hex_random::<16>().expect("urandom");
+        let b = hex_random::<16>().expect("urandom");
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
 }

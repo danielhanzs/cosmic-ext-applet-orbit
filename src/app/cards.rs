@@ -16,9 +16,9 @@ impl App {
         let mut grid = widget::Column::new().spacing(2).push(
             widget::Row::new()
                 .align_y(Alignment::Center)
-                .push(button::icon(icon::from_name("go-previous-symbolic")).on_press(Message::PrevMonth))
+                .push(button::icon(icon::from_name("go-previous-symbolic")).class(style::card_button()).on_press(Message::PrevMonth))
                 .push(widget::container(text::heading(title)).center_x(Length::Fill))
-                .push(button::icon(icon::from_name("go-next-symbolic")).on_press(Message::NextMonth)),
+                .push(button::icon(icon::from_name("go-next-symbolic")).class(style::card_button()).on_press(Message::NextMonth)),
         );
         // Before each row, so set, its week of the year.
         let numbered = self.prefs.calendar_week_column;
@@ -41,17 +41,40 @@ impl App {
             names = names.push(widget::container(text::caption(head)).center_x(Length::Fill));
         }
         grid = grid.push(names);
+        // Precompute moon marks for the 42 visible cells once per (month, timezone).
+        let moons = {
+            use std::sync::{LazyLock, Mutex};
+            type Cache = Option<(jiff::civil::Date, String, [Option<bool>; 42])>;
+            static MOONS: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(None));
+            let tz = self.now.time_zone();
+            let tz_key = tz.iana_name().unwrap_or_default();
+            let mut guard = MOONS.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_start, cached_tz, marks)) = guard.as_ref()
+                && *cached_start == start
+                && cached_tz == tz_key
+            {
+                *marks
+            } else {
+                let mut marks = [None; 42];
+                for (idx, slot) in marks.iter_mut().enumerate() {
+                    let d = start.saturating_add(jiff::Span::new().days(idx as i64));
+                    *slot = crate::moon::mark(d, tz);
+                }
+                *guard = Some((start, tz_key.to_string(), marks));
+                marks
+            }
+        };
         // Six weeks whatever the month takes (four to six): the card stays
         // as tall from one month to the next.
         for week in 0..6 {
             let monday = start.saturating_add(jiff::Span::new().days(week * 7));
-            let week = i18n::week_number(monday);
+            let week_num = i18n::week_number(monday);
             // A button: the whole week's events under the month, its number
             // lit while they show.
-            let week = week_of(week.to_string(), self.week_shown == Some(monday)).map(|number| {
+            let week_btn = week_of(week_num.to_string(), self.week_shown == Some(monday)).map(|number| {
                 button::custom(number.center_y(Length::Fill)).class(style::flat()).padding(0).height(height).on_press(Message::Week(monday))
             });
-            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week);
+            let mut row = widget::Row::new().spacing(2).align_y(Alignment::Center).push_maybe(week_btn);
             for i in 0..7 {
                 let day = monday.saturating_add(jiff::Span::new().days(i));
                 // The months before and after fill the rows, faint.
@@ -94,7 +117,7 @@ impl App {
                     .push(dot);
                 let cell = widget::container(cell).center_x(Length::Fill);
                 // Full and new moons, faint in the corner.
-                let cell: Element<'_, Message> = match crate::moon::mark(day, self.now.time_zone()) {
+                let cell: Element<'_, Message> = match moons[(week * 7 + i) as usize] {
                     Some(full) => iced::widget::Stack::new()
                         .push(cell)
                         .push(widget::container(moon_mark(full, selected)).align_right(Length::Fill).padding([0, 5]))
@@ -136,41 +159,32 @@ impl App {
             (None, None, _) => T.no_calendar.to_string(),
         };
         let shown = self.openness("calendar", self.prefs.calendar_open);
-        let toggle = button::custom(
-            widget::Row::new()
-                .spacing(12)
-                .align_y(Alignment::Center)
-                .push(icon::from_name("x-office-calendar-symbolic").size(24))
-                .push(
-                    widget::Column::new()
-                        .push(self.calendar_title(today))
-                        .push(
-                            widget::Row::new()
-                                .spacing(6)
-                                .push(container(text::caption(summary).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
-                                // "Week 49", so set, under the day of the year.
-                                .push_maybe(self.prefs.calendar_week.then(|| {
-                                    text::caption(i18n::week(today)).class(theme::Text::Custom(|theme| iced::widget::text::Style {
-                                        color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
-                                        ..Default::default()
-                                    }))
-                                })),
-                        )
-                        .width(Length::Fill),
-                )
-                .push(self.chevron(shown)),
-        )
-        .class(style::flat())
-        .padding(12)
-        .width(Length::Fill)
-        .on_press(Message::ToggleCalendar);
-        let head = widget::Row::new()
-            .spacing(2)
+        let label = widget::Row::new()
+            .spacing(12)
             .align_y(Alignment::Center)
-            .push(toggle)
-            .push_maybe(self.meeting().and_then(|m| self.join_button(m)).map(|btn| container(btn).padding([0, 8, 0, 0])));
+            .push(icon::from_name("x-office-calendar-symbolic").size(24))
+            .push(
+                widget::Column::new()
+                    .push(self.calendar_title(today))
+                    .push(
+                        widget::Row::new()
+                            .spacing(6)
+                            .push(container(text::caption(summary).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
+                            // "Week 49", so set, under the day of the year.
+                            .push_maybe(self.prefs.calendar_week.then(|| {
+                                text::caption(i18n::week(today)).class(theme::Text::Custom(|theme| iced::widget::text::Style {
+                                    color: Some(Color::from(theme.cosmic().on_bg_color()).scale_alpha(0.6)),
+                                    ..Default::default()
+                                }))
+                            })),
+                    )
+                    .width(Length::Fill),
+            )
+            .push(self.chevron(shown))
+            .into();
+        let head = self.collapsible_head(label, self.meeting().and_then(|m| self.join_button(m)), Message::ToggleCalendar);
         let whole = self.prefs.calendar_scenery == Scenery::Card;
-        let head: Element<'_, Message> = if whole { head.into() } else { self.snowing(head.into()) };
+        let head: Element<'_, Message> = if whole { head } else { self.snowing(head) };
         if shown <= 0.0 {
             return if whole { self.snowing(head) } else { head };
         }
@@ -204,7 +218,7 @@ impl App {
                     widget::Row::new()
                         .align_y(Alignment::Center)
                         .push(widget::space().width(Length::Fill))
-                        .push(button::text(T.add_accounts).on_press(Message::Spawn("gnome-online-accounts-gtk", &[]))),
+                        .push(button::text(T.add_accounts).class(style::card_button()).on_press(Message::Spawn("gnome-online-accounts-gtk", &[]))),
                 );
             }
             Some(_) if agenda => {
@@ -230,7 +244,7 @@ impl App {
                     widget::Row::new()
                         .align_y(Alignment::Center)
                         .push(text::heading(week.map_or_else(|| i18n::long_date(self.selected), i18n::week)).width(Length::Fill))
-                        .push(button::text(T.today).on_press_maybe(
+                        .push(button::text(T.today).class(style::card_button()).on_press_maybe(
                             (self.selected != today || self.visible != today.first_of_month() || week.is_some()).then_some(Message::Today),
                         )),
                 );
@@ -282,7 +296,7 @@ impl App {
             };
             let play = if media.playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" };
             let control = |name: &'static str, method: &'static str| {
-                button::icon(icon::from_name(name)).padding(6).on_press(Message::MediaControl(method))
+                button::icon(icon::from_name(name)).class(style::card_button()).padding(6).on_press(Message::MediaControl(method))
             };
             // Where it plays, with more than one output: a click lists them
             // under the row, to switch.
@@ -290,7 +304,7 @@ impl App {
             let switching = (outputs.len() > 1).then(|| self.openness("island-outputs", self.island_outputs));
             let output = switching.map(|_| {
                 let kind = outputs.iter().find(|o| o.default).map_or("audio-speakers-symbolic", |o| o.icon());
-                let button = button::icon(icon::from_name(kind)).padding(6).on_press(Message::IslandOutputs);
+                let button = button::icon(icon::from_name(kind)).class(style::card_button()).padding(6).on_press(Message::IslandOutputs);
                 widget::tooltip(button, text::caption(T.sound_output), widget::tooltip::Position::Top)
             });
             let mut player = widget::Column::new().spacing(8).push(
@@ -367,15 +381,22 @@ impl App {
         }
         if self.pomodoro.started() {
             any = true;
+            // Quantize `done` and gate `confetti` to its active window so sky::Kept stays cached.
+            let done = (self.pomodoro.done(Instant::now()) * 200.0).round() / 200.0;
+            let confetti = self
+                .confetti
+                .filter(|_| self.prefs.animate)
+                .map(|at| at.elapsed().as_secs_f32())
+                .filter(|t| *t < sky::CONFETTI);
             column = column.push(
                 widget::Row::new()
                     .spacing(8)
                     .align_y(Alignment::Center)
                     .push(
                         iced::widget::canvas(sky::Kept(sky::Ring {
-                            done: self.pomodoro.done(Instant::now()),
+                            done,
                             pulse: if self.pomodoro.running() { self.pulse().unwrap_or(0.0) } else { 0.0 },
-                            confetti: self.confetti.filter(|_| self.prefs.animate).map(|at| at.elapsed().as_secs_f32()),
+                            confetti,
                         }))
                         .width(Length::Fixed(24.0))
                         .height(Length::Fixed(24.0)),
@@ -537,7 +558,9 @@ impl App {
         }
         let south = self.prefs.weather_place.as_ref().is_some_and(|p| p.latitude < 0.0);
         // ORBIT_MONTH=1..12 shows another month's (to look at them all).
-        let month = std::env::var("ORBIT_MONTH").ok().and_then(|m| m.parse().ok()).unwrap_or(self.now.month());
+        static OVERRIDE_MONTH: std::sync::LazyLock<Option<i8>> =
+            std::sync::LazyLock::new(|| std::env::var("ORBIT_MONTH").ok().and_then(|m| m.parse().ok()));
+        let month = OVERRIDE_MONTH.unwrap_or(self.now.month());
         let season = sky::Season::of(month, south);
         container(
             iced::widget::Stack::new()
@@ -610,6 +633,49 @@ impl App {
         iced::widget::canvas(sky::Kept(sky::Chevron { turn: shown })).width(Length::Fixed(16.0)).height(Length::Fixed(16.0)).into()
     }
 
+    /// Standard collapsible card header: layers `trailing` controls above a
+    /// full-width toggle button so hover over the header fills edge-to-edge
+    /// even beneath trailing buttons, while hovering a trailing button does not
+    /// propagate to the parent toggle.
+    fn collapsible_head<'a>(
+        &self,
+        content: Element<'a, Message>,
+        trailing: impl IntoIterator<Item = Element<'a, Message>>,
+        on_toggle: Message,
+    ) -> Element<'a, Message> {
+        Self::stacked_head(content, trailing, on_toggle, [12, 0], [0, 8, 0, 12], [0, 12])
+    }
+
+    fn stacked_head<'a>(
+        content: Element<'a, Message>,
+        trailing: impl IntoIterator<Item = Element<'a, Message>>,
+        on_toggle: Message,
+        content_pad: [u16; 2],
+        with_trailing_pad: [u16; 4],
+        bare_pad: [u16; 2],
+    ) -> Element<'a, Message> {
+        let trailing: Vec<Element<'a, Message>> = trailing.into_iter().collect();
+        let has_trailing = !trailing.is_empty();
+        let toggle_bg = button::custom(widget::space().width(Length::Fill).height(Length::Fill))
+            .class(style::flat())
+            .padding(0)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press(on_toggle);
+        let row = widget::Row::new()
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(container(content).padding(content_pad).width(Length::Fill))
+            .extend(trailing);
+        let top = if has_trailing {
+            container(row).padding(with_trailing_pad)
+        } else {
+            container(row).padding(bare_pad)
+        }
+        .width(Length::Fill);
+        iced::widget::Stack::new().push(top).push_under(toggle_bg).width(Length::Fill).into()
+    }
+
     /// A refresh button: its arrow turns once when clicked, and on while `busy`.
     fn refresh_button(&self, key: &str, busy: bool, message: Message) -> Element<'static, Message> {
         let since = match self.spun {
@@ -623,7 +689,7 @@ impl App {
             _ => 0.0,
         };
         button::custom(icon::icon(icon::from_name("view-refresh-symbolic").size(16).handle()).size(16).rotation(iced::Rotation::Floating(iced::Radians(turn))))
-            .class(style::flat())
+            .class(style::card_button())
             .padding(6)
             .on_press_maybe((!busy).then_some(message))
             .into()
@@ -715,7 +781,7 @@ impl App {
                     .width(Length::Fill),
             );
             if !reading {
-                row = row.push(button::icon(icon::from_name("view-refresh-symbolic")).padding(4).on_press(again));
+                row = row.push(button::icon(icon::from_name("view-refresh-symbolic")).class(style::card_button()).padding(4).on_press(again));
             }
             let row = container(row).padding(12);
             // In a card the size of the one turned from, open or closed, so
@@ -748,7 +814,7 @@ impl App {
                 },
             });
         }
-        let head = button::custom(
+        let head = self.collapsible_head(
             widget::Row::new()
                 .spacing(12)
                 .align_y(Alignment::Center)
@@ -765,14 +831,13 @@ impl App {
                         .push(text::caption(line.join(" · ")))
                         .width(Length::Fill),
                 )
-                .push(self.chevron(shown)),
-        )
-        .class(style::flat())
-        .padding(12)
-        .width(Length::Fill)
-        .on_press(Message::ToggleWeather);
+                .push(self.chevron(shown))
+                .into(),
+            [],
+            Message::ToggleWeather,
+        );
         let whole = self.prefs.weather_scenery == Scenery::Card;
-        let head: Element<'_, Message> = if whole { head.into() } else { self.backdrop(w, read, head.into()) };
+        let head: Element<'_, Message> = if whole { head } else { self.backdrop(w, read, head) };
         if shown <= 0.0 {
             let card = widget::Column::new().push(head).push_maybe(dots()).into();
             return carousel(if whole { self.backdrop(w, read, card) } else { card });
@@ -1098,7 +1163,8 @@ impl App {
     pub(super) fn notifications_view(&self) -> Element<'_, Message> {
         let shown = self.openness("notifications", self.prefs.notifications_open);
         let count = self.notifications.len();
-        let toggle = button::custom(
+        let clear = (count > 0).then(|| header_tip_button("user-trash-full-symbolic", T.clear_all, Some(Message::NotificationsClear)));
+        let head = self.collapsible_head(
             widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
@@ -1112,19 +1178,13 @@ impl App {
                 })
                 .push(text::heading(T.notifications))
                 .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill))
-                .push(self.chevron(shown)),
-        )
-        .class(style::flat())
-        .padding(12)
-        .width(Length::Fill)
-        .on_press(Message::ToggleNotifications);
-        let head = widget::Row::new()
-            .spacing(2)
-            .align_y(Alignment::Center)
-            .push(toggle)
-            .push_maybe((count > 0 && self.prefs.notifications_open).then(|| container(button::text(T.clear_all).on_press(Message::NotificationsClear)).padding([0, 8, 0, 0])));
+                .push(self.chevron(shown))
+                .into(),
+            clear,
+            Message::ToggleNotifications,
+        );
         if shown <= 0.0 {
-            return head.into();
+            return head;
         }
         let mut list = widget::Column::new().spacing(4).padding([0, 12, 12, 12]);
         if count == 0 {
@@ -1152,21 +1212,32 @@ impl App {
             } else {
                 0.0
             };
-            let head = button::custom(
+            let head = Self::stacked_head(
                 widget::Row::new()
                     .spacing(8)
                     .align_y(Alignment::Center)
                     .push_maybe(notification_icon(newest, 16))
                     .push(text::body(app).font(cosmic::font::bold()).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None))
                     .push(text::caption(group.len().to_string()))
-                    .push(small_button("notification-disabled-symbolic", i18n::using("mute-app", &[newest.app.clone()]), Message::NotificationMute(newest.app.clone())))
-                    .push(small_button("edit-clear-all-symbolic", T.dismiss_app.to_string(), Message::NotificationsDismissApp(newest.app.clone())))
-                    .push(self.chevron(shown)),
-            )
-            .class(style::flat())
-            .padding([4, 8])
-            .width(Length::Fill)
-            .on_press(Message::NotificationGroup(newest.app.clone()));
+                    .push(self.chevron(shown))
+                    .into(),
+                [
+                    header_tip_button(
+                        "notification-disabled-symbolic",
+                        i18n::using("mute-app", std::slice::from_ref(&newest.app)),
+                        Some(Message::NotificationMute(newest.app.clone())),
+                    ),
+                    header_tip_button(
+                        "edit-clear-all-symbolic",
+                        T.dismiss_app,
+                        Some(Message::NotificationsDismissApp(newest.app.clone())),
+                    ),
+                ],
+                Message::NotificationGroup(newest.app.clone()),
+                [4, 0],
+                [0, 6, 0, 8],
+                [0, 8],
+            );
             let mut column = widget::Column::new().spacing(4).push(head).push(self.notification_row(newest, false));
             if shown > 0.0 {
                 let rest = group[1..].iter().fold(widget::Column::new().spacing(4), |c, n| c.push(self.notification_row(n, false)));
@@ -1182,7 +1253,7 @@ impl App {
     fn notification_row<'a>(&'a self, n: &'a Notification, alone: bool) -> Element<'a, Message> {
         let when = jiff::Timestamp::try_from(n.time)
             .ok()
-            .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()))
+            .map(|t| t.to_zoned_datetime(self.now.time_zone().clone()))
             .map(|z| if z.date() == self.now.date() { i18n::clock(z.time()) } else { i18n::short_date(z.date()) })
             .unwrap_or_default();
         // Laid out as in COSMIC's applet: its icon (if it has one), app and
@@ -1205,17 +1276,18 @@ impl App {
             .filter(|(key, label)| !n.restored && key != "default" && key != "inline-reply" && !label.is_empty())
             .take(3)
             .map(|(key, label)| {
-                button::text(label.as_str()).height(24).padding([0, 6]).on_press(Message::NotificationAction(n.key, key.clone())).into()
+                button::text(label.as_str()).class(style::card_button()).height(24).padding([0, 6]).on_press(Message::NotificationAction(n.key, key.clone())).into()
             })
             .collect();
-        if let Some(code) = notifications::otp_code(&n.summary, &n.body) {
-            let icon_name = flourish::copy_icon(self.copied.as_ref(), &code);
+        if let Some(code) = n.otp.as_deref() {
+            let icon_name = flourish::copy_icon(self.copied.as_ref(), code);
             actions.push(
                 button::text(format!("{} · {code}", T.copy_code))
-                    .leading_icon(icon::from_name(icon_name))
+                    .leading_icon(icons::named(icon_name))
+                    .class(style::card_button())
                     .height(24)
                     .padding([0, 6])
-                    .on_press(Message::CopyCode(code))
+                    .on_press(Message::CopyCode(code.to_string()))
                     .into(),
             );
         }
@@ -1223,17 +1295,23 @@ impl App {
             info = info.push(widget::flex_row(actions).row_spacing(4).column_spacing(4));
         }
         let mut buttons = widget::Row::new()
+            .spacing(2)
             .align_y(Alignment::Center)
             .push(small_button("alarm-symbolic", T.snooze_hour.to_string(), Message::NotificationSnooze(n.key)));
         if alone && !n.app.is_empty() {
             buttons = buttons.push(small_button("notification-disabled-symbolic", i18n::using("mute-app", &[n.app.clone()]), Message::NotificationMute(n.app.clone())));
         }
-        buttons = buttons.push(button::icon(icon::from_name("window-close-symbolic")).padding(2).on_press(Message::NotificationDismiss(n.key)));
-        let card = button::custom(widget::Column::new().spacing(2).push(head.push(buttons)).push(info))
-        .class(style::flat())
-        .padding(8)
-        .width(Length::Fill)
-        .on_press(Message::NotificationOpen(n.key));
+        buttons = buttons.push(button::icon(icon::from_name("window-close-symbolic")).class(style::card_button()).padding(5).on_press(Message::NotificationDismiss(n.key)));
+        let row_bg = button::custom(widget::space().width(Length::Fill).height(Length::Fill))
+            .class(style::flat())
+            .padding(0)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press(Message::NotificationOpen(n.key));
+        let content = container(widget::Column::new().spacing(2).push(head.push(buttons)).push(info))
+            .padding(8)
+            .width(Length::Fill);
+        let card = iced::widget::Stack::new().push(content).push_under(row_bg).width(Length::Fill);
         // Just come: unfolding into the list.
         let shown = match self.notified {
             Some((key, at)) if key == n.key && self.prefs.animate => sky::ease(at.elapsed().as_secs_f32(), 0.35),
@@ -1277,7 +1355,7 @@ impl App {
             widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
-                .push(button::icon(icon::from_name(icon)).padding(6).on_press(mute))
+                .push(button::icon(icon::from_name(icon)).class(style::card_button()).padding(6).on_press(mute))
                 .push(wheeled(widget::slider(0.0..=1.0, value, set).step(0.01_f32).on_release(Message::Released).into(), value, 0.0, 0.05, set))
                 .push(percent(value))
         };
@@ -1431,17 +1509,28 @@ impl App {
     /// An action that (if `ask`) asks first: its button, then "Sure?" and a
     /// way back.
     pub(super) fn guarded(&self, key: String, icon_name: &'static str, tip: &'static str, message: Option<Message>, ask: bool) -> Element<'_, Message> {
+        self.guarded_button(key, icon_name, tip, message, ask, false)
+    }
+
+    fn guarded_button(&self, key: String, icon_name: &'static str, tip: &'static str, message: Option<Message>, ask: bool, in_header: bool) -> Element<'_, Message> {
+        let make_tip = |msg| {
+            if in_header {
+                header_tip_button(icon_name, tip, msg)
+            } else {
+                tip_button(icon_name, tip, msg)
+            }
+        };
         if !ask {
-            return tip_button(icon_name, tip, message);
+            return make_tip(message);
         }
         match message {
             Some(message) if self.confirming.as_deref() == Some(key.as_str()) => widget::Row::new()
                 .spacing(2)
                 .align_y(Alignment::Center)
                 .push(button::destructive(T.sure).on_press(message))
-                .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::Confirm(None)))
+                .push(button::icon(icon::from_name("window-close-symbolic")).class(style::card_button()).padding(4).on_press(Message::Confirm(None)))
                 .into(),
-            message => tip_button(icon_name, tip, message.map(|_| Message::Confirm(Some(key)))),
+            message => make_tip(message.map(|_| Message::Confirm(Some(key)))),
         }
     }
 
@@ -1533,6 +1622,7 @@ impl App {
                     } else {
                         widget::tooltip(
                             button::icon(icon::from_name("web-browser-symbolic"))
+                                .class(style::card_button())
                                 .padding(4)
                                 .on_press(Message::OpenUrl(format!("http://localhost:{}", p.port))),
                             text::caption(T.open_port),
@@ -1635,7 +1725,7 @@ impl App {
                                 .width(Length::Fill)
                                 .clip(true),
                         )
-                        .push_maybe(n.dismissable.then(|| button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::PhoneDismiss(n.path.clone())))),
+                        .push_maybe(n.dismissable.then(|| button::icon(icon::from_name("window-close-symbolic")).class(style::card_button()).padding(4).on_press(Message::PhoneDismiss(n.path.clone())))),
                 );
             }
         }
@@ -1660,7 +1750,7 @@ impl App {
                     widget::Row::new()
                         .align_y(Alignment::Center)
                         .push(widget::space().width(Length::Fill))
-                        .push(button::text(T.add_accounts).on_press(Message::Spawn("gnome-online-accounts-gtk", &[]))),
+                        .push(button::text(T.add_accounts).class(style::card_button()).on_press(Message::Spawn("gnome-online-accounts-gtk", &[]))),
                 )
                 .into();
         }
@@ -1703,21 +1793,20 @@ impl App {
             .placeholder(T.note_placeholder)
             .height(Length::Fixed(120.0))
             .on_action(Message::Note);
-        let text = self.note.text();
-        let items = crate::checklist::items(&text);
-        if items.is_empty() {
+        if self.note_checklist.is_empty() {
             return head.push(editor).into();
         }
-        let (done_count, total_count) = crate::checklist::counts(&text);
+        let (done_count, total_count) = self.note_counts;
         let mut summary = widget::Row::new()
             .spacing(8)
             .align_y(Alignment::Center)
             .push(text::caption(format!("{done_count}/{total_count}")).width(Length::Fill));
         if done_count > 0 {
-            summary = summary.push(button::text(T.clear_done).on_press(Message::NoteClearDone));
+            summary = summary.push(button::text(T.clear_done).class(style::card_button()).on_press(Message::NoteClearDone));
         }
-        items.into_iter().fold(head.push(editor).push(summary), |column, (line, done, what)| {
-            let label = iced::widget::rich_text([iced::widget::span::<(), _>(what.to_string()).strikethrough(done)]).size(14);
+        self.note_checklist.iter().fold(head.push(editor).push(summary), |column, (line, done, what)| {
+            let (line, done) = (*line, *done);
+            let label = iced::widget::rich_text([iced::widget::span::<(), _>(what.as_str()).strikethrough(done)]).size(14);
             // Done ones fade back, struck through.
             let label = if done {
                 label.class(theme::Text::Custom(|theme| iced::widget::text::Style {
@@ -1922,25 +2011,20 @@ impl App {
             let none = container(text::caption(T.tailscale_unavailable)).padding([0, 12, 12, 12]);
             return widget::Column::new().push(container(head_row).padding(12)).push(none).into();
         };
-        let toggle = button::custom(
+        let switch: Element<'_, Message> = widget::toggler(status.connected)
+            .on_toggle_maybe((!self.tailscale_busy).then_some(Message::TailscaleToggle))
+            .into();
+        let head = self.collapsible_head(
             widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .push(icon::from_name("network-vpn-symbolic").size(18))
                 .push(container(text::heading("Tailscale").wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
-                .push(self.chevron(shown)),
-        )
-        .class(style::flat())
-        .padding(12)
-        .width(Length::Fill)
-        .on_press(Message::TailscalePeersToggle);
-        let switch = widget::toggler(status.connected).on_toggle_maybe((!self.tailscale_busy).then_some(Message::TailscaleToggle));
-        let head = widget::Row::new()
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .push(toggle)
-            .push(refresh)
-            .push(container(switch).padding([0, 10, 0, 2]));
+                .push(self.chevron(shown))
+                .into(),
+            [refresh, container(switch).padding([0, 2, 0, 0]).into()],
+            Message::TailscalePeersToggle,
+        );
         // What there is to tell, folded or not: a login waiting, what went wrong.
         let login = status.auth_url.as_ref().map(|url| button::suggested(T.tailscale_login).on_press(Message::OpenUrl(url.clone())));
         let told = widget::Column::new().spacing(4).padding([0, 12]).push_maybe(login).push_maybe(self.tailscale_error.as_deref().map(error_text));
@@ -1985,25 +2069,19 @@ impl App {
         let shown = self.openness("clipboard", self.clipboard_open || !self.clipboard_query.trim().is_empty());
         let count = self.clipboard_history.len();
         let clear = (self.clipboard_history.iter().any(|e| !e.pinned))
-            .then(|| self.guarded("clipboard".into(), "edit-clear-all-symbolic", T.clipboard_clear, Some(Message::ClipboardClear), true));
-        let toggle = button::custom(
+            .then(|| self.guarded_button("clipboard".into(), "edit-clear-all-symbolic", T.clipboard_clear, Some(Message::ClipboardClear), true, true));
+        let head = self.collapsible_head(
             widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
                 .push(icon::from_name("edit-paste-symbolic").size(18))
                 .push(text::heading(T.section_clipboard))
                 .push(text::caption(if count > 0 { count.to_string() } else { String::new() }).width(Length::Fill))
-                .push(self.chevron(shown)),
-        )
-        .class(style::flat())
-        .padding(12)
-        .width(Length::Fill)
-        .on_press(Message::ClipboardToggle);
-        let head = widget::Row::new()
-            .spacing(2)
-            .align_y(Alignment::Center)
-            .push(toggle)
-            .push_maybe(clear.map(|btn| container(btn).padding([0, 6, 0, 0])));
+                .push(self.chevron(shown))
+                .into(),
+            clear,
+            Message::ClipboardToggle,
+        );
         let show_search = count > 0 || self.clipboard_open || !self.clipboard_query.is_empty();
         let search = show_search.then(|| container(widget::text_input(T.clipboard_search, &self.clipboard_query).on_input(Message::ClipboardQuery)).padding([0, 12, 12, 12]));
         if shown <= 0.0 {
@@ -2146,7 +2224,8 @@ impl App {
     pub(super) fn recent_files_view(&self, slots: usize) -> Element<'_, Message> {
         let count = self.recent_files.len();
         let shown = self.openness("recent_files", self.prefs.recent_files_open);
-        let toggle = button::custom(
+        let refresh = self.refresh_button("recent_files", self.recent_files_scanning, Message::RecentFilesRefresh);
+        let head = self.collapsible_head(
             widget::Row::new()
                 .spacing(8)
                 .align_y(Alignment::Center)
@@ -2157,20 +2236,13 @@ impl App {
                         .clip(true),
                 )
                 .push_maybe((count > 0).then(|| text::caption(count.to_string())))
-                .push(self.chevron(shown)),
-        )
-        .class(style::flat())
-        .padding(12)
-        .width(Length::Fill)
-        .on_press(Message::RecentFilesToggle);
-        let refresh = self.refresh_button("recent_files", self.recent_files_scanning, Message::RecentFilesRefresh);
-        let head = widget::Row::new()
-            .spacing(2)
-            .align_y(Alignment::Center)
-            .push(toggle)
-            .push(container(refresh).padding([0, 6, 0, 0]));
+                .push(self.chevron(shown))
+                .into(),
+            [refresh],
+            Message::RecentFilesToggle,
+        );
         if shown <= 0.0 {
-            return head.into();
+            return head;
         }
         let is_grid = self.prefs.recent_files.view == crate::recent_files::RecentFilesView::Grid;
         let per_row = slots.clamp(1, 5);
@@ -2197,8 +2269,9 @@ impl App {
                     for item in group {
                         let thumb: Element<'_, Message> = match self
                             .recent_file_thumbs
-                            .get(&(item.path.clone(), item.timestamp))
-                            .and_then(Option::as_ref)
+                            .get(item.path.as_str())
+                            .filter(|(ts, _)| *ts == item.timestamp)
+                            .and_then(|(_, handle)| handle.as_ref())
                         {
                             Some(handle) => iced::widget::image(handle.clone())
                                 .width(Length::Fill)
@@ -2333,15 +2406,16 @@ impl App {
         for group in self.open_windows.chunks(per_row) {
             let mut row = widget::Row::new().spacing(8).width(Length::Fill);
             for win in group {
-                let app_icon = crate::apps::icon_for_app_id(&self.installed_apps, &win.app_id).unwrap_or("application-x-executable-symbolic");
+                let app_icon = self.app_icon_for(&win.app_id).unwrap_or("application-x-executable-symbolic");
+                let icon_handle = icons::app_icon(app_icon);
                 let thumb: Element<'_, Message> = match self.window_thumbs.get(&win.id) {
                     Some(handle) => iced::widget::image(handle.clone()).width(Length::Fill).height(Length::Fixed(92.0)).content_fit(iced::ContentFit::Contain).into(),
-                    None => container(icon::from_name(app_icon).size(32)).center_x(Length::Fill).center_y(Length::Fixed(92.0)).into(),
+                    None => container(icon::icon(icon_handle.clone()).size(32)).center_x(Length::Fill).center_y(Length::Fixed(92.0)).into(),
                 };
                 let name = widget::Row::new()
                     .spacing(6)
                     .align_y(Alignment::Center)
-                    .push(icon::from_name(app_icon).size(14))
+                    .push(icon::icon(icon_handle).size(14))
                     .push(container(text::caption(crate::clipboard::one_line(&win.title, 48)).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true));
                 let framed = container(thumb).width(Length::Fill).clip(true).class(style::thumb_frame());
                 let tile = button::custom(widget::Column::new().spacing(6).push(framed).push(name))
@@ -2369,7 +2443,7 @@ impl App {
             .spacing(8);
         let here = self.now.offset().seconds();
         for zone in &self.prefs.clocks {
-            let Ok(tz) = jiff::tz::TimeZone::get(zone) else { continue };
+            let Some(tz) = cached_timezone(zone) else { continue };
             let there = self.now.with_time_zone(tz);
             let city = zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
             let apart = there.offset().seconds() - here;
@@ -2400,6 +2474,7 @@ impl App {
             .into_iter()
             .map(|minutes| {
                 button::text(format!("{minutes} min"))
+                    .class(style::card_button())
                     .on_press(Message::StartTimer(Duration::from_secs(minutes * 60), String::new()))
                     .into()
             })
@@ -2416,7 +2491,7 @@ impl App {
                     .on_submit_maybe(start.clone().map(|m| move |_| m.clone()))
                     .width(Length::Fill),
             )
-            .push(button::icon(icon::from_name("media-playback-start-symbolic")).padding(6).on_press_maybe(start));
+            .push(button::icon(icon::from_name("media-playback-start-symbolic")).class(style::card_button()).padding(6).on_press_maybe(start));
         column = column.push(presets).push(custom);
         let now = Instant::now();
         for (ends, length, name) in &self.timers {
@@ -2432,7 +2507,7 @@ impl App {
                             .clip(true)
                     }))
                     .push(widget::determinate_linear(1.0 - left.as_secs_f32() / length.as_secs_f32().max(1.0)).width(Length::Fill))
-                    .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::StopTimer(*ends))),
+                    .push(button::icon(icon::from_name("window-close-symbolic")).class(style::card_button()).padding(4).on_press(Message::StopTimer(*ends))),
             );
         }
         column = column.push(widget::divider::horizontal::light());
@@ -2449,7 +2524,7 @@ impl App {
                         .on_submit_maybe(add.clone().map(|m| move |_| m.clone()))
                         .width(Length::Fill),
                 )
-                .push(button::icon(icon::from_name("list-add-symbolic")).padding(6).on_press_maybe(add)),
+                .push(button::icon(icon::from_name("list-add-symbolic")).class(style::card_button()).padding(6).on_press_maybe(add)),
         );
         for a in &self.alarms {
             let (repeat_label, repeat_on) = if a.weekdays {
@@ -2465,7 +2540,7 @@ impl App {
                     .push(text::body(i18n::clock(a.time())))
                     .push(container(text::body(a.name.clone()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
                     .push(choice(repeat_label, repeat_on, Message::AlarmRepeat(a.id)))
-                    .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::RemoveAlarm(a.id))),
+                    .push(button::icon(icon::from_name("window-close-symbolic")).class(style::card_button()).padding(4).on_press(Message::RemoveAlarm(a.id))),
             );
         }
         column.into()
@@ -2518,7 +2593,7 @@ impl App {
                         widget::Row::new()
                             .spacing(8)
                             .align_y(Alignment::Center)
-                            .push(button::icon(icon::from_name(mute)).padding(4).on_press(Message::StreamMute(index)))
+                            .push(button::icon(icon::from_name(mute)).class(style::card_button()).padding(4).on_press(Message::StreamMute(index)))
                             .push(wheeled(
                                 widget::slider(0.0..=1.0, level, move |v| Message::StreamVolume(index, v))
                                     .step(0.01_f32)
@@ -2550,7 +2625,7 @@ impl App {
                 widget::Row::new()
                     .align_y(Alignment::Center)
                     .push(widget::space().width(Length::Fill))
-                    .push(button::text(T.card_settings).on_press(Message::OpenSettings(Some("usage")))),
+                    .push(button::text(T.card_settings).class(style::card_button()).on_press(Message::OpenSettings(Some("usage")))),
             );
         }
         let (grow, now) = (self.intro(), jiff::Timestamp::now());
@@ -2621,7 +2696,16 @@ impl App {
                 widget::Row::new()
                     .spacing(8)
                     .align_y(Alignment::Center)
-                    .push(iced::widget::canvas(sky::Kept(sky::Meter { fill, level: used, pace, t: self.moving() })).width(Length::Fill).height(Length::Fixed(sky::Meter::HEIGHT)))
+                    .push(
+                        iced::widget::canvas(sky::Kept(sky::Meter {
+                            fill,
+                            level: used,
+                            pace,
+                            t: self.moving().filter(|t| (0.6..1.7).contains(t)),
+                        }))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(sky::Meter::HEIGHT)),
+                    )
                     .push(container(share).align_right(Length::Fixed(40.0))),
             )
             .into()
@@ -2736,7 +2820,7 @@ fn card_settings_cta(section: Section) -> Element<'static, Message> {
     widget::Row::new()
         .align_y(Alignment::Center)
         .push(widget::space().width(Length::Fill))
-        .push(button::text(T.card_settings).on_press(Message::OpenCardSettings(Some(section))))
+        .push(button::text(T.card_settings).class(style::card_button()).on_press(Message::OpenCardSettings(Some(section))))
         .into()
 }
 
@@ -2760,8 +2844,24 @@ fn flat_row<'a>(lead: Option<Element<'a, Message>>, title: String, caption: Opti
 }
 
 pub(super) fn tip_button(icon_name: &'static str, tip: &'static str, message: Option<Message>) -> Element<'static, Message> {
-    widget::tooltip(button::icon(icon::from_name(icon_name)).padding(4).on_press_maybe(message), text::caption(tip), widget::tooltip::Position::Left)
-        .into()
+    widget::tooltip(
+        button::icon(icon::from_name(icon_name)).class(style::card_button()).padding(4).on_press_maybe(message),
+        text::caption(tip),
+        widget::tooltip::Position::Left,
+    )
+    .into()
+}
+
+fn header_tip_button(icon_name: &'static str, tip: impl Into<String>, message: Option<Message>) -> Element<'static, Message> {
+    widget::tooltip(
+        button::icon(icon::from_name(icon_name))
+            .class(style::card_button())
+            .padding(6)
+            .on_press_maybe(message),
+        text::caption(tip.into()),
+        widget::tooltip::Position::Left,
+    )
+    .into()
 }
 
 /// The icon, name and action that start or (running) stop something.
@@ -2895,6 +2995,22 @@ fn equalizer(t: f32) -> Element<'static, Message> {
         .into()
 }
 
+fn cached_timezone(zone: &str) -> Option<jiff::tz::TimeZone> {
+    use std::{collections::HashMap, sync::{LazyLock, Mutex}};
+    static ZONES: LazyLock<Mutex<HashMap<String, Option<jiff::tz::TimeZone>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut map = ZONES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(cached) = map.get(zone) {
+        return cached.clone();
+    }
+    if map.len() >= 128 {
+        map.clear();
+    }
+    let resolved = jiff::tz::TimeZone::get(zone).ok();
+    map.insert(zone.to_string(), resolved.clone());
+    resolved
+}
+
 /// A notification's icon: its app's, or the file it came with. None
 /// without: COSMIC shows no stand-in.
 fn notification_icon(n: &Notification, size: u16) -> Option<Element<'_, Message>> {
@@ -2903,13 +3019,18 @@ fn notification_icon(n: &Notification, size: u16) -> Option<Element<'_, Message>
     } else if n.icon.is_empty() {
         return None;
     } else {
-        icon::from_name(n.icon.as_str()).size(size).into()
+        icon::icon(icons::app_icon(n.icon.as_str())).size(size).into()
     })
 }
 
 /// A small icon button on a row, its name on hover.
 fn small_button(icon_name: &'static str, tip: String, message: Message) -> Element<'static, Message> {
-    widget::tooltip(button::icon(icon::from_name(icon_name)).padding(2).on_press(message), text::caption(tip), widget::tooltip::Position::Top).into()
+    widget::tooltip(
+        button::icon(icon::from_name(icon_name)).class(style::card_button()).padding(5).on_press(message),
+        text::caption(tip),
+        widget::tooltip::Position::Top,
+    )
+    .into()
 }
 
 /// A card's inside as far open as `shown`, 0 to 1: cut off below that much

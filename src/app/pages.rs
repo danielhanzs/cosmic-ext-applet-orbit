@@ -9,7 +9,7 @@ impl App {
         let mut row = widget::Row::new()
             .spacing(8)
             .align_y(Alignment::Center)
-            .push(button::icon(icon::from_name("go-previous-symbolic")).padding(8).on_press(Message::Page(Page::Main)))
+            .push(button::icon(icon::from_name("go-previous-symbolic")).class(style::card_button()).padding(8).on_press(Message::Page(Page::Main)))
             .push(text::title4(title.to_string()).width(Length::Fill));
         if let Some((on, message)) = toggle {
             row = row.push(widget::toggler(on).on_toggle(message));
@@ -272,7 +272,7 @@ impl App {
                                 .spacing(8)
                                 .align_y(Alignment::Center)
                                 .push(text::caption(format!("{} → {from}", T.mirror)).width(Length::Fill))
-                                .push(button::text(T.stop_mirroring).on_press(Message::DisplayOn(name.clone(), true))),
+                                .push(button::text(T.stop_mirroring).class(style::card_button()).on_press(Message::DisplayOn(name.clone(), true))),
                         );
                     } else if d.enabled {
                         let scales = [1.0f32, 1.25, 1.5, 2.0].into_iter().fold(widget::Row::new().spacing(2), |row, s| {
@@ -282,7 +282,7 @@ impl App {
                         let others: Vec<&displays::Display> = self.displays.iter().filter(|o| o.enabled && o.name != d.name).collect();
                         if !others.is_empty() {
                             let mirror = others.into_iter().fold(widget::Row::new().spacing(2), |row, o| {
-                                row.push(button::text(o.name.clone()).on_press(Message::Mirror(name.clone(), o.name.clone())))
+                                row.push(button::text(o.name.clone()).class(style::card_button()).on_press(Message::Mirror(name.clone(), o.name.clone())))
                             });
                             block = block.push(text::caption(T.mirror)).push(mirror);
                         }
@@ -314,7 +314,10 @@ impl App {
                                 .on_press(Message::OpenPath(drive.mount.clone())),
                             )
                             .push(widget::tooltip(
-                                button::icon(icon::from_name("media-eject-symbolic")).padding(6).on_press_maybe((!self.ejecting).then(|| Message::Eject(drive.clone()))),
+                                button::icon(icon::from_name("media-eject-symbolic"))
+                                    .class(style::card_button())
+                                    .padding(6)
+                                    .on_press_maybe((!self.ejecting).then(|| Message::Eject(drive.clone()))),
                                 text::caption(T.eject),
                                 widget::tooltip::Position::Left,
                             )),
@@ -337,7 +340,10 @@ impl App {
                                 .align_y(Alignment::Center)
                                 .push(widget::Column::new().push(text::caption(label)).push(text::body(value.clone())).width(Length::Fill))
                                 .push(widget::tooltip(
-                                    button::icon(icon::from_name(flourish::copy_icon(self.copied.as_ref(), &value))).padding(6).on_press(Message::Copy(value)),
+                                    button::icon(icon::from_name(flourish::copy_icon(self.copied.as_ref(), &value)))
+                                        .class(style::card_button())
+                                        .padding(6)
+                                        .on_press(Message::Copy(value)),
                                     text::caption(T.copy),
                                     widget::tooltip::Position::Left,
                                 )),

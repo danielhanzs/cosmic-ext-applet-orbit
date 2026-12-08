@@ -89,67 +89,72 @@ pub async fn read() -> Audio {
         run("pactl", &["get-default-source"]),
         run("pactl", &["-f", "json", "list", "sink-inputs"]),
     );
-    let (volume, muted) = sink.as_deref().and_then(parse_volume).unwrap_or((0.0, true));
-    let (mic_volume, mic_muted) = source.as_deref().and_then(parse_volume).unwrap_or((0.0, true));
-    let default = default.unwrap_or_default();
-    let json = |text: Option<String>| -> Vec<serde_json::Value> {
-        text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
-    };
-    let outputs_list = json(sinks)
-        .iter()
-        .filter_map(|sink| {
-            let name = sink["name"].as_str()?.to_string();
-            Some(Output {
-                default: name == default.trim(),
-                description: label(sink, &name),
-                headphones: headphones(sink),
-                name,
+    // Parse PipeWire/PulseAudio JSON off SingleThreadExecutor so bursts never hitch UI frames.
+    tokio::task::spawn_blocking(move || {
+        let (volume, muted) = sink.as_deref().and_then(parse_volume).unwrap_or((0.0, true));
+        let (mic_volume, mic_muted) = source.as_deref().and_then(parse_volume).unwrap_or((0.0, true));
+        let default = default.unwrap_or_default();
+        let json = |text: Option<String>| -> Vec<serde_json::Value> {
+            text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        };
+        let outputs_list = json(sinks)
+            .iter()
+            .filter_map(|sink| {
+                let name = sink["name"].as_str()?.to_string();
+                Some(Output {
+                    default: name == default.trim(),
+                    description: label(sink, &name),
+                    headphones: headphones(sink),
+                    name,
+                })
             })
-        })
-        .collect();
-    let mut recording: Vec<String> = json(outputs)
-        .iter()
-        .filter(|o| o["properties"]["stream.monitor"].as_str() != Some("true"))
-        .filter_map(|o| o["properties"]["application.name"].as_str().map(str::to_string))
-        .collect();
-    recording.sort();
-    recording.dedup();
-    let default_source = default_source.unwrap_or_default();
-    let inputs = json(sources)
-        .iter()
-        .filter(|s| s["properties"]["device.class"].as_str() != Some("monitor"))
-        .filter_map(|s| {
-            let name = s["name"].as_str()?.to_string();
-            Some(Output {
-                default: name == default_source.trim(),
-                description: label(s, &name),
-                headphones: false,
-                name,
+            .collect();
+        let mut recording: Vec<String> = json(outputs)
+            .iter()
+            .filter(|o| o["properties"]["stream.monitor"].as_str() != Some("true"))
+            .filter_map(|o| o["properties"]["application.name"].as_str().map(str::to_string))
+            .collect();
+        recording.sort();
+        recording.dedup();
+        let default_source = default_source.unwrap_or_default();
+        let inputs = json(sources)
+            .iter()
+            .filter(|s| s["properties"]["device.class"].as_str() != Some("monitor"))
+            .filter_map(|s| {
+                let name = s["name"].as_str()?.to_string();
+                Some(Output {
+                    default: name == default_source.trim(),
+                    description: label(s, &name),
+                    headphones: false,
+                    name,
+                })
             })
-        })
-        .collect();
-    let streams = json(sink_inputs)
-        .iter()
-        .filter_map(|s| {
-            let props = &s["properties"];
-            let app = props["application.name"].as_str().or(props["media.name"].as_str())?.to_string();
-            // The loudest channel, as a 0..1 level.
-            let volume = s["volume"]
-                .as_object()?
-                .values()
-                .filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').parse::<f32>().ok())
-                .fold(0.0, f32::max)
-                / 100.0;
-            Some(Stream {
-                index: s["index"].as_u64()? as u32,
-                icon: props["application.icon_name"].as_str().unwrap_or("audio-x-generic").to_string(),
-                app,
-                volume,
-                muted: s["mute"].as_bool().unwrap_or(false),
+            .collect();
+        let streams = json(sink_inputs)
+            .iter()
+            .filter_map(|s| {
+                let props = &s["properties"];
+                let app = props["application.name"].as_str().or(props["media.name"].as_str())?.to_string();
+                // The loudest channel, as a 0..1 level.
+                let volume = s["volume"]
+                    .as_object()?
+                    .values()
+                    .filter_map(|c| c["value_percent"].as_str()?.trim_end_matches('%').parse::<f32>().ok())
+                    .fold(0.0, f32::max)
+                    / 100.0;
+                Some(Stream {
+                    index: s["index"].as_u64()? as u32,
+                    icon: props["application.icon_name"].as_str().unwrap_or("audio-x-generic").to_string(),
+                    app,
+                    volume,
+                    muted: s["mute"].as_bool().unwrap_or(false),
+                })
             })
-        })
-        .collect();
-    Audio { volume, muted, mic_muted, mic_volume, outputs: outputs_list, inputs, streams, recording }
+            .collect();
+        Audio { volume, muted, mic_muted, mic_volume, outputs: outputs_list, inputs, streams, recording }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 pub async fn set_stream_volume(index: u32, level: f32) {
@@ -162,7 +167,9 @@ pub async fn toggle_stream_mute(index: u32) {
 }
 
 pub async fn set_input(name: String) {
-    _ = run("pactl", &["set-default-source", &name]).await;
+    if !name.is_empty() && !name.starts_with('-') {
+        _ = run("pactl", &["set-default-source", "--", &name]).await;
+    }
 }
 
 pub async fn set_volume(level: f32) {
@@ -179,7 +186,9 @@ pub async fn toggle_mute(mic: bool) {
 }
 
 pub async fn set_output(name: String) {
-    _ = run("pactl", &["set-default-sink", &name]).await;
+    if !name.is_empty() && !name.starts_with('-') {
+        _ = run("pactl", &["set-default-sink", "--", &name]).await;
+    }
 }
 
 /// A Bluetooth headset's sound: high quality one way (music), or the
@@ -269,7 +278,9 @@ pub async fn bt_cards() -> Vec<BtCard> {
 }
 
 pub async fn set_card_profile(card: String, profile: String) {
-    _ = crate::host::output("pactl", &["set-card-profile", &card, &profile], 5).await;
+    if !card.is_empty() && !card.starts_with('-') && !profile.is_empty() && !profile.starts_with('-') {
+        _ = crate::host::output("pactl", &["set-card-profile", "--", &card, &profile], 5).await;
+    }
 }
 
 /// Fires on any change pactl reports.
@@ -407,6 +418,15 @@ async fn host_camera_holders() -> Vec<String> {
 
 /// Names of this user's processes holding a /dev/video* open.
 fn camera_holders() -> Vec<String> {
+    // Skip walking /proc/<pid>/fd entirely when no video device exists.
+    let has_video = std::fs::read_dir("/dev").is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("video")))
+    });
+    if !has_video {
+        return Vec::new();
+    }
     let Ok(procs) = std::fs::read_dir("/proc") else { return Vec::new() };
     procs
         .flatten()
@@ -427,22 +447,26 @@ fn camera_holders() -> Vec<String> {
 /// Streams linked, and running, from a camera node.
 async fn pipewire_camera_users() -> Vec<String> {
     let Some(dump) = run("pw-dump", &[]).await else { return Vec::new() };
-    let objects: Vec<serde_json::Value> = serde_json::from_str(&dump).unwrap_or_default();
-    let props = |o: &serde_json::Value| o["info"]["props"].clone();
-    let cameras: Vec<u64> = objects
-        .iter()
-        .filter(|o| props(o)["media.class"] == "Video/Source")
-        .filter_map(|o| o["id"].as_u64())
-        .collect();
-    objects
-        .iter()
-        .filter(|o| o["type"] == "PipeWire:Interface:Link" && o["info"]["state"] == "active")
-        .filter(|o| o["info"]["output-node-id"].as_u64().is_some_and(|id| cameras.contains(&id)))
-        .filter_map(|link| {
-            let input = link["info"]["input-node-id"].as_u64()?;
-            let node = objects.iter().find(|o| o["id"].as_u64() == Some(input))?;
-            let p = props(node);
-            p["application.name"].as_str().or(p["node.name"].as_str()).map(str::to_string)
-        })
-        .collect()
+    // pw-dump can be several megabytes: parse off the UI SingleThreadExecutor.
+    tokio::task::spawn_blocking(move || {
+        let objects: Vec<serde_json::Value> = serde_json::from_str(&dump).unwrap_or_default();
+        let cameras: Vec<u64> = objects
+            .iter()
+            .filter(|o| o["info"]["props"]["media.class"] == "Video/Source")
+            .filter_map(|o| o["id"].as_u64())
+            .collect();
+        objects
+            .iter()
+            .filter(|o| o["type"] == "PipeWire:Interface:Link" && o["info"]["state"] == "active")
+            .filter(|o| o["info"]["output-node-id"].as_u64().is_some_and(|id| cameras.contains(&id)))
+            .filter_map(|link| {
+                let input = link["info"]["input-node-id"].as_u64()?;
+                let node = objects.iter().find(|o| o["id"].as_u64() == Some(input))?;
+                let p = &node["info"]["props"];
+                p["application.name"].as_str().or(p["node.name"].as_str()).map(str::to_string)
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }

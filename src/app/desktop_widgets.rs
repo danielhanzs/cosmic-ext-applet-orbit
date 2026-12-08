@@ -851,9 +851,11 @@ impl App {
     }
 
     pub(super) fn refresh_output_insets(&mut self) {
-        self.panel_insets = widgets::read_panel_insets(&self.core.applet.output_name);
+        let panels = cosmic::applet::cosmic_panel_config::CosmicPanelContainerConfig::load()
+            .unwrap_or_else(|(_, partial)| partial);
+        self.panel_insets = widgets::panel_insets_from(&panels, &self.core.applet.output_name);
         for entry in &mut self.desktop_outputs {
-            entry.insets = widgets::read_panel_insets(&entry.name);
+            entry.insets = widgets::panel_insets_from(&panels, &entry.name);
         }
     }
 

@@ -140,7 +140,7 @@ pub async fn ocr_screen() -> Result<Option<String>, String> {
         .ok_or_else(|| "no screenshot uri".to_string())?;
     let path = url::Url::parse(&uri)
         .ok()
-        .and_then(|u| u.to_file_path().ok())
+        .and_then(|u| (u.scheme() == "file").then(|| u.to_file_path().ok()).flatten())
         .ok_or_else(|| format!("invalid uri: {uri}"))?;
     let path_str = path.to_string_lossy().into_owned();
     let mut args = vec![path_str.as_str(), "stdout", "--psm", "6"];
@@ -149,9 +149,42 @@ pub async fn ocr_screen() -> Result<Option<String>, String> {
         args.extend(["-l", languages]);
     }
     let text = crate::host::output("tesseract", &args, 30).await;
-    // The picture was taken for its text only.
-    _ = tokio::fs::remove_file(&path).await;
+    // The picture was taken for its text only: remove only if it is a regular
+    // non-symlink PNG/image in a temp/cache/pictures/screenshots folder.
+    if is_safe_screenshot_cleanup(&path) {
+        _ = tokio::fs::remove_file(&path).await;
+    }
     Ok(Some(text?.trim().to_string()))
+}
+
+fn is_safe_screenshot_cleanup(path: &std::path::Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    if !matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg" | "webp" | "bmp")) {
+        return false;
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    let Ok(canon) = std::fs::canonicalize(path) else { return false };
+    let allowed_roots: Vec<std::path::PathBuf> = [
+        Some(std::env::temp_dir()),
+        std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from),
+        std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from),
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")),
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Pictures")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|p| std::fs::canonicalize(p).ok())
+    .collect();
+    allowed_roots.iter().any(|root| canon.starts_with(root))
 }
 
 /// The languages `tesseract` has data for, as it takes them ("eng+hun"):

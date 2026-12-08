@@ -3258,10 +3258,23 @@ impl Application for Settings {
             Message::Export => {
                 let text = crate::config::export(&saved(), &crate::config::load_custom(), &crate::config::load_scripts());
                 let write = async move {
+                    use std::os::unix::fs::PermissionsExt;
+                    use tokio::io::AsyncWriteExt;
                     let Some(path) = pick_file(true).await? else { return Ok(None) };
                     // With every command of the user's in it: theirs alone to read.
-                    tokio::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).await.map_err(|err| err.to_string())?;
-                    tokio::fs::write(&path, text).await.map_err(|err| err.to_string())?;
+                    let mut file = tokio::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .mode(0o600)
+                        .open(&path)
+                        .await
+                        .map_err(|err| err.to_string())?;
+                    file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                        .await
+                        .map_err(|err| err.to_string())?;
+                    file.write_all(text.as_bytes()).await.map_err(|err| err.to_string())?;
+                    file.flush().await.map_err(|err| err.to_string())?;
                     Ok(Some(file_shown(&path)))
                 };
                 return Task::perform(write, |written| cosmic::Action::App(Message::Exported(written)));
@@ -3269,9 +3282,24 @@ impl Application for Settings {
             Message::Exported(written) => self.transfer = written.transpose(),
             Message::Import => {
                 let read = async {
+                    use tokio::io::AsyncReadExt;
+                    const MAX_IMPORT_BYTES: u64 = 2 * 1024 * 1024;
                     let Some(path) = pick_file(false).await? else { return Ok(None) };
+                    let file = tokio::fs::File::open(&path).await.map_err(|_| T.import_failed.to_string())?;
+                    let meta = file.metadata().await.map_err(|_| T.import_failed.to_string())?;
+                    if !meta.is_file() || meta.len() > MAX_IMPORT_BYTES {
+                        return Err(T.import_failed.to_string());
+                    }
+                    let mut bytes = Vec::new();
+                    file.take(MAX_IMPORT_BYTES + 1)
+                        .read_to_end(&mut bytes)
+                        .await
+                        .map_err(|_| T.import_failed.to_string())?;
+                    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+                        return Err(T.import_failed.to_string());
+                    }
                     // Not text at all: no settings of Orbit's either.
-                    let text = tokio::fs::read_to_string(&path).await.map_err(|_| T.import_failed.to_string())?;
+                    let text = String::from_utf8(bytes).map_err(|_| T.import_failed.to_string())?;
                     Ok(Some((file_shown(&path), text)))
                 };
                 return Task::perform(read, |read| cosmic::Action::App(Message::Imported(read)));
@@ -3525,7 +3553,9 @@ impl Application for Settings {
                     }
                 });
             }
-            Message::OpenUrl(url) => crate::host::spawn("xdg-open", &[url.as_str()]),
+            Message::OpenUrl(url) => {
+                crate::host::open_url(&url);
+            }
             Message::GripAt(at) => self.grip_at = at,
             Message::DragStart(card, width) => {
                 // Held where the grip was pressed: the grip is at the card's

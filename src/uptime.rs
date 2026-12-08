@@ -56,7 +56,7 @@ pub async fn check_one(ep: &Endpoint) -> Status {
     let (up, detail) = if target.starts_with("http://") || target.starts_with("https://") {
         // One address as written ("[1-254]" is no range of them), over the web only, redirects too.
         let web = ["--globoff", "--proto", "=http,https", "--proto-redir", "=http,https"];
-        let args = [&["-sS", "-o", "/dev/null", "-w", "%{http_code} %{time_total}", "--max-time", "5", "-L"][..], &web, &["--", target]].concat();
+        let args = [&["-q", "-sS", "-o", "/dev/null", "-w", "%{http_code} %{time_total}", "--max-time", "5", "-L"][..], &web, &["--", target]].concat();
         match crate::host::output("curl", &args, 6).await {
             Ok(out) => match parse_curl(&out) {
                 (up, Some(code), Some(ms)) => (up, format!("HTTP {code} \u{b7} {ms} ms")),

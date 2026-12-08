@@ -82,12 +82,52 @@ pub fn parse_states(raw: &str, wanted_ids: &[String]) -> Result<Vec<Entity>, Str
     Ok(out)
 }
 
+/// Validates a Home Assistant base URL: `http://` or `https://`, host present,
+/// no embedded credentials, query string, fragment, or control characters.
+pub(crate) fn validate_base_url(base_url: &str) -> Result<String, String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(T.ha_bad_answer.to_string());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| T.ha_bad_answer.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(T.ha_bad_answer.to_string());
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_string())
+}
+
+/// Sanitizes a value for curl's `-K -` quoted config syntax (`"..."`),
+/// stripping characters that could escape quotes or inject config directives.
+pub(crate) fn sanitize_curl_config_value(value: &str) -> String {
+    value.replace(['\r', '\n', '"', '\\'], "")
+}
+
 async fn curl_ha(url: &str, token: &str, body: Option<&str>) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
     // "-q" first: no curlrc of the user's (a proxy, "insecure") applies to
     // a request that carries the token. Web addresses only, and an answer
-    // of a size a list of states has.
-    let mut args = vec!["-q", "-sS", "--fail-with-body", "--max-time", "5", "--proto", "=http,https", "--max-filesize", "16000000", "-K", "-"];
+    // of a size a list of states has. Both URL and Authorization header go
+    // through stdin (-K -) so neither is visible in process listings.
+    let mut args = vec![
+        "-q",
+        "-sS",
+        "--globoff",
+        "--fail-with-body",
+        "--max-time",
+        "5",
+        "--proto",
+        "=http,https",
+        "--max-filesize",
+        "16000000",
+        "-K",
+        "-",
+    ];
     if body.is_some() {
         args.extend(["-X", "POST", "-H", "Content-Type: application/json", "-d"]);
     }
@@ -96,16 +136,16 @@ async fn curl_ha(url: &str, token: &str, body: Option<&str>) -> Result<String, S
     if let Some(b) = body {
         cmd.arg(b);
     }
-    cmd.args(["--url", url])
-        .stdin(std::process::Stdio::piped())
+    cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
 
     let mut child = cmd.spawn().map_err(|e| format!("curl: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let safe_token = token.replace(['\r', '\n', '"'], "");
-        let cfg = format!("header = \"Authorization: Bearer {safe_token}\"\n");
+        let safe_url = sanitize_curl_config_value(url);
+        let safe_token = sanitize_curl_config_value(token);
+        let cfg = format!("url = \"{safe_url}\"\nheader = \"Authorization: Bearer {safe_token}\"\n");
         _ = stdin.write_all(cfg.as_bytes()).await;
     }
     let out = tokio::time::timeout(std::time::Duration::from_secs(6), child.wait_with_output())
@@ -123,10 +163,10 @@ async fn curl_ha(url: &str, token: &str, body: Option<&str>) -> Result<String, S
 /// Fetches configured entity states from Home Assistant; none where it
 /// isn't set up yet.
 pub async fn fetch_states(base_url: String, token: String, wanted_ids: Vec<String>) -> Result<Vec<Entity>, String> {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() || token.trim().is_empty() {
+    if base_url.trim().is_empty() || token.trim().is_empty() {
         return Ok(Vec::new());
     }
+    let base = validate_base_url(&base_url)?;
     let url = format!("{base}/api/states");
     let raw = curl_ha(&url, token.trim(), None).await?;
     parse_states(&raw, &wanted_ids)
@@ -142,10 +182,10 @@ fn service(entity_id: &str, on: bool) -> (&str, &'static str) {
 
 /// Toggles an entity, or turns it on (see `service`).
 pub async fn switch_entity(base_url: String, token: String, entity_id: String, on: bool) -> Result<(), String> {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() || token.trim().is_empty() {
+    if base_url.trim().is_empty() || token.trim().is_empty() {
         return Ok(());
     }
+    let base = validate_base_url(&base_url)?;
     // "domain.name", of letters, digits and "_": nothing else of an id goes
     // into the address asked with the token.
     let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
@@ -212,5 +252,15 @@ mod tests {
         assert_eq!(list.len(), 12);
         assert!(list.iter().all(|e| e.domain == "light" && e.name == e.entity_id));
         assert!(parse_states("not json", &[]).is_err());
+    }
+
+    #[test]
+    fn validates_ha_base_url_and_sanitizes_curl_config() {
+        assert_eq!(validate_base_url("http://homeassistant.local:8123/").unwrap(), "http://homeassistant.local:8123");
+        assert!(validate_base_url("file:///etc/passwd").is_err());
+        assert!(validate_base_url("https://user:pass@ha.local").is_err());
+        assert!(validate_base_url("https://ha.local?foo=bar").is_err());
+        assert!(validate_base_url("https://ha.local\n--next").is_err());
+        assert_eq!(sanitize_curl_config_value("tok\\\"en\r\nnext"), "tokennext");
     }
 }

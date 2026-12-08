@@ -61,10 +61,13 @@ pub struct SafeInsets {
     pub right: i32,
 }
 
-/// Reads enabled non-autohide COSMIC panels/docks for the active output.
-pub fn read_panel_insets(output_name: &str) -> SafeInsets {
-    use cosmic::applet::cosmic_panel_config::{CosmicPanelContainerConfig, PanelAnchor};
-    let panels = CosmicPanelContainerConfig::load().unwrap_or_else(|(_, partial)| partial);
+/// Computes non-autohide COSMIC panel/dock insets for `output_name` from an
+/// already-loaded `CosmicPanelContainerConfig`.
+pub fn panel_insets_from(
+    panels: &cosmic::applet::cosmic_panel_config::CosmicPanelContainerConfig,
+    output_name: &str,
+) -> SafeInsets {
+    use cosmic::applet::cosmic_panel_config::PanelAnchor;
     let configs: Vec<_> = if output_name.is_empty() {
         panels.config_list.iter().collect()
     } else {
@@ -86,6 +89,13 @@ pub fn read_panel_insets(output_name: &str) -> SafeInsets {
         }
     }
     insets
+}
+
+/// Reads enabled non-autohide COSMIC panels/docks for the active output.
+pub fn read_panel_insets(output_name: &str) -> SafeInsets {
+    let panels = cosmic::applet::cosmic_panel_config::CosmicPanelContainerConfig::load()
+        .unwrap_or_else(|(_, partial)| partial);
+    panel_insets_from(&panels, output_name)
 }
 
 /// Clamps a stack's `(x, y)` inside the COSMIC safe work area with uniform `gap` edge inset.
@@ -185,11 +195,15 @@ fn try_call<B: zbus::zvariant::Type + serde::Serialize>(method: &str, body: &B) 
     })
 }
 
-/// Tells the `--widgets` daemon whether the applet's panel popup is currently open.
-pub fn notify_popup_open(open: bool) {
-    std::thread::spawn(move || {
-        try_call("SetPopupOpen", &(open,));
-    });
+/// Tells the `--widgets` daemon whether the applet's panel popup is currently open,
+/// reusing Orbit's shared session D-Bus connection without spawning a thread/runtime.
+pub async fn send_popup_open(open: bool) {
+    let call = async {
+        let bus = crate::bus::session().await?;
+        bus.call_method(Some(NAME), PATH, Some(NAME), "SetPopupOpen", &(open,)).await?;
+        zbus::Result::Ok(())
+    };
+    _ = tokio::time::timeout(std::time::Duration::from_millis(600), call).await;
 }
 
 fn spawn_daemon(open_edit: bool) {

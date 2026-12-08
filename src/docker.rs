@@ -121,15 +121,27 @@ fn web(ports: &str) -> Option<String> {
     })
 }
 
+fn is_safe_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn is_safe_project(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
 /// Starts, stops or restarts a container, by id; done when docker is.
 pub async fn container(action: &'static str, id: String) {
-    run(&[action, &id]).await;
+    if is_safe_id(&id) {
+        run(&[action, "--", &id]).await;
+    }
 }
 
 /// Starts, stops or restarts a Compose stack's containers, by its name
 /// (its compose file isn't needed: Docker knows them by their labels).
 pub async fn stack(action: &'static str, name: String) {
-    run(&["compose", "--project-name", &name, action]).await;
+    if is_safe_project(&name) {
+        run(&["compose", "--project-name", &name, action]).await;
+    }
 }
 
 async fn run(args: &[&str]) {
@@ -139,20 +151,26 @@ async fn run(args: &[&str]) {
 
 /// A terminal in the stack's folder, for what the card doesn't do.
 pub fn terminal_in(folder: &str) {
-    crate::host::spawn("cosmic-term", &["--working-directory", folder]);
+    if folder.starts_with('/') && !folder.contains('\0') {
+        crate::host::spawn("cosmic-term", &["--working-directory", folder]);
+    }
 }
 
 /// The container's log, followed, in a terminal.
 pub fn logs(id: &str) {
-    crate::host::spawn("cosmic-term", &["-e", "docker", "logs", "--follow", "--tail", "500", id]);
+    if is_safe_id(id) {
+        crate::host::spawn("cosmic-term", &["-e", "docker", "logs", "--follow", "--tail", "500", "--", id]);
+    }
 }
 
 /// A shell in the container, in a terminal: bash where it has it.
 pub fn shell(id: &str) {
-    crate::host::spawn(
-        "cosmic-term",
-        &["-e", "docker", "exec", "-it", id, "sh", "-c", "command -v bash >/dev/null && exec bash || exec sh"],
-    );
+    if is_safe_id(id) {
+        crate::host::spawn(
+            "cosmic-term",
+            &["-e", "docker", "exec", "-it", "--", id, "sh", "-c", "command -v bash >/dev/null && exec bash || exec sh"],
+        );
+    }
 }
 
 #[cfg(test)]

@@ -45,9 +45,20 @@ fn images_dir() -> Option<PathBuf> {
     crate::config::private("clipboard-images")
 }
 
+/// Strict validation for saved clipboard image filenames (`img-<16 hex>.png`),
+/// blocking path traversal (`..`, `/`) and arbitrary filenames from tampered JSON.
+pub(crate) fn is_safe_image_name(name: &str) -> bool {
+    let Some(hex) = name.strip_prefix("img-").and_then(|s| s.strip_suffix(".png")) else {
+        return false;
+    };
+    hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Loads saved clipboard history: kept privately, as the user's tiles are.
 pub fn load() -> Vec<Entry> {
-    crate::config::load_list(crate::config::private("clipboard.json"), "clipboard history")
+    let mut entries: Vec<Entry> = crate::config::load_list(crate::config::private("clipboard.json"), "clipboard history");
+    entries.retain(|e| e.image.as_deref().is_none_or(is_safe_image_name));
+    entries
 }
 
 pub fn save(entries: &[Entry]) {
@@ -86,17 +97,29 @@ pub fn tidy(entries: &[Entry]) {
 /// An image's file gone with its entry. Not in a preview: nothing of the
 /// user's is written there, or removed.
 pub fn remove_image(file: &str) {
+    if !is_safe_image_name(file) {
+        return;
+    }
     if std::env::var_os("ORBIT_PREVIEW").is_none()
         && let Some(dir) = images_dir()
     {
-        _ = std::fs::remove_file(dir.join(file));
+        let path = dir.join(file);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()) {
+            _ = std::fs::remove_file(path);
+        }
     }
 }
 
 /// The saved images of these files, small, for the card.
 pub fn load_thumbs(files: &[String]) -> Vec<(String, image::RgbaImage)> {
     let Some(dir) = images_dir() else { return Vec::new() };
-    let small = |file: &String| Some((file.clone(), fit(image::load_from_memory(&std::fs::read(dir.join(file)).ok()?).ok()?.to_rgba8(), THUMB)));
+    let small = |file: &String| {
+        if !is_safe_image_name(file) {
+            return None;
+        }
+        let bytes = crate::config::read_regular_bounded(&dir.join(file), MAX_IMAGE_BYTES as u64).ok()?;
+        Some((file.clone(), fit(image::load_from_memory(&bytes).ok()?.to_rgba8(), THUMB)))
+    };
     files.iter().filter_map(small).collect()
 }
 
@@ -191,11 +214,11 @@ pub fn is_sensitive_mime(types_output: &str) -> bool {
 /// `wl-paste`, if it is non-empty and not flagged as sensitive by a
 /// password manager.
 async fn read_current() -> Option<String> {
-    // The types asked before and after the text: a password copied in
-    // between (its hint is one of the types) isn't taken for the text
-    // read. And no more read than is kept, however much is offered.
+    // Check MIME types BEFORE reading payload so password manager secrets are
+    // never fetched from the clipboard source at all, and re-verify after.
     let script = format!(
         "t=$(wl-paste --list-types 2>/dev/null) || exit 0\n\
+         printf '%s\\n' \"$t\" | grep -qiE '^(x-kde-passwordmanagerhint|application/x-qt-windows-mime;value=\"clipboard viewer ignore\")$|passwordmanager|keepass|bitwarden' && exit 0\n\
          text=$( (wl-paste --no-newline --type 'text/plain;charset=utf-8' 2>/dev/null || wl-paste --no-newline 2>/dev/null) | head -c {})\n\
          [ \"$t\" = \"$(wl-paste --list-types 2>/dev/null)\" ] && printf '%s\\n\\n%s' \"$t\" \"$text\"",
         MAX_TEXT_BYTES + 1
@@ -313,9 +336,16 @@ fn process_image(raw: &[u8], is_png: bool) -> Option<Captured> {
 /// doesn't let this client do that (a sandboxed one), handed to the host's
 /// `wl-copy`, if there is one.
 pub fn copy_image(filename: String) {
+    if !is_safe_image_name(&filename) {
+        return;
+    }
     std::thread::spawn(move || {
         use std::io::Write;
-        let Some(bytes) = images_dir().and_then(|dir| std::fs::read(dir.join(&filename)).ok()) else { return };
+        let Some(bytes) = images_dir()
+            .and_then(|dir| crate::config::read_regular_bounded(&dir.join(&filename), MAX_IMAGE_BYTES as u64).ok())
+        else {
+            return;
+        };
         let bytes = std::sync::Arc::new(bytes);
         let Err(err) = serve_wayland_image(bytes.clone()) else { return };
         tracing::debug!("cannot serve the image on the clipboard ({err}): asking wl-copy");
@@ -632,5 +662,15 @@ mod tests {
         assert_eq!(visible(&entries, "").next().map(|e| e.text.as_str()), Some("alpha hello"));
         assert_eq!(visible(&entries, "WORLD").count(), 1);
         assert_eq!(one_line("hello\n   world   foo", 11), "hello world…");
+    }
+
+    #[test]
+    fn image_filename_validation_blocks_traversal() {
+        assert!(is_safe_image_name("img-0123456789abcdef.png"));
+        assert!(!is_safe_image_name("../secret.png"));
+        assert!(!is_safe_image_name("img-0123456789abcdef.png/../../etc/passwd"));
+        assert!(!is_safe_image_name("/etc/passwd"));
+        assert!(!is_safe_image_name("img-0123456789ABCDEF.png"));
+        assert!(!is_safe_image_name("img-short.png"));
     }
 }

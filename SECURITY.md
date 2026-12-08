@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are provided for the latest release on `main` (`1.6.x`).
+Security fixes are provided for the latest release on `main` (`2.2.x`).
 
 ## Reporting a Vulnerability
 

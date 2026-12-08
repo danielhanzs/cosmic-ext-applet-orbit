@@ -116,18 +116,26 @@ const SLIDE: Duration = Duration::from_millis(220);
 const SCAN: Duration = Duration::from_secs(5);
 /// How long the cards move after the popup opens: then they stand still,
 /// costing nothing. Drawn in software (the panel's applets can't reach the
-/// graphics card), each frame costs some 20 ms of a core.
-const MOTION: Duration = Duration::from_secs(15);
-/// Frames while something comes in or goes, and while things drift. A timer,
-/// not the window's frames: those stop coming once nothing asks for a redraw,
-/// and what moved then fell back to the slow rate halfway.
-/// Twice a 60 Hz screen's: there each frame drawn is nearer its time (a
-/// screen draws no oftener than it shows), and a faster screen gets more.
-const FAST: Duration = Duration::from_millis(8);
-/// The drift at a 60 Hz screen's rate. Half of it saved little: every message
-/// has the popup drawn twice as it is (libcosmic asks before the update and
-/// after), so 30 a second were 60 paints already.
-const SLOW: Duration = Duration::from_millis(16);
+/// graphics card), each frame costs CPU time.
+const MOTION: Duration = Duration::from_secs(8);
+/// Active animation cadence: 60 fps on GPU (`wgpu`), ~42 fps on software
+/// (`tiny-skia`) so software redraws never queue behind input events.
+fn fast_frame() -> Duration {
+    if crate::FORCED_TINY_SKIA.load(std::sync::atomic::Ordering::Relaxed) {
+        Duration::from_millis(24)
+    } else {
+        Duration::from_millis(16)
+    }
+}
+/// Ambient drift & music equalizer cadence: ~30 fps on GPU, ~22 fps on
+/// software rendering.
+fn slow_frame() -> Duration {
+    if crate::FORCED_TINY_SKIA.load(std::sync::atomic::Ordering::Relaxed) {
+        Duration::from_millis(45)
+    } else {
+        Duration::from_millis(33)
+    }
+}
 /// How long what comes in with the popup takes, with some to spare.
 const INTRO: Duration = Duration::from_millis(1100);
 /// How long a card takes to come into its place as the popup opens, seconds.
@@ -419,6 +427,9 @@ pub struct App {
     /// The note card's text; changed since it was saved.
     note: iced::widget::text_editor::Content,
     note_changed: Option<Instant>,
+    /// Cached checklist lines & (done, total) counts refreshed on note edits.
+    note_checklist: Vec<(usize, bool, String)>,
+    note_counts: (usize, usize),
     /// Docker's stacks (None: no Docker to ask), and the ones opened.
     docker: Option<Vec<docker::Stack>>,
     docker_open: Vec<String>,
@@ -431,9 +442,10 @@ pub struct App {
     clipboard_history: Vec<crate::clipboard::Entry>,
     /// Changed here and not saved yet: at the next second (see `Tick`).
     clipboard_dirty: bool,
-    /// When the saved history (and the habits) were written, as last read.
+    /// When the saved history, habits, and alarms were written, as last read.
     clipboard_seen: Option<std::time::SystemTime>,
     habits_seen: Option<std::time::SystemTime>,
+    alarms_seen: Option<std::time::SystemTime>,
     /// The copied images' pictures, by file; None: asked for, or not to be read.
     clipboard_thumbs: std::collections::HashMap<String, Option<iced::widget::image::Handle>>,
     /// A code Orbit copied from a notification: not for the history.
@@ -448,7 +460,7 @@ pub struct App {
     backups: Vec<crate::backups::Source>,
     /// Offline Recent Files card items, thumbnail cache, in-flight guard, and last scan time.
     recent_files: Vec<crate::recent_files::RecentFile>,
-    recent_file_thumbs: std::collections::HashMap<(String, i64), Option<iced::widget::image::Handle>>,
+    recent_file_thumbs: std::collections::HashMap<String, (i64, Option<iced::widget::image::Handle>)>,
     recent_files_scanning: bool,
     recent_files_at: Option<Instant>,
     /// Local Home Assistant entities & last error.
@@ -470,6 +482,11 @@ pub struct App {
     window_thumbs: std::collections::HashMap<String, iced::widget::image::Handle>,
     /// Installed launchable desktop applications (for Start Menu search & window icons).
     installed_apps: Vec<crate::apps::DesktopApp>,
+    /// O(1) lowercase app_id / wm_class -> icon name lookup built when `installed_apps` loads.
+    app_icons: HashMap<String, String>,
+    /// In-flight guards for background polling.
+    traffic_reading: bool,
+    apps_polling: bool,
     /// Index of the keyboard-selected search result.
     search_selected: usize,
     /// The AI assistants signed in to, with their limits; when last read,
@@ -1477,7 +1494,7 @@ impl App {
                 (icons::keep_awake(), on, subtitle, Some(Page::KeepAwake))
             }
             Tile::Tiling => {
-                let on = self.tiling.unwrap_or_else(desktop::autotile);
+                let on = self.tiling.unwrap_or(false);
                 (named("view-grid-symbolic"), on, on_off(on), None)
             }
             Tile::Magnifier => {
@@ -1628,7 +1645,7 @@ impl App {
             Tile::KeepAwake if self.inhibiting => Task::none(),
             Tile::KeepAwake => self.update(Message::KeepAwake(if self.inhibit.is_some() { None } else { Some(0) })),
             Tile::Tiling => {
-                let on = !self.tiling.unwrap_or_else(desktop::autotile);
+                let on = !self.tiling.unwrap_or(false);
                 match &self.workspaces {
                     Some(tx) => _ = tx.send(workspaces::Command::Tiling(on)),
                     None => desktop::set_autotile(on),
@@ -1745,9 +1762,8 @@ impl App {
         };
         let id = window::Id::unique();
         self.popup = Some(id);
-        if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
-            widgets::notify_popup_open(true);
-        }
+        let notify_widgets = (!self.mode_widgets && !self.prefs.desktop_stacks.is_empty())
+            .then(|| fire(widgets::send_popup_open(true)));
         // What the last showed is read: under "More" again, bell or not.
         self.seen = self.shown;
         self.bell = false;
@@ -1779,6 +1795,9 @@ impl App {
         // The calendar opens on today, whatever month was left shown.
         let today = self.now.date();
         let mut tasks = vec![untip];
+        if let Some(t) = notify_widgets {
+            tasks.push(t);
+        }
         if self.visible != today.first_of_month() {
             self.selected = today;
             self.visible = today.first_of_month();
@@ -1898,29 +1917,29 @@ impl App {
     }
 
     fn read_recent_file_thumbs(&mut self) -> app::Task<Message> {
-        self.recent_file_thumbs.retain(|(p, ts), _| {
-            self.recent_files.iter().any(|f| f.path == *p && f.timestamp == *ts)
+        self.recent_file_thumbs.retain(|path, (ts, _)| {
+            self.recent_files.iter().any(|f| f.path == *path && f.timestamp == *ts)
         });
         if self.prefs.recent_files.view != crate::recent_files::RecentFilesView::Grid {
             return Task::none();
         }
         if private() {
-            for (key, thumb) in crate::recent_files::sample_thumbs_for(&self.recent_files) {
-                self.recent_file_thumbs.insert(key, Some(picture(thumb)));
+            for ((path, ts), thumb) in crate::recent_files::sample_thumbs_for(&self.recent_files) {
+                self.recent_file_thumbs.insert(path, (ts, Some(picture(thumb))));
             }
             return Task::none();
         }
         let missing: Vec<(String, i64)> = self
             .recent_files
             .iter()
+            .filter(|f| self.recent_file_thumbs.get(f.path.as_str()).is_none_or(|(ts, _)| *ts != f.timestamp))
             .map(|f| (f.path.clone(), f.timestamp))
-            .filter(|key| !self.recent_file_thumbs.contains_key(key))
             .collect();
         if missing.is_empty() {
             return Task::none();
         }
-        for key in &missing {
-            self.recent_file_thumbs.insert(key.clone(), None);
+        for (path, ts) in &missing {
+            self.recent_file_thumbs.insert(path.clone(), (*ts, None));
         }
         run(async move { Message::RecentFileThumbs(crate::recent_files::load_thumbs(missing).await) })
     }
@@ -2076,6 +2095,9 @@ impl App {
         }
         self.save_note();
         self.keyed = false;
+        self.wifi_qr = None;
+        self.hotspot_password = None;
+        self.hotspot_qr = None;
         // What came is read, the popup having shown it.
         self.shown = self.keys;
         // The menu's popup first: one under another can't go first.
@@ -2083,11 +2105,13 @@ impl App {
         // What it shows is left as it is: it's drawn a frame or two more on
         // the way out. `open` starts the next one afresh.
         let Some(id) = self.popup.take() else { return menu };
-        if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
-            widgets::notify_popup_open(false);
-        }
         self.closing = Some((id, Instant::now()));
-        menu.chain(cosmic::surface::surface_task(surface::action::destroy_popup(id)))
+        let destroy = menu.chain(cosmic::surface::surface_task(surface::action::destroy_popup(id)));
+        if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
+            Task::batch([destroy, fire(widgets::send_popup_open(false))])
+        } else {
+            destroy
+        }
     }
 
     /// The header's menu closed, if open.
@@ -2148,7 +2172,7 @@ impl App {
 
     fn header(&self) -> Element<'_, Message> {
         let action = |name: &'static str, message: Message| {
-            button::icon(icon::from_name(name)).padding(8).on_press(message)
+            button::icon(icon::from_name(name)).class(style::card_button()).padding(8).on_press(message)
         };
         let open = |which: HeaderMenu| self.header_menu.is_some_and(|(menu, _)| menu == which);
         let toggle = |which: HeaderMenu| Message::HeaderMenu((!open(which)).then_some(which));
@@ -2207,8 +2231,7 @@ impl App {
                 }
                 let card = widget::Row::new().spacing(10).align_y(Alignment::Center).push(picture).push(lines);
                 let card = button::custom(card)
-                    .class(theme::Button::Icon)
-                    .selected(open(HeaderMenu::Account))
+                    .class(if open(HeaderMenu::Account) { style::picked() } else { style::card_button() })
                     .padding([4, 8, 4, 4])
                     .on_press(toggle(HeaderMenu::Account));
                 row = row.push(frost::anchor(card, HeaderMenu::Account.anchor()));
@@ -2229,7 +2252,7 @@ impl App {
                 .push(icon::from_name("software-update-available-symbolic").size(16))
                 .push(text::caption(self.updates.to_string()));
             row = row.push(widget::tooltip(
-                button::custom(badge).class(theme::Button::Icon).padding(8).on_press(Message::Spawn("cosmic-store", &[])),
+                button::custom(badge).class(style::card_button()).padding(8).on_press(Message::Spawn("cosmic-store", &[])),
                 text::caption(T.updates),
                 widget::tooltip::Position::Bottom,
             ));
@@ -2239,12 +2262,18 @@ impl App {
         if self.tucking() && self.prefs.sections.contains(&Section::Notifications) && self.prefs.tucked(Section::Notifications) {
             let name = if self.unread() { "notification-new-symbolic" } else { "notification-symbolic" };
             row = row.push(widget::tooltip(
-                action(name, Message::Bell).selected(self.raised(Section::Notifications)),
+                button::icon(icon::from_name(name))
+                    .class(if self.raised(Section::Notifications) { style::picked() } else { style::card_button() })
+                    .padding(8)
+                    .on_press(Message::Bell),
                 text::caption(T.notifications),
                 widget::tooltip::Position::Bottom,
             ));
         }
-        let power = action("system-shutdown-symbolic", toggle(HeaderMenu::Power)).selected(open(HeaderMenu::Power));
+        let power = button::icon(icon::from_name("system-shutdown-symbolic"))
+            .class(if open(HeaderMenu::Power) { style::picked() } else { style::card_button() })
+            .padding(8)
+            .on_press(toggle(HeaderMenu::Power));
         let grid_btn = (!self.mode_widgets).then(|| {
             widget::tooltip(
                 action("view-grid-symbolic", Message::OpenDesktopGrid),
@@ -2254,7 +2283,7 @@ impl App {
         });
         // Orbit's own settings: Orbit's sign with a pencil, so it's not taken
         // for COSMIC's gear beside it.
-        let orbit = button::icon(icons::orbit_settings()).padding(8).on_press(Message::OpenSettings(None));
+        let orbit = button::icon(icons::orbit_settings()).class(style::card_button()).padding(8).on_press(Message::OpenSettings(None));
         row.push_maybe(grid_btn)
             .push(widget::tooltip(orbit, text::caption(crate::settings::window_title()), widget::tooltip::Position::Bottom))
             .push(action("emblem-system-symbolic", Message::Spawn("cosmic-settings", &[])))
@@ -2306,14 +2335,14 @@ impl App {
                     };
                     let glyph = icon::from_name(name).icon().width(Length::Fixed(16.0 * bump)).height(Length::Fixed(16.0 * bump));
                     button::custom(container(glyph).center(Length::Fixed(16.0)))
-                        .class(theme::Button::Icon)
+                        .class(style::card_button())
                         .padding(6)
                         .on_press_maybe(mute)
                 })
                 .push(slider)
                 .push(percent(level));
             if let Some(page) = page {
-                row = row.push(button::icon(icon::from_name("go-next-symbolic")).padding(6).on_press(Message::Page(page)));
+                row = row.push(button::icon(icon::from_name("go-next-symbolic")).class(style::card_button()).padding(6).on_press(Message::Page(page)));
             } else if has_arrow {
                 row = row.push(widget::space().width(Length::Fixed(28.0)));
             }
@@ -2538,6 +2567,66 @@ impl App {
         if self.prefs.spring { sky::spring(t, ENTER) } else { sky::ease(t, ENTER) }
     }
 
+    /// Cheap O(1) check of whether `self.section(section)` would produce a card,
+    /// used to skip building tucked "More" sections while collapsed.
+    fn section_has_content(&self, section: Section) -> bool {
+        match section {
+            Section::Island => {
+                self.media.is_some()
+                    || self.meeting().is_some()
+                    || self.pomodoro.started()
+                    || !self.camera.is_empty()
+                    || !self.audio.recording.is_empty()
+            }
+            Section::Script(id) => self.prefs.scripts.iter().any(|c| c.id == id),
+            _ => true,
+        }
+    }
+
+    /// O(1) icon lookup for a Wayland window `app_id` using the prebuilt `app_icons` index.
+    pub(super) fn app_icon_for(&self, app_id: &str) -> Option<&str> {
+        let needle = app_id.trim();
+        if needle.is_empty() {
+            return None;
+        }
+        let lower = needle.to_ascii_lowercase();
+        if let Some(icon) = self.app_icons.get(&lower) {
+            return Some(icon.as_str());
+        }
+        if let Some((_, last)) = lower.rsplit_once('.')
+            && let Some(icon) = self.app_icons.get(last)
+        {
+            return Some(icon.as_str());
+        }
+        None
+    }
+
+    fn rebuild_app_icons(&mut self) {
+        self.app_icons.clear();
+        for app in &self.installed_apps {
+            if app.icon.is_empty() {
+                continue;
+            }
+            self.app_icons.entry(app.id.to_ascii_lowercase()).or_insert_with(|| app.icon.clone());
+            if !app.wm_class.is_empty() {
+                self.app_icons.entry(app.wm_class.to_ascii_lowercase()).or_insert_with(|| app.icon.clone());
+            }
+            if let Some((_, last)) = app.id.rsplit_once('.') {
+                self.app_icons.entry(last.to_ascii_lowercase()).or_insert_with(|| app.icon.clone());
+            }
+        }
+    }
+
+    fn refresh_note_checklist(&mut self) {
+        let text = self.note.text();
+        self.note_checklist = crate::checklist::items(&text)
+            .into_iter()
+            .map(|(line, done, what)| (line, done, what.to_string()))
+            .collect();
+        let done = self.note_checklist.iter().filter(|(_, d, _)| *d).count();
+        self.note_counts = (done, self.note_checklist.len());
+    }
+
     /// The popup's parts, in the user's order and columns: on one surface,
     /// or each an island of its own.
     fn main_page(&self) -> Element<'_, Message> {
@@ -2558,9 +2647,13 @@ impl App {
         let searching = !self.query.is_empty();
         let since = (!searching && self.prefs.animate).then(|| self.opened.elapsed().as_secs_f32());
         let tucking = self.tucking();
+        let more_shown = if tucking { self.more_shown() } else { 0.0 };
         let mut found = false;
-        let mut tucked = Vec::new();
-        let selected = if searching { self.selected_hit().map(|(hit, _)| hit) } else { None };
+        let mut tucked_names: Vec<Section> = Vec::new();
+        let mut tucked_parts: Vec<(Element<'_, Message>, Look)> = Vec::new();
+        // Compute all search results once per frame instead of 2–3× across widgets.
+        let mut snapshot = searching.then(|| self.search_snapshot());
+        let selected = snapshot.as_ref().and_then(|s| s.selected);
         let picked = selected.and_then(|hit| if let search::SelectedHit::Tile(tile) = hit { Some(tile) } else { None });
         // On a 1-character search, skip rendering full heavy cards (only match tiles,
         // open windows, installed apps, quick commands, and settings) so keystroke #1 is instant.
@@ -2569,11 +2662,17 @@ impl App {
             if !searching && self.prefs.hidden_in_popup(s) {
                 continue;
             }
-            let part = if searching {
+            if !searching && tucking && self.prefs.tucked(s) && !self.raised(s) && more_shown <= 0.0 {
+                if self.section_has_content(s) {
+                    tucked_names.push(s);
+                }
+                continue;
+            }
+            let part = if let Some(snap) = snapshot.as_ref() {
                 if query_len < 2 && s != Section::Controls {
                     None
                 } else {
-                    self.found(s, picked)
+                    self.found_with(s, &snap.folded_query, &snap.tiles, picked)
                 }
             } else {
                 self.section(s)
@@ -2581,7 +2680,8 @@ impl App {
             if let Some(part) = part {
                 found = true;
                 if tucking && self.prefs.tucked(s) && !self.raised(s) {
-                    tucked.push((s, part));
+                    tucked_names.push(s);
+                    tucked_parts.push(part);
                     continue;
                 }
                 // A column past the screen's edge: into the last that fits.
@@ -2624,25 +2724,25 @@ impl App {
             columns[0].insert(0, shape((self.whats_new(line), Look::Padded), col_widths[0], islands, dense));
         }
         // Searching: Start Menu / Launcher results on top of the search column.
-        if searching {
+        if let Some(snap) = snapshot.take() {
             let mut insert_at = 0;
             columns[search_col].insert(insert_at, shape(self.search_line(), search_w, islands, dense));
             insert_at += 1;
-            if let Some(quick) = self.quick_line(selected) {
+            if let Some(quick) = self.quick_line_from(snap.quick, selected) {
                 columns[search_col].insert(insert_at, shape(quick, search_w, islands, dense));
                 insert_at += 1;
                 found = true;
-            } else if let Some(sum) = self.sum_line(selected) {
+            } else if let Some(sum) = self.sum_line_from(snap.sum, selected) {
                 columns[search_col].insert(insert_at, shape(sum, search_w, islands, dense));
                 insert_at += 1;
                 found = true;
             }
-            if let Some(wins) = self.windows_search_card(search_slots, selected) {
+            if let Some(wins) = self.windows_search_card_from(&snap.windows, search_slots, selected) {
                 columns[search_col].insert(insert_at, shape(wins, search_w, islands, dense));
                 insert_at += 1;
                 found = true;
             }
-            if let Some(apps) = self.apps_search_card(search_slots, selected) {
+            if let Some(apps) = self.apps_search_card_from(&snap.apps, search_slots, selected) {
                 if search_slots <= 2 && fit > 1 && columns[1].is_empty() && search_col == 0 {
                     columns[1].insert(0, shape(apps, col_widths[1], islands, dense));
                 } else {
@@ -2650,17 +2750,15 @@ impl App {
                 }
                 found = true;
             }
-            columns[search_col].extend(self.search_end(found, selected).map(|end| shape(end, search_w, islands, dense)));
+            columns[search_col].extend(self.search_end_from(&snap.settings, found, selected).map(|end| shape(end, search_w, islands, dense)));
         } else if self.prefs.layout == Layout::Fullscreen {
             columns[search_col].insert(0, shape(self.search_prompt_line(), search_w, islands, dense));
         }
         // The rest under "More": a line naming them, they unfolding under it.
-        if !tucked.is_empty() {
-            let names: Vec<Section> = tucked.iter().map(|(s, _)| *s).collect();
-            let shown = self.more_shown();
+        if !tucked_names.is_empty() {
             let col0_w = col_widths[0];
-            columns[0].push(shape(self.more_line(&names, shown), col0_w, islands, dense));
-            if shown > 0.0 {
+            columns[0].push(shape(self.more_line(&tucked_names, more_shown), col0_w, islands, dense));
+            if more_shown > 0.0 && !tucked_parts.is_empty() {
                 // Apart as `stack` sets its parts.
                 let gap = match (islands, dense) {
                     (true, false) => 8,
@@ -2668,8 +2766,8 @@ impl App {
                     (false, false) => 14,
                     (false, true) => 8,
                 };
-                let rest = tucked.into_iter().fold(widget::Column::new().spacing(gap), |c, (_, part)| c.push(shape(part, col0_w, islands, dense)));
-                columns[0].push(cards::fold(rest.into(), shown, self.screen.1 as f32));
+                let rest = tucked_parts.into_iter().fold(widget::Column::new().spacing(gap), |c, part| c.push(shape(part, col0_w, islands, dense)));
+                columns[0].push(cards::fold(rest.into(), more_shown, self.screen.1 as f32));
             }
         }
         columns
@@ -2690,7 +2788,7 @@ impl App {
             .align_y(Alignment::Center)
             .push(text::body(line).width(Length::Fill))
             .push(button::standard(T.whats_new).on_press(Message::WhatsNew(true)))
-            .push(button::icon(icon::from_name("window-close-symbolic")).padding(4).on_press(Message::WhatsNew(false)))
+            .push(button::icon(icon::from_name("window-close-symbolic")).class(style::card_button()).padding(4).on_press(Message::WhatsNew(false)))
             .into()
     }
 
@@ -2835,7 +2933,7 @@ impl App {
             let bare = self.prefs.desktop_stacks.is_empty();
             let scripts = self.prefs.scripts.clone();
             if self.prefs.apply_widget_profile(name, &scripts) {
-                self.prefs.save();
+                self.prefs.save_later();
                 // The first cards on the desktop: its process started here,
                 // as `PrefsChanged` will find these settings already so.
                 if bare && !self.prefs.desktop_stacks.is_empty() {
@@ -2922,9 +3020,19 @@ impl App {
     }
 
     /// The pictures of the copied images that have none yet, read and made
-    /// small off the thread that draws; each asked for once.
+    /// small off the thread that draws; each asked for once, capped to the
+    /// newest visible slice and pruned as entries leave history.
     fn read_clipboard_thumbs(&mut self) -> app::Task<Message> {
-        let files: Vec<String> = (self.clipboard_history.iter().filter_map(|e| e.image.clone())).filter(|file| !self.clipboard_thumbs.contains_key(file)).collect();
+        let live: HashSet<&str> = self.clipboard_history.iter().filter_map(|e| e.image.as_deref()).collect();
+        self.clipboard_thumbs.retain(|file, _| live.contains(file.as_str()));
+        const MAX_PRELOAD_THUMBS: usize = 24;
+        let files: Vec<String> = self
+            .clipboard_history
+            .iter()
+            .filter_map(|e| e.image.clone())
+            .take(MAX_PRELOAD_THUMBS)
+            .filter(|file| !self.clipboard_thumbs.contains_key(file))
+            .collect();
         if files.is_empty() || private() {
             return Task::none();
         }
@@ -3111,10 +3219,11 @@ impl App {
                 && (self.mode_widgets || (p.usage_panel && !p.hidden_on_panel(Section::Usage))))
     }
 
-    /// Changes a setting and keeps it.
+    /// Changes a setting and keeps it (saved on a background thread so card
+    /// fold/open animations never hitch on frame 0).
     fn pref(&mut self, change: impl FnOnce(&mut Prefs)) {
         change(&mut self.prefs);
-        self.prefs.save();
+        self.prefs.save_later();
     }
 
     /// Whether a tile has something to work with here.
@@ -3176,11 +3285,12 @@ impl App {
             // The bell on the panel ringing at a new notification, the
             // battery's zap as it's plugged in; a page sliding in.
             || (animate
-                && (self.notified.is_some_and(|(_, at)| recent(at))
-                    || self.plugged.is_some_and(|at| at.elapsed() < flourish::ZAP)
+                && ((!self.mode_widgets
+                    && (self.notified.is_some_and(|(_, at)| recent(at))
+                        || self.plugged.is_some_and(|at| at.elapsed() < flourish::ZAP)))
                     || (shown && recent(self.paged))))
             // What comes in on the main page (cards rising, bars growing,
-            // cards folding), at 60 frames a second.
+            // cards folding).
             || (shown
                 && animate
                 && self.page == Page::Main
@@ -3200,13 +3310,11 @@ impl App {
                 // The waves while Bluetooth or Wi-Fi look for devices.
                 Page::Bluetooth => self.bt.discovering,
                 Page::Wifi => self.scanned.is_some_and(|at| at.elapsed() < SCAN),
-                // What drifts after opening, at 60, for a while; with
-                // motion reduced, nothing does.
+                // What drifts after opening, for a while; with motion reduced, nothing does.
                 Page::Main => !self.prefs.calm && self.opened.elapsed() < MOTION,
                 _ => false,
             };
-        // The equalizer, while the music plays, at the drift's rate: a third
-        // of it cost as much (see `SLOW`), ten a second showed every step.
+        // The equalizer, while the music plays, at the drift's rate.
         let music = shown
             && animate
             && !self.prefs.calm
@@ -3214,9 +3322,9 @@ impl App {
             && self.prefs.sections.contains(&Section::Island)
             && self.media.as_ref().is_some_and(|m| m.playing);
         if fast {
-            Some(FAST)
+            Some(fast_frame())
         } else if slow || music {
-            Some(SLOW)
+            Some(slow_frame())
         } else {
             None
         }
@@ -3516,9 +3624,9 @@ impl App {
         let play = if self.pomodoro.running() { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" };
         widget::Row::new()
             .spacing(4)
-            .push(button::icon(icon::from_name(play)).padding(6).on_press(Message::PomodoroToggle))
-            .push(button::icon(icon::from_name("media-skip-forward-symbolic")).padding(6).on_press(Message::PomodoroSkip))
-            .push(button::icon(icon::from_name("view-refresh-symbolic")).padding(6).on_press(Message::PomodoroReset))
+            .push(button::icon(icon::from_name(play)).class(style::card_button()).padding(6).on_press(Message::PomodoroToggle))
+            .push(button::icon(icon::from_name("media-skip-forward-symbolic")).class(style::card_button()).padding(6).on_press(Message::PomodoroSkip))
+            .push(button::icon(icon::from_name("view-refresh-symbolic")).class(style::card_button()).padding(6).on_press(Message::PomodoroReset))
             .into()
     }
 
@@ -3604,9 +3712,11 @@ fn meeting_details(event: &Event) -> String {
     details
 }
 
-/// ORBIT_PREVIEW's options, when set.
-fn preview() -> Option<String> {
-    std::env::var("ORBIT_PREVIEW").ok().filter(|v| !v.is_empty())
+/// ORBIT_PREVIEW's options, when set (cached once per process).
+fn preview() -> Option<&'static str> {
+    static PREVIEW: std::sync::LazyLock<Option<String>> =
+        std::sync::LazyLock::new(|| std::env::var("ORBIT_PREVIEW").ok().filter(|v| !v.is_empty()));
+    PREVIEW.as_deref()
 }
 
 /// The Orbit running.
@@ -3760,8 +3870,9 @@ fn percent(level: f32) -> Element<'static, Message> {
 
 /// A choice among a few: the picked one lit.
 fn choice(label: impl Into<std::borrow::Cow<'static, str>>, picked: bool, message: Message) -> button::TextButton<'static, Message> {
-    let b = button::text(label).on_press(message);
-    if picked { b.class(style::picked()) } else { b }
+    button::text(label)
+        .class(if picked { style::picked() } else { style::card_button() })
+        .on_press(message)
 }
 
 /// A setting that's on or off, its name before it.
@@ -3837,7 +3948,7 @@ fn picture(pixels: image::RgbaImage) -> iced::widget::image::Handle {
 }
 
 fn named(name: &str) -> icon::Handle {
-    icon::from_name(name.to_string()).symbolic(true).handle()
+    icons::named(name)
 }
 
 /// How a panel icon is drawn.
@@ -3874,6 +3985,12 @@ impl cosmic::Application for App {
         let pending_edit = matches!(flags, Flags::Widgets { open_edit: true });
         // Tab is ours: libcosmic's moves the focus through every window, the panel's button too.
         core.set_keyboard_nav(false);
+        let initial_note = if private() { String::new() } else { crate::config::load_note() };
+        let initial_checklist: Vec<(usize, bool, String)> = crate::checklist::items(&initial_note)
+            .into_iter()
+            .map(|(line, done, what)| (line, done, what.to_string()))
+            .collect();
+        let initial_counts = (initial_checklist.iter().filter(|(_, d, _)| *d).count(), initial_checklist.len());
         let mut app = Self {
             core,
             prefs: Prefs::load(),
@@ -3933,6 +4050,7 @@ impl cosmic::Application for App {
             clipboard_dirty: false,
             clipboard_seen: None,
             habits_seen: None,
+            alarms_seen: None,
             clipboard_thumbs: std::collections::HashMap::new(),
             unkept: None,
             clipboard_query: String::new(),
@@ -3954,6 +4072,9 @@ impl cosmic::Application for App {
             open_windows: Vec::new(),
             window_thumbs: std::collections::HashMap::new(),
             installed_apps: Vec::new(),
+            app_icons: HashMap::new(),
+            traffic_reading: false,
+            apps_polling: false,
             search_selected: 0,
             docker_open: Vec::new(),
             docker_busy: Vec::new(),
@@ -3981,8 +4102,10 @@ impl cosmic::Application for App {
             services_query: String::new(),
             services_busy: Vec::new(),
             services_error: None,
-            note: iced::widget::text_editor::Content::with_text(&if private() { String::new() } else { crate::config::load_note() }),
+            note: iced::widget::text_editor::Content::with_text(&initial_note),
             note_changed: None,
+            note_checklist: initial_checklist,
+            note_counts: initial_counts,
             drives: Vec::new(),
             ddc_due: None,
             ddc_outputs: HashSet::new(),
@@ -3992,7 +4115,7 @@ impl cosmic::Application for App {
             workspaces: None,
             layouts: keyboard::layouts(),
             layout: 0,
-            tiling: None,
+            tiling: Some(desktop::autotile()),
             touchpad: desktop::touchpad(),
             pending: HashSet::new(),
             dirty: HashSet::new(),
@@ -4311,6 +4434,7 @@ impl cosmic::Application for App {
     // it off for libcosmic): the popup asks for its own again once redrawn.
     fn system_theme_update(&mut self, _keys: &[&'static str], _theme: &cosmic::cosmic_theme::Theme) -> app::Task<Message> {
         self.frost_epoch += 1;
+        icons::clear_theme_cache();
         Task::none()
     }
 
@@ -4425,12 +4549,12 @@ impl cosmic::Application for App {
                 // closing still to do.
                 if self.popup == Some(id) {
                     self.popup = None;
-                    // close() finds no popup and stops before telling the widgets.
-                    if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
-                        widgets::notify_popup_open(false);
-                    }
                     let close = self.close();
                     self.closing = Some((id, Instant::now()));
+                    // close() finds no popup and stops before telling the widgets.
+                    if !self.mode_widgets && !self.prefs.desktop_stacks.is_empty() {
+                        return Task::batch([close, fire(widgets::send_popup_open(false))]);
+                    }
                     return close;
                 }
             }
@@ -4447,8 +4571,10 @@ impl cosmic::Application for App {
                 self.cheer();
                 self.show_qr = false;
                 self.confirming = None;
-                // The QR holds the password: only on its page.
+                // The QR and hotspot password stay only on their own page.
                 self.wifi_qr = None;
+                self.hotspot_password = None;
+                self.hotspot_qr = None;
                 if page == Page::Hotspot {
                     if let Some(path) = self.net.hotspot.as_ref().map(|h| h.path.clone()) {
                         return run(async move { Message::HotspotPassword(sys::wifi_password(path).await) });
@@ -4547,6 +4673,8 @@ impl cosmic::Application for App {
                 } else if !air_was && self.air_wanted() && self.weather_wanted() {
                     tasks.push(self.update(Message::CheckWeather));
                 }
+                let live_places: HashSet<(i64, i64)> = self.prefs.weather_places.iter().map(weather::key).collect();
+                self.weather_others.retain(|k, _| live_places.contains(k));
                 if !usage_was && self.usage_wanted() {
                     tasks.push(self.read_usage());
                 }
@@ -4792,9 +4920,9 @@ impl cosmic::Application for App {
                 return self.read_recent_file_thumbs();
             }
             Message::RecentFileThumbs(thumbs) => {
-                for (key, thumb) in thumbs {
-                    if self.recent_files.iter().any(|f| f.path == key.0 && f.timestamp == key.1) {
-                        self.recent_file_thumbs.insert(key, Some(picture(thumb)));
+                for ((path, ts), thumb) in thumbs {
+                    if self.recent_files.iter().any(|f| f.path == path && f.timestamp == ts) {
+                        self.recent_file_thumbs.insert(path, (ts, Some(picture(thumb))));
                     }
                 }
             }
@@ -4894,6 +5022,7 @@ impl cosmic::Application for App {
                 }
                 text.push_str(&line);
                 self.note = iced::widget::text_editor::Content::with_text(&text);
+                self.refresh_note_checklist();
                 // Kept as an edit of the card is (see `save_note`).
                 self.note_changed = Some(Instant::now());
             }
@@ -4901,15 +5030,22 @@ impl cosmic::Application for App {
                 self.pref(|p| p.eye_care = on);
                 self.eye_care.set_enabled(on, Instant::now());
             }
-            Message::AppPoll => return run(async { Message::AppsRunning(crate::autoscene::running().await) }),
+            Message::AppPoll => {
+                if !self.apps_polling {
+                    self.apps_polling = true;
+                    return run(async { Message::AppsRunning(crate::autoscene::running().await) });
+                }
+            }
             // Not read this time: no news, and nothing "starts" when the next read works.
-            Message::AppsRunning(None) => {}
+            Message::AppsRunning(None) => self.apps_polling = false,
             Message::AppsRunning(Some(list)) => {
+                self.apps_polling = false;
                 let ids = self.scene_watch.apps(&self.prefs.scenes, &list);
                 return self.scenes_on(ids);
             }
             Message::InstalledApps(apps) => {
                 self.installed_apps = apps;
+                self.rebuild_app_icons();
             }
             Message::WindowsCapture => {
                 self.spun = Some(("windows", Instant::now()));
@@ -5130,10 +5266,14 @@ impl cosmic::Application for App {
                 return self.close();
             }
             Message::Note(action) => {
-                if action.is_edit() {
+                let edited = action.is_edit();
+                if edited {
                     self.note_changed = Some(Instant::now());
                 }
                 self.note.perform(action);
+                if edited {
+                    self.refresh_note_checklist();
+                }
             }
             Message::NoteCheck(line) => {
                 if let Some(text) = crate::checklist::toggle(&self.note.text(), line) {
@@ -5141,6 +5281,7 @@ impl cosmic::Application for App {
                     let cursor = self.note.cursor();
                     self.note = iced::widget::text_editor::Content::with_text(&text);
                     self.note.move_to(cursor);
+                    self.refresh_note_checklist();
                     if !private() {
                         self.note_changed = Some(Instant::now());
                         self.save_note();
@@ -5150,6 +5291,7 @@ impl cosmic::Application for App {
             Message::NoteClearDone => {
                 if let Some(text) = crate::checklist::clear_done(&self.note.text()) {
                     self.note = iced::widget::text_editor::Content::with_text(&text);
+                    self.refresh_note_checklist();
                     if !private() {
                         self.note_changed = Some(Instant::now());
                         self.save_note();
@@ -5182,7 +5324,7 @@ impl cosmic::Application for App {
                 self.ejecting = false;
             }
             Message::OpenPath(path) => {
-                crate::host::spawn("xdg-open", &[path.as_str()]);
+                crate::host::open_path(&path);
                 return self.close();
             }
             Message::Monitors(monitors) => {
@@ -5347,7 +5489,9 @@ impl cosmic::Application for App {
                     crate::clipboard::save_later(self.clipboard_history.clone());
                 }
                 if !self.prefs.desktop_stacks.is_empty() && !private() {
-                    self.alarms = crate::config::load_alarms();
+                    if crate::config::newer("alarms.json", &mut self.alarms_seen) {
+                        self.alarms = crate::config::load_alarms();
+                    }
                     // The habits and the clipboard's history too, where their
                     // cards are out there: read again when the other process saved them.
                     if self.prefs.is_pinned(Section::Habits) && crate::config::newer("habits.json", &mut self.habits_seen) {
@@ -5357,6 +5501,9 @@ impl cosmic::Application for App {
                         self.clipboard_fresh();
                         tasks.push(self.read_clipboard_thumbs());
                     }
+                }
+                if self.confetti.is_some_and(|at| at.elapsed().as_secs_f32() >= sky::CONFETTI) {
+                    self.confetti = None;
                 }
                 // Alarms go by the wall clock: right after a suspend too.
                 if !self.mode_widgets && self.alarms.iter().any(|a| a.at <= wall.as_second()) {
@@ -5470,8 +5617,9 @@ impl cosmic::Application for App {
                 // or not; while it's off, nothing is read.
                 if !self.mode_widgets {
                     if !self.prefs.net_panel {
-                        (self.traffic, self.speed) = (None, (0.0, 0.0));
-                    } else if self.traffic.is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(1900)) {
+                        (self.traffic, self.speed, self.traffic_reading) = (None, (0.0, 0.0), false);
+                    } else if !self.traffic_reading && self.traffic.is_none_or(|(at, _)| at.elapsed() >= Duration::from_millis(1900)) {
+                        self.traffic_reading = true;
                         tasks.push(run(async { Message::Traffic(system::traffic().await) }));
                     }
                     tasks.push(self.scenes_by_time());
@@ -5502,9 +5650,12 @@ impl cosmic::Application for App {
                 self.apply_clock();
                 self.dnd = DND.get();
                 self.dark = DARK.get();
-                // cosmic-comp's: the keyboard layouts, the touchpad.
+                // cosmic-comp's: the keyboard layouts, the touchpad, autotile.
                 self.layouts = keyboard::layouts();
                 self.touchpad = desktop::touchpad();
+                if self.workspaces.is_none() {
+                    self.tiling = Some(desktop::autotile());
+                }
             }
             Message::Network(net) => {
                 if let Some(net) = net {
@@ -5802,7 +5953,9 @@ impl cosmic::Application for App {
                 };
                 // Read when first shown, then at most each half hour.
                 let key = weather::key(&place);
-                if self.weather_others.get(&key).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30 * 60)) {
+                if self.weather_reading.contains(&key)
+                    || self.weather_others.get(&key).is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(30 * 60))
+                {
                     return Task::none();
                 }
                 self.weather_reading.insert(key);
@@ -5939,6 +6092,7 @@ impl cosmic::Application for App {
                 }
             }
             Message::Traffic(read) => {
+                self.traffic_reading = false;
                 if let (Some(now), Some(before)) = (read, self.traffic) {
                     self.speed = system::speed(before, now);
                 }
@@ -6211,7 +6365,7 @@ impl cosmic::Application for App {
                 });
             }
             Message::OpenUrl(url) => {
-                crate::host::spawn("xdg-open", &[url.as_str()]);
+                crate::host::open_url(&url);
                 return self.close();
             }
             Message::WhatsNew(open) => {
@@ -6711,9 +6865,15 @@ impl cosmic::Application for App {
     }
 
     fn subscription(&self) -> Subscription<Message> {
+        let pinned_audio = !self.mode_widgets
+            || self.prefs.is_pinned(Section::Audio)
+            || self.prefs.is_pinned(Section::Controls)
+            || self.prefs.is_pinned(Section::Island);
+        let pinned_controls = !self.mode_widgets || self.prefs.is_pinned(Section::Controls);
+        let pinned_notifications = !self.mode_widgets || self.prefs.is_pinned(Section::Notifications);
         let mut subs = vec![
             sys::changes().map(Message::Changed),
-            audio::changes().map(|()| Message::AudioChanged),
+            if pinned_audio { audio::changes().map(|()| Message::AudioChanged) } else { Subscription::none() },
             crate::config::changes().map(|()| Message::FlagsChanged),
             // A preview's settings are its own, never read again.
             if preview().is_some() { Subscription::none() } else { crate::config::prefs_changes().map(|()| Message::PrefsChanged) },
@@ -6721,8 +6881,8 @@ impl cosmic::Application for App {
             if self.mode_widgets || preview().is_some() { Subscription::none() } else { agent::subscription().map(Message::Secret) },
             if self.mode_widgets || preview().is_some() { Subscription::none() } else { crate::shortcut::subscription().map(|()| Message::Shortcut) },
             if self.mode_widgets { widgets::subscription().map(Message::WidgetIpc) } else { Subscription::none() },
-            desktop::a11y().map(Message::A11y),
-            desktop::screen_reader().map(Message::Reader),
+            if pinned_controls { desktop::a11y().map(Message::A11y) } else { Subscription::none() },
+            if pinned_controls { desktop::screen_reader().map(Message::Reader) } else { Subscription::none() },
             workspaces::subscription().map(Message::Workspaces),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick),
             if !self.mode_widgets && preview().is_none() && (self.prefs.sections.contains(&Section::Clipboard) || self.prefs.is_pinned(Section::Clipboard)) {
@@ -6738,10 +6898,26 @@ impl cosmic::Application for App {
             } else {
                 Subscription::none()
             },
-            // Seconds on the panel: drawn oftener than they turn, or a tick
-            // landing by a second's edge shows one twice and skips the next.
+            // Seconds on the panel: wake every 200 ms but only emit Message::Frame
+            // when the wall-clock second actually rolls over (1 redraw/s instead of 4).
             if !self.mode_widgets && self.prefs.clock && self.prefs.clock_seconds {
-                iced::time::every(Duration::from_millis(250)).map(|_| Message::Frame)
+                Subscription::run_with("clock-seconds", |_| {
+                    use cosmic::iced::stream;
+                    use futures::SinkExt;
+                    stream::channel(2, async |mut out| {
+                        let mut last = ZonedDateTime::now().second();
+                        loop {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                            let cur = ZonedDateTime::now().second();
+                            if cur != last {
+                                last = cur;
+                                if out.send(Message::Frame).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    })
+                })
             } else {
                 Subscription::none()
             },
@@ -6829,7 +7005,9 @@ impl cosmic::Application for App {
                 }
             }),
         ];
-        subs.push(notifications::subscription().map(Message::Notification));
+        if pinned_notifications {
+            subs.push(notifications::subscription().map(Message::Notification));
+        }
         // Our notifications' buttons heard only while one of them is out.
         if !self.noted.is_empty() {
             subs.push(desktop::answers().map(Message::NoteAnswer));

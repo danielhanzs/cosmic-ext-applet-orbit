@@ -57,6 +57,7 @@ fn note(app: &str, icon: &str, summary: &str, body: &str) -> Message {
         transient: true,
         key: 0,
         snoozed_until: None,
+        otp: notifications::otp_code(summary, body),
     }))
 }
 
@@ -167,8 +168,8 @@ impl App {
                 self.prefs.recent_files_open = true;
                 self.recent_files = crate::recent_files::preview();
                 self.recent_file_thumbs.clear();
-                for (key, thumb) in crate::recent_files::sample_thumbs_for(&self.recent_files) {
-                    self.recent_file_thumbs.insert(key, Some(super::picture(thumb)));
+                for ((path, ts), thumb) in crate::recent_files::sample_thumbs_for(&self.recent_files) {
+                    self.recent_file_thumbs.insert(path, (ts, Some(super::picture(thumb))));
                 }
             }
             Section::HomeAssistant => {

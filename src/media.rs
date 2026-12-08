@@ -209,18 +209,24 @@ async fn download(url: &str) -> Option<PathBuf> {
         return Some(file);
     }
     tokio::fs::create_dir_all(&dir).await.ok()?;
-    // Into a part file first: a cut-off download never passes for a cover.
-    let part = file.with_extension("part");
+    // Into a unique part file first: concurrent downloads never collide and a
+    // cut-off download never passes for a cover.
+    let suffix = crate::host::hex_random::<6>().unwrap_or_else(|| std::process::id().to_string());
+    let part = dir.join(format!("{:016x}.{}.{suffix}.part", fnv1a(url.as_bytes()), std::process::id()));
     // The player is a local app the user runs; its URL is trusted as much
-    // as the app, but curl still gets only plain HTTPS, small files.
-    let ok = crate::host::command("curl")
-        .args(["-sfL", "--globoff", "--proto", "=https", "--proto-redir", "=https"])
+    // as the app, but curl still gets only plain HTTPS, small files, no curlrc.
+    let mut cmd = crate::host::command("curl");
+    cmd.args(["-q", "-sfL", "--globoff", "--proto", "=https", "--proto-redir", "=https"])
         .args(["--max-time", "5", "--max-filesize", &MAX_COVER.to_string(), "-o"])
         .arg(&part)
+        .arg("--")
         .arg(url)
-        .status()
+        .kill_on_drop(true);
+    let ok = tokio::time::timeout(std::time::Duration::from_secs(7), cmd.status())
         .await
-        .is_ok_and(|s| s.success());
+        .ok()
+        .and_then(Result::ok)
+        .is_some_and(|s| s.success());
     if !ok || tokio::fs::rename(&part, &file).await.is_err() {
         _ = tokio::fs::remove_file(&part).await;
         return None;

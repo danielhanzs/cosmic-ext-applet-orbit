@@ -92,22 +92,64 @@ fn touchpad_files() -> (Option<std::path::PathBuf>, Vec<std::path::PathBuf>) {
 }
 
 fn touchpad_text() -> Option<(String, std::path::PathBuf)> {
+    const MAX_TOUCHPAD_BYTES: u64 = 64 * 1024;
     let (user, system) = touchpad_files();
     let user = user?;
-    let text = std::fs::read_to_string(&user)
-        .ok()
-        .or_else(|| system.iter().find_map(|p| std::fs::read_to_string(p).ok()))?;
+    // Refuse symlinks on the user config file; fall back to read-only system defaults.
+    let text = match crate::config::read_regular_string(&user, MAX_TOUCHPAD_BYTES) {
+        Ok(text) => Some(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            system.iter().find_map(|p| crate::config::read_regular_string(p, MAX_TOUCHPAD_BYTES).ok())
+        }
+        Err(_) => None,
+    }?;
     Some((text, user))
 }
 
-/// Where `state:`'s value is in the text.
+/// Where `state:`'s value is in the RON struct text (only outside string literals).
 fn state_value(text: &str) -> Option<std::ops::Range<usize>> {
-    let key = text.find("state")?;
-    let colon = key + text[key..].find(':')?;
-    let rest = &text[colon + 1..];
-    let start = colon + 1 + rest.len() - rest.trim_start().len();
-    let end = start + text[start..].find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(text.len() - start);
-    Some(start..end)
+    let trimmed = text.trim();
+    if !(trimmed.starts_with('(') && trimmed.ends_with(')')) {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let (mut i, mut depth, mut in_str) = (0usize, 0usize, false);
+    while i < bytes.len() {
+        if in_str {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'"' => in_str = true,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.checked_sub(1)?,
+            _ if depth == 1 && text[i..].starts_with("state") => {
+                let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_';
+                let after = i + "state".len();
+                let rest = text.get(after..)?;
+                let ws_len = rest.len() - rest.trim_start().len();
+                if prev_ok && rest[ws_len..].starts_with(':') {
+                    let colon = after + ws_len;
+                    let val_rest = &text[colon + 1..];
+                    let start = colon + 1 + val_rest.len() - val_rest.trim_start().len();
+                    let end = start + text[start..].find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(text.len() - start);
+                    if start < end {
+                        return Some(start..end);
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// None: no touchpad settings at all.
@@ -119,14 +161,16 @@ pub fn touchpad() -> Option<bool> {
 pub fn set_touchpad(enabled: bool) {
     let result = (|| {
         let (mut text, path) = touchpad_text().ok_or("no touchpad settings")?;
+        // Refuse if target is a symlink.
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing to overwrite symlinked touchpad settings".to_string());
+        }
         let range = state_value(&text).ok_or("no state in the touchpad settings")?;
         text.replace_range(range, if enabled { "Enabled" } else { "Disabled" });
-        std::fs::create_dir_all(path.parent().ok_or("no directory")?).map_err(|e| e.to_string())?;
-        // Written whole, for cosmic-comp, which watches the file.
-        let new = path.with_extension("new");
-        std::fs::write(&new, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&new, &path).map_err(|e| e.to_string())?;
-        Ok::<(), String>(())
+        // Written atomically via O_CREAT | O_EXCL temp file for cosmic-comp.
+        crate::config::write_atomic(&path, text.as_bytes(), false).map_err(|e| e.to_string())
     })();
     if let Err(err) = result {
         tracing::warn!("cannot set the touchpad: {err}");
@@ -178,6 +222,9 @@ mod tests {
     fn touchpad_state() {
         let text = "(\n    state: DisabledOnExternalMouse,\n    acceleration: None,\n)";
         assert_eq!(&text[super::state_value(text).unwrap()], "DisabledOnExternalMouse");
+        // Rejects non-RON or `state:` hidden inside string literals.
+        assert!(super::state_value("not ron state: Enabled").is_none());
+        assert!(super::state_value("(\n    note: \"state: Enabled\",\n)").is_none());
     }
 }
 
@@ -243,19 +290,29 @@ pub enum Answer {
 }
 
 /// Every notification's answers on the bus; whose they are, the caller
-/// tells by id.
+/// tells by id. Pinned to the unique owner of `org.freedesktop.Notifications`
+/// so no other peer on the session bus can forge `ActionInvoked`.
 pub fn answers() -> Subscription<Answer> {
     use futures::StreamExt;
     Subscription::run(|| {
         stream::channel(8, async |mut out| {
-            let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(NOTIFICATIONS).map(|r| r.build());
-            let signals = match (crate::bus::session().await, rule) {
-                (Ok(conn), Ok(rule)) => zbus::MessageStream::for_match_rule(rule, &conn, Some(16)).await,
-                (Err(err), _) | (_, Err(err)) => Err(err),
+            let setup = async {
+                let conn = crate::bus::session().await?;
+                let owner = crate::bus::name_owner(&conn, NOTIFICATIONS).await?;
+                let rule = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .interface(NOTIFICATIONS)?
+                    .sender(owner.as_str())?
+                    .build();
+                let signals = zbus::MessageStream::for_match_rule(rule, &conn, Some(16)).await?;
+                zbus::Result::Ok((owner, signals))
             };
-            match signals {
-                Ok(mut signals) => {
+            match setup.await {
+                Ok((owner, mut signals)) => {
                     while let Some(Ok(message)) = signals.next().await {
+                        if !message.header().sender().is_some_and(|s| s.as_str() == owner.as_str()) {
+                            continue;
+                        }
                         let answer = match message.header().member().map(|m| m.as_str()) {
                             Some("ActionInvoked") => message.body().deserialize().ok().map(|(id, key)| Answer::Invoked(id, key)),
                             Some("NotificationClosed") => {

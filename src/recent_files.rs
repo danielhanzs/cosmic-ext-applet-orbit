@@ -767,13 +767,24 @@ pub async fn scan(prefs: RecentFilesPrefs) -> Vec<RecentFile> {
 /// Opens a file with the desktop's default handler. Returns `false` if the file
 /// is missing or invalid so the caller can trigger a refresh.
 pub fn open_file(path: &str) -> bool {
-    if !path.starts_with('/') {
+    if !path.starts_with('/') || path.contains('\0') {
         return false;
     }
-    let p = Path::new(path);
-    if !crate::host::in_flatpak() && !p.is_file() {
-        tracing::info!("recent_files: file no longer exists on click");
-        return false;
+    if !crate::host::in_flatpak() {
+        let p = Path::new(path);
+        let Ok(meta) = fs::symlink_metadata(p) else {
+            tracing::info!("recent_files: file no longer exists on click");
+            return false;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return false;
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).and_then(|h| fs::canonicalize(h).ok())
+            && let Ok(canon) = fs::canonicalize(p)
+            && !is_allowed_in_home(&canon, &home)
+        {
+            return false;
+        }
     }
     crate::host::spawn("xdg-open", &[path]);
     true
@@ -781,7 +792,7 @@ pub fn open_file(path: &str) -> bool {
 
 /// Opens the containing folder of `path` in the default file manager.
 pub fn open_folder(path: &str) -> bool {
-    if !path.starts_with('/') {
+    if !path.starts_with('/') || path.contains('\0') {
         return false;
     }
     let Some(parent) = Path::new(path).parent().and_then(|p| p.to_str()) else {
@@ -790,8 +801,17 @@ pub fn open_folder(path: &str) -> bool {
     if !parent.starts_with('/') {
         return false;
     }
-    if !crate::host::in_flatpak() && !Path::new(parent).is_dir() {
-        return false;
+    if !crate::host::in_flatpak() {
+        let p = Path::new(parent);
+        if !p.is_dir() {
+            return false;
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).and_then(|h| fs::canonicalize(h).ok())
+            && let Ok(canon) = fs::canonicalize(p)
+            && !canon.starts_with(&home)
+        {
+            return false;
+        }
     }
     crate::host::spawn("xdg-open", &[parent]);
     true
@@ -953,18 +973,27 @@ fn decode_thumb_bytes(bytes: &[u8]) -> Option<image::RgbaImage> {
 }
 
 fn read_regular_bounded(path: &Path, max_bytes: u64, min_mtime: Option<i64>) -> Option<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
     let meta = fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() == 0 || meta.len() > max_bytes {
         return None;
     }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let fmeta = file.metadata().ok()?;
+    if !fmeta.is_file() || fmeta.len() == 0 || fmeta.len() > max_bytes {
+        return None;
+    }
     if let Some(min_ts) = min_mtime {
-        let mtime = meta.modified().ok().and_then(system_time_secs).unwrap_or(0);
+        let mtime = fmeta.modified().ok().and_then(system_time_secs).unwrap_or(0);
         if mtime < min_ts {
             return None;
         }
     }
-    let file = fs::File::open(path).ok()?;
-    let mut buf = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    let mut buf = Vec::with_capacity(fmeta.len().min(max_bytes) as usize);
     file.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
     (buf.len() as u64 <= max_bytes).then_some(buf)
 }
@@ -1085,7 +1114,7 @@ while [ "$#" -ge 5 ]; do
     fi
     if [ -n "$src" ]; then
         printf 'T\0%s\0' "$idx"
-        base64 < "$src" 2>/dev/null | tr -d '\n'
+        head -c 16777216 -- "$src" 2>/dev/null | base64 | tr -d '\n'
         printf '\0'
     fi
 done

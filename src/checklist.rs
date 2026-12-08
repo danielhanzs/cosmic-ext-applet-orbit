@@ -23,6 +23,7 @@ pub fn items(text: &str) -> Vec<(usize, bool, &str)> {
 }
 
 /// How many to-do lines are ticked and how many there are in total.
+#[cfg(test)]
 pub fn counts(text: &str) -> (usize, usize) {
     let mut done_count = 0;
     let mut total = 0;

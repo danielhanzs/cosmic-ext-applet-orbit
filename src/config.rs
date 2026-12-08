@@ -1385,6 +1385,31 @@ impl Prefs {
             tracing::warn!("cannot save settings: {err}");
         }
     }
+
+    /// Saves `Prefs` on a background thread with latest-wins ordering so card
+    /// fold/open animations and UI interactions never block on disk I/O.
+    pub fn save_later(&self) {
+        if std::env::var_os("ORBIT_PREVIEW").is_some() {
+            return;
+        }
+        use std::sync::{LazyLock, Mutex, atomic::{AtomicU64, Ordering}};
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        static LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+        let seq = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut shared = self.clone();
+        shared.take_commands();
+        std::thread::spawn(move || {
+            let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if SERIAL.load(Ordering::Relaxed) > seq {
+                return;
+            }
+            if let Some(c) = config()
+                && let Err(err) = c.set("prefs", &shared)
+            {
+                tracing::warn!("cannot save settings: {err}");
+            }
+        });
+    }
 }
 
 /// The commands the settings hold themselves (a scene's, the backups
@@ -1480,9 +1505,7 @@ fn config_home() -> Option<std::path::PathBuf> {
 /// The SSH places used lately, saved privately.
 pub fn save_recent_ssh(recent: &[String]) {
     if let Some(path) = private("recent-ssh.json") {
-        if let Err(err) = write_private(&path, &serde_json::to_vec(recent).unwrap_or_default()) {
-            tracing::warn!("cannot save the SSH places: {err}");
-        }
+        write_private_later(path, serde_json::to_vec(recent).unwrap_or_default());
     }
 }
 
@@ -1528,9 +1551,7 @@ pub fn load_focus() -> crate::pomodoro::Days {
 
 pub fn save_focus(days: &crate::pomodoro::Days) {
     if let Some(path) = private("focus.json") {
-        if let Err(err) = write_private(&path, &serde_json::to_vec(days).unwrap_or_default()) {
-            tracing::warn!("cannot save the focus minutes: {err}");
-        }
+        write_private_later(path, serde_json::to_vec(days).unwrap_or_default());
     }
 }
 
@@ -1541,9 +1562,7 @@ pub fn load_alarms() -> Vec<crate::alarms::Alarm> {
 
 pub fn save_alarms(alarms: &[crate::alarms::Alarm]) {
     if let Some(path) = private("alarms.json") {
-        if let Err(err) = write_private(&path, &serde_json::to_vec(alarms).unwrap_or_default()) {
-            tracing::warn!("cannot save the alarms: {err}");
-        }
+        write_private_later(path, serde_json::to_vec(alarms).unwrap_or_default());
     }
 }
 
@@ -1574,15 +1593,121 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
     if std::env::var_os("ORBIT_PREVIEW").is_some() {
         return Ok(());
     }
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    write_atomic(path, bytes, true)
+}
+
+/// Schedules a private write on a background worker thread, preserving per-path
+/// ordering so the UI thread never blocks on disk I/O or `fsync`.
+pub(crate) fn write_private_later(path: std::path::PathBuf, bytes: Vec<u8>) {
+    if std::env::var_os("ORBIT_PREVIEW").is_some() {
+        return;
+    }
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        sync::{Arc, LazyLock, Mutex},
+    };
+    type WriteLockMap = HashMap<PathBuf, (u64, Arc<Mutex<()>>)>;
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LOCKS: LazyLock<Mutex<WriteLockMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let seq = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let file_lock = {
+        let mut map = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(path.clone()).or_insert_with(|| (0, std::sync::Arc::new(Mutex::new(()))));
+        entry.0 = seq;
+        entry.1.clone()
+    };
+    std::thread::spawn(move || {
+        let _guard = file_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let current = LOCKS.lock().unwrap_or_else(|e| e.into_inner()).get(&path).map(|(s, _)| *s).unwrap_or(seq);
+        if current > seq {
+            return;
+        }
+        if let Err(err) = write_atomic(&path, &bytes, true) {
+            tracing::warn!("cannot save {}: {err}", path.display());
+        }
+    });
+}
+
+/// Atomically writes `bytes` to `path` via a random-named temp file opened with
+/// `O_CREAT | O_EXCL` so a pre-planted symlink in the same directory can never
+/// be followed. When `private` is true, parent directories are created `0o700`
+/// and the file is created `0o600`.
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    };
     let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
-    std::fs::create_dir_all(dir)?;
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&part)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(part, path)
+    if private {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    } else {
+        std::fs::create_dir_all(dir)?;
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("orbit");
+    let pid = std::process::id();
+    let mut part = None;
+    let mut file = None;
+    for _ in 0..8 {
+        let suffix = crate::host::hex_random::<8>().unwrap_or_else(|| format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let candidate = dir.join(format!(".{name}.{pid}.{suffix}.part"));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        if private {
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(f) => {
+                part = Some(candidate);
+                file = Some(f);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    let (Some(part), Some(mut file)) = (part, file) else {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not create unique temp file"));
+    };
+    let res = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&part, path)
+    })();
+    if res.is_err() {
+        _ = std::fs::remove_file(&part);
+    }
+    res
+}
+
+/// Reads a regular (non-symlink) file up to `max_bytes`, returning `InvalidData`
+/// if it is a symlink, non-regular file, or exceeds the limit.
+pub(crate) fn read_regular_bounded(path: &std::path::Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "not a regular file"));
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let fmeta = file.metadata()?;
+    if !fmeta.is_file() || fmeta.len() > max_bytes {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large or not regular"));
+    }
+    let mut buf = Vec::with_capacity(fmeta.len().min(max_bytes) as usize);
+    file.take(max_bytes + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds size limit"));
+    }
+    Ok(buf)
+}
+
+pub(crate) fn read_regular_string(path: &std::path::Path, max_bytes: u64) -> std::io::Result<String> {
+    let bytes = read_regular_bounded(path, max_bytes)?;
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 /// The user's tiles. A file that doesn't read (a hand edit gone wrong) is
@@ -2209,5 +2334,25 @@ mod tests {
         let json = serde_json::to_string(&prefs).unwrap();
         let loaded: Prefs = serde_json::from_str(&json).unwrap();
         assert!(!loaded.recent_files_open);
+    }
+
+    #[test]
+    fn write_atomic_sets_private_mode_and_read_regular_refuses_symlink() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let suffix = crate::host::hex_random::<8>().unwrap();
+        let root = std::env::temp_dir().join(format!("orbit-sec-test-{suffix}"));
+        let dir = root.join("private");
+        let file = dir.join("secret.json");
+        write_atomic(&file, b"hello", true).expect("write private");
+        assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(read_regular_string(&file, 64).unwrap(), "hello");
+        assert!(read_regular_string(&file, 3).is_err());
+
+        let link = dir.join("link.json");
+        symlink(&file, &link).unwrap();
+        assert!(read_regular_string(&link, 64).is_err());
+
+        _ = std::fs::remove_dir_all(&root);
     }
 }

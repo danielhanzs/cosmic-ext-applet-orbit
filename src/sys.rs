@@ -1116,9 +1116,9 @@ pub async fn user() -> Option<User> {
     };
     let name = get("RealName").await.unwrap_or(login);
     // The picture, read on the host (it's under /var/lib), a few MB at most.
-    let picture = match get("IconFile").await {
+    let picture = match get("IconFile").await.filter(|f| f.starts_with('/')) {
         Some(file) => {
-            let script = "test -f \"$1\" && head -c 4000000 \"$1\"";
+            let script = "test -f \"$1\" && head -c 4000000 -- \"$1\"";
             let read = crate::host::command("sh").args(["-c", script, "sh", &file]).kill_on_drop(true).output();
             let out = tokio::time::timeout(std::time::Duration::from_secs(5), read).await.ok().and_then(Result::ok);
             match out.filter(|o| o.status.success() && !o.stdout.is_empty()) {
