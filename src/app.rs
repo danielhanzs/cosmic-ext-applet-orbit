@@ -813,7 +813,7 @@ pub enum Message {
     OutputGone(desktop_widgets::WlOutput),
     Tick,
     /// Where the popup's surfaces are drawn: the frost goes behind them only.
-    Frost(Vec<frost::Pane>),
+    Frost(u64, Vec<frost::Pane>),
     KeepAwake(Option<u32>),
     Details(Option<sys::Details>),
     /// The network's name and its password, if it could be read.
@@ -2314,7 +2314,7 @@ impl App {
         for (name, label, message) in entries {
             menu = menu.push(self.item(named(name), label, None, false, Some(message)));
         }
-        let body = frost::measured(panel(menu.into(), MENU_WIDTH).padding([8, 0]), id, Message::MenuFrost);
+        let body = frost::measured(panel(menu.into(), MENU_WIDTH).padding([8, 0]), id);
         cosmic::widget::autosize::autosize(body, widget::Id::new("orbit-menu-autosize"))
             .limits(Limits::NONE.width(MENU_WIDTH).min_height(1.0).max_height(600.0))
             .into()
@@ -5429,7 +5429,10 @@ impl cosmic::Application for App {
                     }
                 }
             }
-            Message::Frost(panes) => {
+            Message::Frost(epoch, panes) => {
+                if epoch != self.frost_epoch {
+                    return Task::none();
+                }
                 let Some(id) = self.popup else { return Task::none() };
                 let theme = cosmic::theme::active();
                 // Frosted applets off: no blur at all.
@@ -5630,7 +5633,7 @@ impl cosmic::Application for App {
             // The blur's new shape from the frame just drawn, if it moved.
             Message::Frame => {
                 if let Some(panes) = frost::take_moved(self.frost_epoch) {
-                    return self.update(Message::Frost(panes));
+                    return self.update(Message::Frost(self.frost_epoch, panes));
                 }
             }
             Message::Changed(source) => return self.refresh(source),
@@ -7040,6 +7043,12 @@ impl cosmic::Application for App {
         if let Some(every) = self.frame_rate() {
             subs.push(iced::time::every(every).map(|_| Message::Frame));
         }
+        if !self.mode_widgets && (self.popup.is_some() || self.header_menu.is_some()) {
+            subs.push(frost::subscription().map(|u| match u {
+                frost::Update::Panes(epoch, panes) => Message::Frost(epoch, panes),
+                frost::Update::Measured(id, size) => Message::MenuFrost(id, size),
+            }));
+        }
         Subscription::batch(subs)
     }
 
@@ -7358,7 +7367,7 @@ impl cosmic::Application for App {
         };
         // Full screen keeps libcosmic's blur of the whole popup.
         let body: Element<'_, Message> =
-            if layout == Layout::Fullscreen { body } else { frost::collect(body, self.frost_epoch, self.frame_rate().is_some(), Message::Frost).into() };
+            if layout == Layout::Fullscreen { body } else { frost::collect(body, self.frost_epoch, self.frame_rate().is_some()).into() };
         let body: Element<'_, Message> = if preview().is_some() {
             // A demo's: as tall as a dropdown may be, less the frame.
             let tall = demo::card().filter(|_| layout == Layout::Dropdown).map(|_| self.screen.1 as f32 - self.panel_room() - self.far_panels - 8.0);

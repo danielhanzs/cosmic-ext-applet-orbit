@@ -13,9 +13,10 @@
 //! the opening animation move them where drawn. So:
 //!
 //! - [`collect`] wraps the popup's content. On every frame drawn it gathers
-//!   what the [`pane`]s inside report and, when that changed, sends it out:
-//!   at once when still, or through [`take_moved`] on the next frame's tick
-//!   while things move (see [`Collect`] for why).
+//!   what the [`pane`]s inside report and, when that changed, delivers it
+//!   outside `RedrawRequested`: via [`subscription`] when still, or through
+//!   [`take_moved`] on the next frame's tick while things move (see [`Collect`]
+//!   for why).
 //! - [`scrolled`] wraps a scrollable. Inside it, widgets are laid out where
 //!   they'd be unscrolled and told the visible part of the content as their
 //!   viewport, so the offset is that viewport's corner less the scrollable's.
@@ -33,15 +34,98 @@
 //! of one `update` call down the tree: nothing outlives the call.
 
 use std::cell::RefCell;
+use std::sync::{Mutex, OnceLock};
 
 use cosmic::iced::{
-    Event, Length, Rectangle, Size, Vector,
+    Event, Length, Rectangle, Size, Subscription, Vector,
     advanced::{
         Clipboard, Layout, Shell, layout, mouse, overlay, renderer,
         widget::{Operation, Tree, Widget, tree},
     },
     window,
 };
+
+/// A blur update gathered while drawing, delivered on the next event-loop turn
+/// via [`subscription`] instead of synchronously inside `RedrawRequested`.
+///
+/// Publishing a message during `RedrawRequested` makes `iced_winit` run
+/// `build_user_interfaces()` → `window.state.synchronize()`, which can update
+/// a popup's viewport to a newly arrived Wayland configure/scale without
+/// calling `configure_surface()`, panicking in `tiny-skia` (`Create pixel map`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    Panes(u64, Vec<Pane>),
+    Measured(window::Id, Size),
+}
+
+#[derive(Default)]
+struct Pending {
+    panes: Option<(u64, Vec<Pane>)>,
+    measured: Option<(window::Id, Size)>,
+}
+
+struct Bus {
+    pending: Mutex<Pending>,
+    notify: tokio::sync::Notify,
+}
+
+static BUS: OnceLock<Bus> = OnceLock::new();
+
+fn bus() -> &'static Bus {
+    BUS.get_or_init(|| Bus { pending: Mutex::new(Pending::default()), notify: tokio::sync::Notify::new() })
+}
+
+fn queue_panes(epoch: u64, panes: Vec<Pane>) {
+    let b = bus();
+    {
+        let mut p = b.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.panes = Some((epoch, panes));
+    }
+    b.notify.notify_one();
+}
+
+fn queue_measured(id: window::Id, size: Size) {
+    let b = bus();
+    {
+        let mut p = b.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.measured = Some((id, size));
+    }
+    b.notify.notify_one();
+}
+
+fn take_pending() -> (Option<(u64, Vec<Pane>)>, Option<(window::Id, Size)>) {
+    let mut p = bus().pending.lock().unwrap_or_else(|e| e.into_inner());
+    (p.panes.take(), p.measured.take())
+}
+
+/// Streams blur updates queued by [`Collect`] and [`Measured`] outside
+/// `RedrawRequested`.
+pub fn subscription() -> Subscription<Update> {
+    use cosmic::iced::stream;
+    use futures::SinkExt;
+    Subscription::run_with("frost-blur", |_| {
+        stream::channel(4, async |mut out| {
+            let b = bus();
+            loop {
+                let (panes, measured) = take_pending();
+                let had = panes.is_some() || measured.is_some();
+                if let Some((epoch, panes)) = panes
+                    && out.send(Update::Panes(epoch, panes)).await.is_err()
+                {
+                    break;
+                }
+                if let Some((id, size)) = measured
+                    && out.send(Update::Measured(id, size)).await.is_err()
+                {
+                    break;
+                }
+                if !had {
+                    b.notify.notified().await;
+                }
+            }
+        })
+    })
+}
 
 /// A surface where drawn on the popup, and the part of the popup it can show
 /// in (the scrolling's bounds, or the popup's).
@@ -265,29 +349,25 @@ type Content<'a, Message, Theme, Renderer> = cosmic::iced::Element<'a, Message, 
 /// Gathers where the panes inside are drawn, every frame, and says when it
 /// changed or `epoch` did (for when the blur has to be asked for again).
 ///
-/// A message sent while drawing has iced update the app, lay the popup out
-/// again and redraw, all within the one frame. While something moves with
-/// time, that layout is a little further on, the panes have moved again,
-/// and so on until iced gives up (three times over each frame, each with
-/// a blur asked for: slow in software, and the blur a step off what shows).
-/// Worse, the popup's size can change in between, and drawing to a buffer
-/// of the old size panics in tiny-skia. So while `live` (another
-/// `Message::Frame` sure to come), the change waits for that tick instead:
-/// see [`take_moved`].
+/// A message sent synchronously while drawing has iced update the app,
+/// synchronize every window's size, lay the popup out again and redraw, all
+/// within the one frame — without reconfiguring the `tiny-skia` surface if a
+/// popup resized concurrently, which panics in `PixmapMut::from_bytes`
+/// ("Create pixel map"). So while `live` (another `Message::Frame` sure to
+/// come), the change waits for that tick ([`take_moved`]), and when still it
+/// is queued for [`subscription`] on the next event-loop turn instead.
 pub struct Collect<'a, Message, Theme, Renderer> {
     content: Content<'a, Message, Theme, Renderer>,
     epoch: u64,
     live: bool,
-    on_change: Box<dyn Fn(Vec<Pane>) -> Message + 'a>,
 }
 
 pub fn collect<'a, Message, Theme, Renderer>(
     content: impl Into<Content<'a, Message, Theme, Renderer>>,
     epoch: u64,
     live: bool,
-    on_change: impl Fn(Vec<Pane>) -> Message + 'a,
 ) -> Collect<'a, Message, Theme, Renderer> {
-    Collect { content: content.into(), epoch, live, on_change: Box::new(on_change) }
+    Collect { content: content.into(), epoch, live }
 }
 
 impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Collect<'_, Message, Theme, Renderer> {
@@ -358,11 +438,11 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
             } else {
                 blur.moved = None;
                 blur.asked = Some(gathered.clone());
-                Some(gathered.1)
+                Some(gathered)
             }
         });
-        if let Some(panes) = publish {
-            shell.publish((self.on_change)(panes));
+        if let Some((epoch, panes)) = publish {
+            queue_panes(epoch, panes);
         }
     }
 
@@ -521,20 +601,18 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
 
 element!(Anchor);
 
-/// The whole of a popup's own surface: says its size whenever it's drawn
-/// at a new one, so its blur can be asked for.
+/// The whole of a popup's own surface: queues its size whenever it's drawn
+/// at a new one, so its blur can be asked for via [`subscription`].
 pub struct Measured<'a, Message, Theme, Renderer> {
     content: Content<'a, Message, Theme, Renderer>,
     id: window::Id,
-    on_size: Box<dyn Fn(window::Id, Size) -> Message + 'a>,
 }
 
 pub fn measured<'a, Message, Theme, Renderer>(
     content: impl Into<Content<'a, Message, Theme, Renderer>>,
     id: window::Id,
-    on_size: impl Fn(window::Id, Size) -> Message + 'a,
 ) -> Measured<'a, Message, Theme, Renderer> {
-    Measured { content: content.into(), id, on_size: Box::new(on_size) }
+    Measured { content: content.into(), id }
 }
 
 impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for Measured<'_, Message, Theme, Renderer> {
@@ -562,7 +640,7 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
                 true
             });
             if changed {
-                shell.publish((self.on_size)(id, size));
+                queue_measured(id, size);
             }
         }
         self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
@@ -615,5 +693,97 @@ mod tests {
     #[test]
     fn fractional_bounds_go_inward() {
         assert_eq!(rounded(rect(0.4, 0.6, 10.2, 10.0), 0.0), vec![rect(1.0, 1.0, 9.0, 9.0)]);
+    }
+
+    /// No-op renderer for tests (iced's `impl Renderer for ()` is debug-only).
+    struct TestRenderer;
+
+    impl renderer::Renderer for TestRenderer {
+        fn start_layer(&mut self, _bounds: Rectangle) {}
+        fn end_layer(&mut self) {}
+        fn start_transformation(&mut self, _transformation: cosmic::iced::Transformation) {}
+        fn end_transformation(&mut self) {}
+        fn fill_quad(&mut self, _quad: renderer::Quad, _background: impl Into<cosmic::iced::Background>) {}
+        fn reset(&mut self, _new_bounds: Rectangle) {}
+        fn allocate_image(
+            &mut self,
+            _handle: &cosmic::iced::advanced::image::Handle,
+            _callback: impl FnOnce(Result<cosmic::iced::advanced::image::Allocation, cosmic::iced::advanced::image::Error>) + Send + 'static,
+        ) {
+        }
+    }
+
+    /// Minimal leaf widget for driving `Widget::update` in tests.
+    struct BoxWidget(Size);
+
+    impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Renderer> for BoxWidget {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fixed(self.0.width), Length::Fixed(self.0.height))
+        }
+
+        fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, _limits: &layout::Limits) -> layout::Node {
+            layout::Node::new(self.0)
+        }
+
+        fn draw(
+            &self,
+            _tree: &Tree,
+            _renderer: &mut Renderer,
+            _theme: &Theme,
+            _style: &renderer::Style,
+            _layout: Layout<'_>,
+            _cursor: mouse::Cursor,
+            _viewport: &Rectangle,
+        ) {
+        }
+    }
+
+    static TEST_BUS_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn measured_does_not_publish_during_redraw() {
+        let _guard = TEST_BUS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_pending();
+        let id = window::Id::unique();
+        let size = Size::new(220.0, 127.0);
+        let child: Content<'_, (), (), TestRenderer> = Content::new(BoxWidget(size));
+        let mut widget = measured(child, id);
+        let mut tree = Tree::new(&widget as &dyn Widget<_, _, _>);
+        let node = widget.layout(&mut tree, &TestRenderer, &layout::Limits::NONE);
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        let mut clipboard = cosmic::iced::advanced::clipboard::Null;
+        let event = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let viewport = Rectangle::with_size(size);
+
+        widget.update(&mut tree, &event, Layout::new(&node), mouse::Cursor::Unavailable, &TestRenderer, &mut clipboard, &mut shell, &viewport);
+
+        // Publishing during RedrawRequested makes iced_winit call build_user_interfaces ->
+        // window.state.synchronize() without reconfiguring the tiny-skia surface, panicking
+        // in PixmapMut::from_bytes ("Create pixel map").
+        assert!(messages.is_empty(), "Measured::update must not publish synchronously during RedrawRequested");
+        assert_eq!(take_pending().1, Some((id, size)));
+    }
+
+    #[test]
+    fn collect_does_not_publish_during_redraw_when_idle() {
+        let _guard = TEST_BUS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_pending();
+        let size = Size::new(360.0, 480.0);
+        let child: Content<'_, (), (), TestRenderer> = pane(Content::new(BoxWidget(size))).into();
+        let mut widget = collect(child, 999, false);
+        let mut tree = Tree::new(&widget as &dyn Widget<_, _, _>);
+        let node = widget.layout(&mut tree, &TestRenderer, &layout::Limits::NONE);
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        let mut clipboard = cosmic::iced::advanced::clipboard::Null;
+        let event = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let viewport = Rectangle::with_size(size);
+
+        widget.update(&mut tree, &event, Layout::new(&node), mouse::Cursor::Unavailable, &TestRenderer, &mut clipboard, &mut shell, &viewport);
+
+        assert!(messages.is_empty(), "Collect::update must not publish synchronously during RedrawRequested");
+        let (panes, _) = take_pending();
+        assert_eq!(panes, Some((999, vec![Pane { bounds: viewport, clip: viewport }])));
     }
 }
