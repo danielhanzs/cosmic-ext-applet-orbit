@@ -166,9 +166,18 @@ pub async fn toggle_stream_mute(index: u32) {
     _ = run("pactl", &["set-sink-input-mute", &index.to_string(), "toggle"]).await;
 }
 
+fn set_default_argv<'a>(subcmd: &'a str, name: &'a str) -> Option<[&'a str; 3]> {
+    (!name.is_empty() && !name.starts_with('-')).then_some(["--", subcmd, name])
+}
+
+fn set_card_profile_argv<'a>(card: &'a str, profile: &'a str) -> Option<[&'a str; 4]> {
+    (!card.is_empty() && !card.starts_with('-') && !profile.is_empty() && !profile.starts_with('-'))
+        .then_some(["--", "set-card-profile", card, profile])
+}
+
 pub async fn set_input(name: String) {
-    if !name.is_empty() && !name.starts_with('-') {
-        _ = run("pactl", &["set-default-source", "--", &name]).await;
+    if let Some(args) = set_default_argv("set-default-source", &name) {
+        _ = run("pactl", &args).await;
     }
 }
 
@@ -186,8 +195,8 @@ pub async fn toggle_mute(mic: bool) {
 }
 
 pub async fn set_output(name: String) {
-    if !name.is_empty() && !name.starts_with('-') {
-        _ = run("pactl", &["set-default-sink", "--", &name]).await;
+    if let Some(args) = set_default_argv("set-default-sink", &name) {
+        _ = run("pactl", &args).await;
     }
 }
 
@@ -278,8 +287,8 @@ pub async fn bt_cards() -> Vec<BtCard> {
 }
 
 pub async fn set_card_profile(card: String, profile: String) {
-    if !card.is_empty() && !card.starts_with('-') && !profile.is_empty() && !profile.starts_with('-') {
-        _ = crate::host::output("pactl", &["set-card-profile", "--", &card, &profile], 5).await;
+    if let Some(args) = set_card_profile_argv(&card, &profile) {
+        _ = crate::host::output("pactl", &args, 5).await;
     }
 }
 
@@ -321,7 +330,28 @@ pub fn changes() -> Subscription<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{headphones, label};
+    use super::{headphones, label, set_card_profile_argv, set_default_argv};
+
+    #[test]
+    fn pactl_mutator_argv_places_separator_before_subcommand() {
+        assert_eq!(
+            set_default_argv("set-default-sink", "bluez_output.80:C3:BA:95:1A:EF"),
+            Some(["--", "set-default-sink", "bluez_output.80:C3:BA:95:1A:EF"])
+        );
+        assert_eq!(
+            set_default_argv("set-default-source", "alsa_input.pci"),
+            Some(["--", "set-default-source", "alsa_input.pci"])
+        );
+        assert_eq!(set_default_argv("set-default-sink", ""), None);
+        assert_eq!(set_default_argv("set-default-sink", "--bad"), None);
+
+        assert_eq!(
+            set_card_profile_argv("bluez_card.AA_BB", "a2dp-sink"),
+            Some(["--", "set-card-profile", "bluez_card.AA_BB", "a2dp-sink"])
+        );
+        assert_eq!(set_card_profile_argv("-card", "a2dp-sink"), None);
+        assert_eq!(set_card_profile_argv("bluez_card.AA_BB", "-prof"), None);
+    }
 
     #[test]
     fn headphones_by_form_or_jack() {

@@ -317,6 +317,23 @@ impl State {
     }
 }
 
+/// True only when `fd` is an open Unix domain socket (never touches or closes unrelated FDs).
+fn is_unix_socket(fd: RawFd) -> bool {
+    let mut domain: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: `domain` and `len` are valid stack pointers for `getsockopt`.
+    let rc = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_DOMAIN,
+            (&raw mut domain).cast(),
+            &raw mut len,
+        )
+    };
+    rc == 0 && domain == libc::AF_UNIX
+}
+
 fn run(
     tx: mpsc::Sender<Event>,
     rx: calloop::channel::Channel<Command>,
@@ -325,12 +342,13 @@ fn run(
     let socket = std::env::var("X_PRIVILEGED_WAYLAND_SOCKET")
         .ok()
         .and_then(|fd| fd.parse::<RawFd>().ok())
+        .filter(|&fd| is_unix_socket(fd))
         .map(|fd| unsafe { UnixStream::from_raw_fd(fd) })
         // A copy that closes on exec, the one handed down closed: no
         // program started from here (the widgets, an app launched) gets it.
         .and_then(|socket| socket.try_clone().ok());
-    let conn = match socket {
-        Some(socket) => Connection::from_socket(socket)?,
+    let conn = match socket.and_then(|socket| Connection::from_socket(socket).ok()) {
+        Some(conn) => conn,
         None => Connection::connect_to_env()?,
     };
     let (globals, event_queue) = registry_queue_init(&conn)?;
@@ -779,5 +797,15 @@ mod tests {
         let big = build_thumbnail("w".into(), 560, 360, wl_shm::Format::Abgr8888, vec![0; 560 * 360 * 4]).unwrap();
         assert_eq!((big.width, big.height), (280, 180));
         assert!(build_thumbnail("w".into(), 2, 2, wl_shm::Format::Abgr8888, vec![0; 4]).is_none());
+    }
+
+    #[test]
+    fn unix_socket_check_distinguishes_sockets_from_other_fds() {
+        use std::os::fd::AsRawFd;
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert!(is_unix_socket(a.as_raw_fd()));
+        let file = std::fs::File::open("/dev/null").unwrap();
+        assert!(!is_unix_socket(file.as_raw_fd()));
+        assert!(!is_unix_socket(-1));
     }
 }
