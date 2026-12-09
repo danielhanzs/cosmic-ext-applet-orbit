@@ -2847,7 +2847,7 @@ impl App {
             .configs_for_output(&applet.output_name)
             .into_iter()
             .filter(|p| p.anchor == far && !p.autohide_enabled())
-            .map(|p| (2 * p.padding + p.size.get_applet_icon_size_with_padding(false) + p.get_effective_anchor_gap()) as f32)
+            .map(|p| (2 * p.padding_override.unwrap_or(4) + p.size.get_applet_icon_size_with_padding(false) + p.get_effective_anchor_gap()) as f32)
             .sum()
     }
 

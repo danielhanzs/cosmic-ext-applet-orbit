@@ -301,10 +301,10 @@ pub fn answers() -> Subscription<Answer> {
                 let owner = crate::bus::name_owner(&conn, NOTIFICATIONS).await?;
                 let rule = zbus::MatchRule::builder()
                     .msg_type(zbus::message::Type::Signal)
-                    .interface(NOTIFICATIONS)?
-                    .sender(owner.as_str())?
-                    .build();
-                let signals = zbus::MessageStream::for_match_rule(rule, &conn, Some(16)).await?;
+                    .interface(NOTIFICATIONS)
+                    .sender(owner.as_str())
+                    .build()?;
+                let signals = zbus::MessageStream::for_match_rule(rule, &conn, std::num::NonZero::new(16)).await?;
                 zbus::Result::Ok((owner, signals))
             };
             match setup.await {

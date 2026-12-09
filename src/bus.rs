@@ -53,12 +53,12 @@ where
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .interface("org.freedesktop.portal.Request")
-        .and_then(|r| r.member("Response"))
-        .and_then(|r| r.sender(portal_owner.as_str()))
-        .and_then(|r| r.path(path.as_str()))
-        .map_err(fail)?
-        .build();
-    let mut responses = zbus::MessageStream::for_match_rule(rule, &conn, Some(1)).await.map_err(fail)?;
+        .member("Response")
+        .sender(portal_owner.as_str())
+        .path(path.as_str())
+        .build()
+        .map_err(fail)?;
+    let mut responses = zbus::MessageStream::for_match_rule(rule, &conn, std::num::NonZero::new(1)).await.map_err(fail)?;
     conn.call_method(Some(portal_owner.as_str()), "/org/freedesktop/portal/desktop", Some(interface), method, &body(token))
         .await
         .map_err(fail)?;

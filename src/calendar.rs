@@ -189,8 +189,8 @@ async fn open_marked(
     method: &str,
 ) -> zbus::Result<Vec<((String, OwnedObjectPath), bool)>> {
     let objects = zbus::fdo::ObjectManagerProxy::builder(conn)
-        .destination(SOURCES)?
-        .path("/org/gnome/evolution/dataserver/SourceManager")?
+        .destination(SOURCES)
+        .path("/org/gnome/evolution/dataserver/SourceManager")
         .build()
         .await?
         .get_managed_objects()
@@ -429,8 +429,8 @@ pub async fn calendars() -> Vec<Listed> {
     let Ok(conn) = crate::bus::session().await else { return Vec::new() };
     let objects = async {
         zbus::fdo::ObjectManagerProxy::builder(&conn)
-            .destination(SOURCES)?
-            .path("/org/gnome/evolution/dataserver/SourceManager")?
+            .destination(SOURCES)
+            .path("/org/gnome/evolution/dataserver/SourceManager")
             .build()
             .await?
             .get_managed_objects()

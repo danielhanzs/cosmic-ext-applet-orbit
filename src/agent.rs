@@ -167,8 +167,8 @@ pub fn subscription() -> Subscription<Event> {
         stream::channel(4, async |mut out| {
             let (tx, mut rx) = mpsc::channel(4);
             let conn = async {
-                let conn = zbus::connection::Builder::system()?
-                    .serve_at("/org/freedesktop/NetworkManager/SecretAgent", Agent { requests: tx })?
+                let conn = zbus::connection::Builder::system()
+                    .serve_at("/org/freedesktop/NetworkManager/SecretAgent", Agent { requests: tx })
                     .build()
                     .await?;
                 register(&conn).await?;
@@ -293,12 +293,12 @@ mod keyring {
         let owner = crate::bus::name_owner(conn, SERVICE).await?;
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .interface("org.freedesktop.Secret.Prompt")?
-            .member("Completed")?
-            .sender(owner.as_str())?
-            .path(path.as_str())?
-            .build();
-        let mut completed = zbus::MessageStream::for_match_rule(rule, conn, Some(1)).await?;
+            .interface("org.freedesktop.Secret.Prompt")
+            .member("Completed")
+            .sender(owner.as_str())
+            .path(path.as_str())
+            .build()?;
+        let mut completed = zbus::MessageStream::for_match_rule(rule, conn, std::num::NonZero::new(1)).await?;
         conn.call_method(Some(owner.as_str()), &path, Some("org.freedesktop.Secret.Prompt"), "Prompt", &("",))
             .await?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(100);

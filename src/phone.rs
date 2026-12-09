@@ -125,9 +125,9 @@ pub async fn dismiss(path: String) {
 pub fn changes() -> Subscription<()> {
     Subscription::run(|| {
         stream::channel(4, async |mut out| {
-            let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).path_namespace(ROOT).map(|r| r.build());
+            let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).path_namespace(ROOT).build();
             let signals = match (crate::bus::session().await, rule) {
-                (Ok(conn), Ok(rule)) => MessageStream::for_match_rule(rule, &conn, Some(64)).await,
+                (Ok(conn), Ok(rule)) => MessageStream::for_match_rule(rule, &conn, std::num::NonZero::new(64)).await,
                 (Err(err), _) | (_, Err(err)) => Err(err),
             };
             match signals {

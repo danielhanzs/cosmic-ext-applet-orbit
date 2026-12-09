@@ -240,9 +240,7 @@ async fn daemon() -> Option<NotificationsAppletProxy<'static>> {
         .get_or_init(|| async {
             let fd: RawFd = std::env::var("COSMIC_NOTIFICATIONS").ok()?.parse().ok()?;
             let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
-            stream.set_nonblocking(true).ok()?;
-            let stream = tokio::net::UnixStream::from_std(stream).ok()?;
-            let conn = Builder::socket(stream).p2p().build().await.ok()?;
+            let conn = Builder::unix_stream(stream).p2p().build().await.ok()?;
             NotificationsAppletProxy::new(&conn).await.ok()
         })
         .await

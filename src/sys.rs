@@ -23,7 +23,7 @@ where
 {
     let builder = zbus::proxy::Builder::<T>::new(conn).cache_properties(CacheProperties::No);
     match path {
-        Some(path) => builder.path(path.into_inner())?.build().await,
+        Some(path) => builder.path(path.into_inner()).build().await,
         None => builder.build().await,
     }
 }
@@ -411,8 +411,8 @@ type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVal
 pub async fn bluetooth() -> zbus::Result<Bluetooth> {
     let conn = crate::bus::system().await?;
     let objects: Objects = zbus::fdo::ObjectManagerProxy::builder(&conn)
-        .destination("org.bluez")?
-        .path("/")?
+        .destination("org.bluez")
+        .path("/")
         .build()
         .await?
         .get_managed_objects()
@@ -474,11 +474,11 @@ async fn set_property(
     value: Value<'_>,
 ) -> zbus::Result<()> {
     zbus::fdo::PropertiesProxy::builder(conn)
-        .destination(service)?
-        .path(path)?
+        .destination(service)
+        .path(path)
         .build()
         .await?
-        .set(iface.try_into()?, name, value)
+        .set(iface.try_into()?, name, &value)
         .await
         .map_err(Into::into)
 }
@@ -854,12 +854,12 @@ pub fn changes() -> Subscription<Source> {
             for (conn, path, source) in watch {
                 let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal);
                 let rule = if path == "/" {
-                    rule.path("/").and_then(|r| r.interface("org.freedesktop.DBus.ObjectManager"))
+                    rule.path("/").interface("org.freedesktop.DBus.ObjectManager")
                 } else {
                     rule.path_namespace(path)
                 };
-                let Ok(rule) = rule.map(|r| r.build()) else { continue };
-                match MessageStream::for_match_rule(rule, conn, Some(64)).await {
+                let Ok(rule) = rule.build() else { continue };
+                match MessageStream::for_match_rule(rule, conn, std::num::NonZero::new(64)).await {
                     Ok(s) => streams.push(s.map(move |_| source).boxed()),
                     Err(err) => tracing::warn!("cannot watch {path}: {err}"),
                 }
@@ -868,21 +868,21 @@ pub fn changes() -> Subscription<Source> {
             let rule = MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
                 .path("/org/mpris/MediaPlayer2")
-                .expect("valid path")
-                .build();
-            if let Ok(s) = MessageStream::for_match_rule(rule, &session, Some(64)).await {
+                .build()
+                .expect("valid path");
+            if let Ok(s) = MessageStream::for_match_rule(rule, &session, std::num::NonZero::new(64)).await {
                 streams.push(s.map(|_| Source::Media).boxed());
             }
             // A player quitting says nothing on its path: the bus tells.
             let gone = MatchRule::builder()
                 .msg_type(zbus::message::Type::Signal)
                 .sender("org.freedesktop.DBus")
-                .and_then(|r| r.interface("org.freedesktop.DBus"))
-                .and_then(|r| r.member("NameOwnerChanged"))
-                .and_then(|r| r.arg0ns("org.mpris.MediaPlayer2"))
-                .map(|r| r.build());
+                .interface("org.freedesktop.DBus")
+                .member("NameOwnerChanged")
+                .arg0ns("org.mpris.MediaPlayer2")
+                .build();
             if let Ok(gone) = gone {
-                if let Ok(s) = MessageStream::for_match_rule(gone, &session, Some(64)).await {
+                if let Ok(s) = MessageStream::for_match_rule(gone, &session, std::num::NonZero::new(64)).await {
                     streams.push(s.map(|_| Source::Media).boxed());
                 }
             }
@@ -1153,8 +1153,8 @@ pub struct Drive {
 pub async fn drives() -> zbus::Result<Vec<Drive>> {
     let conn = crate::bus::system().await?;
     let objects: Objects = zbus::fdo::ObjectManagerProxy::builder(&conn)
-        .destination(UDISKS)?
-        .path("/org/freedesktop/UDisks2")?
+        .destination(UDISKS)
+        .path("/org/freedesktop/UDisks2")
         .build()
         .await?
         .get_managed_objects()

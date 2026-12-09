@@ -78,7 +78,7 @@ pub fn panel_insets_from(
         if p.autohide_enabled() {
             continue;
         }
-        let thickness = (2 * p.padding
+        let thickness = (2 * p.padding_override.unwrap_or(4)
             + p.size.get_applet_icon_size_with_padding(false)
             + p.get_effective_anchor_gap()) as i32;
         match p.anchor {
