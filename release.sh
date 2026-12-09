@@ -37,8 +37,8 @@ run() {
 # rustup's cargo, when the shell's PATH doesn't have it.
 export PATH="$HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null || { echo "No cargo: install Rust from https://rustup.rs" >&2; exit 1; }
-pkg-config --exists xkbcommon wayland-client 2>/dev/null || {
-    echo "Building needs: sudo apt install libxkbcommon-dev libwayland-dev pkg-config" >&2
+pkg-config --exists xkbcommon 2>/dev/null || {
+    echo "Building needs: sudo apt install libxkbcommon-dev pkg-config" >&2
     exit 1
 }
 
