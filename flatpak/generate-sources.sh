@@ -7,22 +7,15 @@
 set -e
 cd "$(dirname "$0")/.."
 python3 "$1" Cargo.lock -o flatpak/cargo-sources.json
-# Cargo.toml patches cosmic-protocols through a second spelling of its URL,
-# ending in "//" (as COSMIC's applets do), which the generator folds into the
-# first: point that one at the vendored crates too.
+# If the first crate alphabetically is a git crate (like a11y-zbus), its shell
+# copy runs before any crates.io archive has created cargo/vendor/.
 python3 - <<'PY'
 import json
 path = "flatpak/cargo-sources.json"
 sources = json.load(open(path))
-extra = (
-    '\n[source."https://github.com/pop-os/cosmic-protocols//"]\n'
-    'git = "https://github.com/pop-os/cosmic-protocols//"\n'
-    'replace-with = "vendored-sources"\n'
-    'rev = "c0cff4d"\n'
-)
-for source in sources:
-    if source.get("type") == "inline" and source.get("dest-filename") == "config":
-        if extra not in source["contents"]:
-            source["contents"] += extra
+mkdir_entry = {"type": "shell", "commands": ["mkdir -p cargo/vendor"]}
+if mkdir_entry not in sources:
+    idx = next((i for i, s in enumerate(sources) if s.get("type") == "shell"), len(sources))
+    sources.insert(idx, mkdir_entry)
 json.dump(sources, open(path, "w"), indent=4)
 PY
