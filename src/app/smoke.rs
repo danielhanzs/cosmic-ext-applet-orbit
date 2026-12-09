@@ -164,6 +164,9 @@ fn every_page_is_drawn() {
     let mut app = app();
     made_up(&mut app);
     app.prefs.custom.push(crate::config::Custom { id: 7, name: "Deploy".into(), command: "true".into(), confirm: true, ..Default::default() });
+    // Three workspaces, the second in use and floating; the window hint on.
+    app.spaces = (1..=3).map(|n| workspaces::Space { id: n, name: n.to_string(), tiling: n != 2, active: n == 2 }).collect();
+    app.windowing = desktop::Windowing { new_tiled: true, hint: true, hint_size: 2, gap: 4, ..Default::default() };
     let pages = [
         Page::Wifi,
         Page::Bluetooth,
@@ -178,6 +181,7 @@ fn every_page_is_drawn() {
         Page::Network,
         Page::Displays,
         Page::Drives,
+        Page::Tiling,
         Page::Confirm(7),
         Page::Password,
     ];

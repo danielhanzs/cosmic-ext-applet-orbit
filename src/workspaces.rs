@@ -80,11 +80,23 @@ pub struct WindowThumb {
     pub rgba: Vec<u8>,
 }
 
+/// A workspace on this panel's output, and whether it tiles its windows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Space {
+    /// The compositor's for it, to switch it by.
+    pub id: u32,
+    pub name: String,
+    pub tiling: bool,
+    pub active: bool,
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     Ready(calloop::channel::Sender<Command>),
     /// Whether the active workspace tiles its windows.
     Tiling(bool),
+    /// The workspaces on this output, in their order.
+    Spaces(Vec<Space>),
     /// The keyboard layout in use, by its place in the list.
     Layout(usize),
     /// Current list of open windows.
@@ -96,6 +108,11 @@ pub enum Event {
 #[derive(Clone, Debug)]
 pub enum Command {
     Tiling(bool),
+    /// Tiling on or off for one workspace, by its id.
+    SpaceTiling(u32, bool),
+    /// The workspaces with no window yet, the new one among them, tiling
+    /// or floating: what COSMIC's tiling applet does with new workspaces.
+    EmptyTiling(bool),
     /// Switch to the layout at this place in the list.
     Layout(u32),
     /// Focus/activate a window by id.
@@ -180,6 +197,7 @@ struct State {
     output: Option<WlOutput>,
     tx: mpsc::Sender<Event>,
     last: Option<bool>,
+    last_spaces: Vec<Space>,
     last_windows: Vec<OpenWindow>,
 }
 
@@ -205,13 +223,35 @@ impl State {
         })
     }
 
+    /// The workspaces of this output's groups.
+    fn here(&self) -> impl Iterator<Item = &Workspace> {
+        self.workspace_state
+            .workspace_groups()
+            .filter(|group| self.output.as_ref().is_none_or(|o| group.outputs.contains(o)))
+            .flat_map(|group| group.workspaces.iter())
+            .filter_map(|handle| self.workspace_state.workspace_info(handle))
+    }
+
     fn report(&mut self) {
-        let tiling = self.active().and_then(|w| w.tiling).map(|t| {
-            matches!(t, WEnum::Value(TilingState::TilingEnabled))
-        });
+        let tiles = |w: &Workspace| w.tiling.is_some_and(|t| matches!(t, WEnum::Value(TilingState::TilingEnabled)));
+        let tiling = self.active().filter(|w| w.tiling.is_some()).map(tiles);
         if let Some(tiling) = tiling.filter(|t| Some(*t) != self.last) {
             self.last = Some(tiling);
             _ = futures::executor::block_on(self.tx.send(Event::Tiling(tiling)));
+        }
+        let spaces: Vec<Space> = self
+            .here()
+            .filter(|w| w.cosmic_handle.is_some())
+            .map(|w| Space {
+                id: w.handle.id().protocol_id(),
+                name: w.name.clone(),
+                tiling: tiles(w),
+                active: w.state.contains(ext_workspace_handle_v1::State::Active),
+            })
+            .collect();
+        if spaces != self.last_spaces {
+            self.last_spaces = spaces.clone();
+            _ = futures::executor::block_on(self.tx.send(Event::Spaces(spaces)));
         }
     }
 
@@ -306,11 +346,35 @@ impl State {
         let Some(handle) = self.active().and_then(|w| w.cosmic_handle.clone()) else {
             return;
         };
-        handle.set_tiling_state(if tiling {
-            TilingState::TilingEnabled
-        } else {
-            TilingState::FloatingOnly
-        });
+        self.tile(&[handle], tiling);
+    }
+
+    fn set_space_tiling(&mut self, id: u32, tiling: bool) {
+        let handles: Vec<_> = self.here().filter(|w| w.handle.id().protocol_id() == id).filter_map(|w| w.cosmic_handle.clone()).collect();
+        self.tile(&handles, tiling);
+    }
+
+    /// Every workspace no window is on, on every output.
+    fn set_empty_tiling(&mut self, tiling: bool) {
+        let used: Vec<_> = self.toplevel_info_state.toplevels().flat_map(|t| t.workspace.iter().cloned()).collect();
+        let handles: Vec<_> = self
+            .workspace_state
+            .workspace_groups()
+            .flat_map(|group| group.workspaces.iter())
+            .filter(|handle| !used.contains(handle))
+            .filter_map(|handle| self.workspace_state.workspace_info(handle))
+            .filter_map(|w| w.cosmic_handle.clone())
+            .collect();
+        self.tile(&handles, tiling);
+    }
+
+    fn tile(&self, handles: &[cctk::cosmic_protocols::workspace::v2::client::zcosmic_workspace_handle_v2::ZcosmicWorkspaceHandleV2], tiling: bool) {
+        if handles.is_empty() {
+            return;
+        }
+        for handle in handles {
+            handle.set_tiling_state(if tiling { TilingState::TilingEnabled } else { TilingState::FloatingOnly });
+        }
         if let Ok(manager) = self.workspace_state.workspace_manager().get() {
             manager.commit();
         }
@@ -362,6 +426,8 @@ fn run(
         .insert_source(rx, |event, (), state| {
             match event {
                 calloop::channel::Event::Msg(Command::Tiling(tiling)) => state.set_tiling(tiling),
+                calloop::channel::Event::Msg(Command::SpaceTiling(id, tiling)) => state.set_space_tiling(id, tiling),
+                calloop::channel::Event::Msg(Command::EmptyTiling(tiling)) => state.set_empty_tiling(tiling),
                 calloop::channel::Event::Msg(Command::Layout(group)) => state.set_layout(group),
                 calloop::channel::Event::Msg(Command::ActivateWindow(id)) => state.activate_window(&id),
                 calloop::channel::Event::Msg(Command::CloseWindow(id)) => state.close_window(&id),
@@ -395,6 +461,7 @@ fn run(
         output: None,
         tx,
         last: None,
+        last_spaces: Vec::new(),
         last_windows: Vec::new(),
     };
     loop {

@@ -577,9 +577,9 @@ impl App {
         (self.prefs.animate && !self.prefs.calm).then(|| self.opened.elapsed().min(MOTION).as_secs_f32())
     }
 
-    /// The equalizer's time: unlike the rest's ambient motion it keeps
-    /// going while the music does (slower frames after MOTION), so it
-    /// never stops mid-beat.
+    /// The equalizer's and the weather's time: unlike the rest's ambient
+    /// motion it keeps going past MOTION (the music while it plays, the
+    /// weather while the popup's open), so neither stops mid-move.
     pub(super) fn beat(&self) -> Option<f32> {
         (self.prefs.animate && !self.prefs.calm).then(|| self.opened.elapsed().as_secs_f32())
     }
@@ -712,7 +712,7 @@ impl App {
     fn weather_icon(&self, condition: weather::Condition, day: bool, size: f32, color: Option<Color>, phase: f32) -> Element<'static, Message> {
         // A clear night's moon is drawn at tonight's phase, moving or not.
         let moonlit = !day && matches!(condition, weather::Condition::Clear | weather::Condition::PartlyCloudy);
-        match self.moving().or(moonlit.then_some(0.0)) {
+        match self.beat().or(moonlit.then_some(0.0)) {
             Some(t) => iced::widget::canvas(sky::Kept(sky::Glyph { condition, day, t: t + phase, color, moon: crate::moon::phase(self.now.timestamp()) as f32 }))
                 .width(Length::Fixed(size))
                 .height(Length::Fixed(size))
@@ -903,7 +903,7 @@ impl App {
 
     /// The weather now moving faintly behind its card, closed or open.
     fn backdrop<'a>(&self, w: &Weather, read: Option<Instant>, card: Element<'a, Message>) -> Element<'a, Message> {
-        let Some(t) = self.moving().filter(|_| self.prefs.weather_scenery != Scenery::Off) else { return card };
+        let Some(t) = self.beat().filter(|_| self.prefs.weather_scenery != Scenery::Off) else { return card };
         let at = self.place_now(w, read);
         let today = w.days.first();
         let near = |moment: Option<jiff::civil::DateTime>| moment.map_or(0.0, |m| sky::twilight(at.duration_since(m).as_secs_f32() / 60.0));

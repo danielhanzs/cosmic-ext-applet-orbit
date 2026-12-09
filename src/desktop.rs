@@ -215,6 +215,72 @@ pub fn set_autotile(on: bool) {
 }
 
 const AUTOTILE: crate::config::Flag = crate::config::Flag("com.system76.CosmicComp", "autotile");
+pub const ACTIVE_HINT: crate::config::Flag = crate::config::Flag("com.system76.CosmicComp", "active_hint");
+pub const FOCUS_FOLLOWS_CURSOR: crate::config::Flag = crate::config::Flag("com.system76.CosmicComp", "focus_follows_cursor");
+pub const CURSOR_FOLLOWS_FOCUS: crate::config::Flag = crate::config::Flag("com.system76.CosmicComp", "cursor_follows_focus");
+
+/// COSMIC's tiling and window settings, as the tiling page shows them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Windowing {
+    pub new_tiled: bool,
+    pub hint: bool,
+    pub hint_size: u32,
+    pub gap: u32,
+    pub focus_follows_cursor: bool,
+    pub cursor_follows_focus: bool,
+}
+
+impl Windowing {
+    pub fn read() -> Self {
+        let (hint_size, gap) = hint_and_gap();
+        Self {
+            new_tiled: autotile(),
+            hint: ACTIVE_HINT.get(),
+            hint_size,
+            gap,
+            focus_follows_cursor: FOCUS_FOLLOWS_CURSOR.get(),
+            cursor_follows_focus: CURSOR_FOLLOWS_FOCUS.get(),
+        }
+    }
+}
+
+/// The outline round the active window and the gap between tiled ones, in
+/// pixels: the theme's (`ThemeBuilder`), as COSMIC Settings keeps them.
+pub fn hint_and_gap() -> (u32, u32) {
+    use cosmic::{cosmic_config::CosmicConfigEntry, cosmic_theme::ThemeBuilder};
+    ThemeBuilder::dark_config()
+        .ok()
+        .map(|config| ThemeBuilder::get_entry(&config).unwrap_or_else(|(_, b)| b))
+        .map_or((0, 0), |b| (b.active_hint, b.gaps.1))
+}
+
+/// Sets them as COSMIC Settings does: in the dark and the light theme, the
+/// builder and the built one both; the gap never narrower than the outline.
+pub fn set_hint_and_gap(hint: u32, gap: u32) {
+    use cosmic::{
+        cosmic_config::CosmicConfigEntry,
+        cosmic_theme::{Theme, ThemeBuilder},
+    };
+    std::thread::spawn(move || {
+        for dark in [true, false] {
+            let result = (|| {
+                let builder_config = if dark { ThemeBuilder::dark_config()? } else { ThemeBuilder::light_config()? };
+                let theme_config = if dark { Theme::dark_config()? } else { Theme::light_config()? };
+                let mut builder = ThemeBuilder::get_entry(&builder_config).unwrap_or_else(|(_, b)| b);
+                let mut theme = Theme::get_entry(&theme_config).unwrap_or_else(|(_, t)| t);
+                let gaps = (builder.gaps.0, gap.max(hint));
+                builder.set_active_hint(&builder_config, hint)?;
+                builder.set_gaps(&builder_config, gaps)?;
+                theme.set_active_hint(&theme_config, hint)?;
+                theme.set_gaps(&theme_config, gaps)?;
+                Ok::<(), cosmic::cosmic_config::Error>(())
+            })();
+            if let Err(err) = result {
+                tracing::warn!("cannot set the window hint or gaps: {err:?}");
+            }
+        }
+    });
+}
 
 #[cfg(test)]
 mod tests {

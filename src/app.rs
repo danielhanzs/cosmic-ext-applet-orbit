@@ -120,24 +120,15 @@ const SCAN: Duration = Duration::from_secs(5);
 /// costing nothing. Drawn in software (the panel's applets can't reach the
 /// graphics card), each frame costs CPU time.
 const MOTION: Duration = Duration::from_secs(8);
-/// Active animation cadence: 60 fps on GPU (`wgpu`), ~42 fps on software
-/// (`tiny-skia`) so software redraws never queue behind input events.
-fn fast_frame() -> Duration {
-    if crate::FORCED_TINY_SKIA.load(std::sync::atomic::Ordering::Relaxed) {
-        Duration::from_millis(24)
-    } else {
-        Duration::from_millis(16)
-    }
-}
-/// Ambient drift & music equalizer cadence: ~30 fps on GPU, ~22 fps on
-/// software rendering.
-fn slow_frame() -> Duration {
-    if crate::FORCED_TINY_SKIA.load(std::sync::atomic::Ordering::Relaxed) {
-        Duration::from_millis(45)
-    } else {
-        Duration::from_millis(33)
-    }
-}
+/// What comes in or folds: faster than the screen, so each of its frames
+/// (the compositor's frame callbacks pace the drawing) has a new picture.
+/// At 16 ms a 100 to 165 Hz panel showed each for one refresh, then two,
+/// and the cards juddered in.
+const FAST: Duration = Duration::from_millis(8);
+/// What drifts, the weather and the equalizer: 60 fps, in software too. All
+/// the cards' drift costs about 300 ms of a core a second while it runs
+/// (156 at 22 fps), which `MOTION` keeps to its first seconds.
+const SLOW: Duration = Duration::from_millis(16);
 /// How long what comes in with the popup takes, with some to spare.
 const INTRO: Duration = Duration::from_millis(1100);
 /// How long a card takes to come into its place as the popup opens, seconds.
@@ -350,9 +341,28 @@ pub enum Page {
     Network,
     Displays,
     Drives,
+    /// The desktop's tiling: each workspace's, new ones', the window hint, gaps.
+    Tiling,
     /// Asking before running one of the user's tiles.
     Confirm(u32),
     Password,
+}
+
+/// A change on the tiling page.
+#[derive(Debug, Clone, Copy)]
+pub enum Windowing {
+    /// The active workspace tiling or not.
+    Current(bool),
+    /// A workspace, by its id.
+    Space(u32, bool),
+    /// New workspaces tiling (COSMIC's "autotile"), the empty ones now too.
+    New(bool),
+    /// The outline round the active window.
+    Hint(bool),
+    HintSize(u32),
+    Gap(u32),
+    FocusFollowsCursor(bool),
+    CursorFollowsFocus(bool),
 }
 
 pub struct App {
@@ -560,6 +570,10 @@ pub struct App {
     layout: usize,
     /// Whether the active workspace tiles.
     tiling: Option<bool>,
+    /// The workspaces on this output, as the tiling page lists them.
+    spaces: Vec<workspaces::Space>,
+    /// COSMIC's window settings the tiling page shows: read as it opens.
+    windowing: desktop::Windowing,
     touchpad: Option<bool>,
     /// Reads on their way, and those with news since they began.
     pending: HashSet<Source>,
@@ -806,6 +820,8 @@ pub enum Message {
     MonthWheel(iced::mouse::ScrollDelta),
     Closed(window::Id),
     Page(Page),
+    /// One of COSMIC's tiling and window settings changed on its page.
+    Windowing(Windowing),
     Screen(
         String,
         Option<(u32, u32)>,
@@ -1497,7 +1513,7 @@ impl App {
             }
             Tile::Tiling => {
                 let on = self.tiling.unwrap_or(false);
-                (named("view-grid-symbolic"), on, on_off(on), None)
+                (named("view-grid-symbolic"), on, on_off(on), Some(Page::Tiling))
             }
             Tile::Magnifier => {
                 let on = self.magnifier.unwrap_or(false);
@@ -1646,15 +1662,7 @@ impl App {
             // inhibition no one releases.
             Tile::KeepAwake if self.inhibiting => Task::none(),
             Tile::KeepAwake => self.update(Message::KeepAwake(if self.inhibit.is_some() { None } else { Some(0) })),
-            Tile::Tiling => {
-                let on = !self.tiling.unwrap_or(false);
-                match &self.workspaces {
-                    Some(tx) => _ = tx.send(workspaces::Command::Tiling(on)),
-                    None => desktop::set_autotile(on),
-                }
-                self.tiling = Some(on);
-                Task::none()
-            }
+            Tile::Tiling => self.update(Message::Windowing(Windowing::Current(!self.tiling.unwrap_or(false)))),
             Tile::Magnifier => {
                 if let (Some(tx), Some(on)) = (&self.a11y, self.magnifier) {
                     _ = tx.send(desktop::AccessibilityRequest::Magnifier(!on));
@@ -2562,6 +2570,16 @@ impl App {
         if self.prefs.spring { sky::spring(t, ENTER) } else { sky::ease(t, ENTER) }
     }
 
+    /// Room between the cards and the popup's edges: none for islands, the
+    /// padding of the one surface otherwise.
+    fn edge_room(&self) -> f32 {
+        match (self.prefs.islands, self.prefs.dense) {
+            (true, _) => 0.0,
+            (false, true) => 9.0,
+            (false, false) => 14.0,
+        }
+    }
+
     /// Cheap O(1) check of whether `self.section(section)` would produce a card,
     /// used to skip building tucked "More" sections while collapsed.
     fn section_has_content(&self, section: Section) -> bool {
@@ -2637,6 +2655,10 @@ impl App {
         let search_w = col_widths[search_col];
         let search_slots = self.prefs.column_slots(search_col) as usize;
         let mut columns: Vec<Vec<Element<'_, Message>>> = (0..fit).map(|_| Vec::new()).collect();
+        // Each column's cards with where they're drawn, whether that's past
+        // their place (a bounce) and whether they wait their turn: put in
+        // once all are known, which is last in its column.
+        let mut placed: Vec<Vec<_>> = (0..fit).map(|_| Vec::new()).collect();
         // The cards rise into place as the popup opens, one after another.
         // Disabled while searching so typing never jitters or re-runs entrance offsets.
         let searching = !self.query.is_empty();
@@ -2682,7 +2704,7 @@ impl App {
                 // A column past the screen's edge: into the last that fits.
                 let at = self.prefs.column(s).min(fit - 1);
                 let col_w = col_widths[at];
-                let column = &mut columns[at];
+                let column = &mut placed[at];
                 let part = shape(part, col_w, islands, dense);
                 // How far from its place it still is, 1 to 0, each a little after the one above
                 // (or the column before). A side panel slides in first: under it nothing of
@@ -2701,17 +2723,56 @@ impl App {
                         match self.core.applet.anchor {
                             PanelAnchor::Top => Vector::new(0.0, -away * 24.0),
                             PanelAnchor::Bottom => Vector::new(0.0, away * 24.0),
-                            PanelAnchor::Left => Vector::new(-away * 40.0, 0.0),
-                            PanelAnchor::Right => Vector::new(away * 40.0, 0.0),
+                            PanelAnchor::Left => Vector::new(-away * 24.0, 0.0),
+                            PanelAnchor::Right => Vector::new(away * 24.0, 0.0),
                         }
                     }
-                    Entrance::Side => Vector::new(away * 80.0 * side, 0.0),
-                    Entrance::Zipper => Vector::new(away * 80.0 * if column.len().is_multiple_of(2) { -1.0 } else { 1.0 }, 0.0),
-                    Entrance::Diagonal => Vector::new(away * 48.0 * side, away * 32.0),
+                    // Not far from the side: a card is as wide as its column, and
+                    // what's past the popup's edge is cut off.
+                    Entrance::Side => Vector::new(away * 24.0 * side, 0.0),
+                    Entrance::Zipper => Vector::new(away * 24.0 * if column.len().is_multiple_of(2) { -1.0 } else { 1.0 }, 0.0),
+                    Entrance::Diagonal => Vector::new(away * 24.0 * side, away * 16.0),
                     Entrance::Whole | Entrance::None => Vector::ZERO,
                 };
+                // Not drawn before its turn, its room kept: drawn from the
+                // first frame, all of them stood there before moving, the
+                // one after the other unseen. (No fading in: the renderer
+                // has no opacity for a whole card.)
+                let waiting = since.is_some_and(|t| t < start) && !matches!(self.prefs.entrance, Entrance::Whole | Entrance::None);
+                column.push((part, by, away < 0.0, waiting));
+            }
+        }
+        // A bounce (`spring`) goes past the place, away from where it came:
+        // at the popup's edge, no further than the room there, or that much
+        // of the card is cut off. Islands reach the edges, but for the
+        // scrollbar's gutter on the right; one surface has its padding.
+        let pad = self.edge_room();
+        let right = if islands { GUTTER } else { pad };
+        for (at, cards) in placed.into_iter().enumerate() {
+            let last = cards.len().saturating_sub(1);
+            for (i, (part, mut by, past, waiting)) in cards.into_iter().enumerate() {
+                if past {
+                    if i == 0 {
+                        by.y = by.y.max(-pad);
+                    }
+                    if i == last {
+                        by.y = by.y.min(pad);
+                    }
+                    if at == 0 {
+                        by.x = by.x.max(-pad);
+                    }
+                    if at == fit - 1 {
+                        by.x = by.x.min(right);
+                    }
+                }
                 // Moved where drawn only: the popup keeps its size meanwhile.
-                column.push(if by.x.abs() + by.y.abs() > 0.1 { moved(part, by).into() } else { part });
+                columns[at].push(if waiting {
+                    room(part).into()
+                } else if by.x.abs() + by.y.abs() > 0.1 {
+                    moved(part, by).into()
+                } else {
+                    part
+                });
             }
         }
         // Orbit was updated: said once, above everything.
@@ -3197,6 +3258,53 @@ impl App {
     }
 
     /// Whether the usage limits are shown: on its card or as a desktop widget.
+    /// A tiling page change, set where COSMIC keeps it and shown at once.
+    fn windowing_changed(&mut self, change: Windowing) {
+        let send = |command| self.workspaces.as_ref().map(|tx| tx.send(command).is_ok()).unwrap_or(false);
+        let w = &mut self.windowing;
+        match change {
+            Windowing::Current(on) => {
+                // No workspace protocol (another compositor): new workspaces, at least.
+                if !send(workspaces::Command::Tiling(on)) {
+                    desktop::set_autotile(on);
+                }
+                self.tiling = Some(on);
+            }
+            Windowing::Space(id, on) => {
+                send(workspaces::Command::SpaceTiling(id, on));
+                if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) {
+                    space.tiling = on;
+                }
+            }
+            Windowing::New(on) => {
+                desktop::set_autotile(on);
+                send(workspaces::Command::EmptyTiling(on));
+                w.new_tiled = on;
+            }
+            Windowing::Hint(on) => {
+                desktop::ACTIVE_HINT.set(on);
+                w.hint = on;
+            }
+            Windowing::HintSize(size) => {
+                w.hint_size = size;
+                w.gap = w.gap.max(size);
+                desktop::set_hint_and_gap(w.hint_size, w.gap);
+            }
+            Windowing::Gap(gap) => {
+                w.gap = gap.max(w.hint_size);
+                desktop::set_hint_and_gap(w.hint_size, w.gap);
+            }
+            Windowing::FocusFollowsCursor(on) => {
+                desktop::FOCUS_FOLLOWS_CURSOR.set(on);
+                w.focus_follows_cursor = on;
+            }
+            Windowing::CursorFollowsFocus(on) => {
+                desktop::CURSOR_FOLLOWS_FOCUS.set(on);
+                w.cursor_follows_focus = on;
+            }
+        }
+    }
+
     fn usage_wanted(&self) -> bool {
         let p = &self.prefs;
         // A card only on the desktop: the widgets' to read; the applet's too
@@ -3308,12 +3416,19 @@ impl App {
             && self.page == Page::Main
             && self.prefs.sections.contains(&Section::Island)
             && self.media.as_ref().is_some_and(|m| m.playing);
+        // The weather's sky and icons, as long as the popup's open: the
+        // user's choice, knowing it costs about a quarter of a core (280 ms
+        // a second against 56 standing still, software, in the panel).
+        let weather = shown
+            && animate
+            && !self.prefs.calm
+            && self.page == Page::Main
+            && self.prefs.sections.contains(&Section::Weather)
+            && self.weather.is_some();
         if fast {
-            Some(fast_frame())
-        } else if slow || music {
-            Some(slow_frame())
+            Some(FAST)
         } else {
-            None
+            (slow || music || weather).then_some(SLOW)
         }
     }
 
@@ -4107,6 +4222,8 @@ impl cosmic::Application for App {
             layouts: keyboard::layouts(),
             layout: 0,
             tiling: Some(desktop::autotile()),
+            spaces: Vec::new(),
+            windowing: desktop::Windowing::default(),
             touchpad: desktop::touchpad(),
             pending: HashSet::new(),
             dirty: HashSet::new(),
@@ -4556,6 +4673,9 @@ impl cosmic::Application for App {
                     return Task::batch([looking, self.update(Message::Page(page))]);
                 }
                 self.bt_error = None;
+                if page == Page::Tiling {
+                    self.windowing = desktop::Windowing::read();
+                }
                 self.page = page;
                 self.clear_search();
                 self.paged = Instant::now();
@@ -6574,6 +6694,8 @@ impl cosmic::Application for App {
             // The windows come after it, and are pictured as they do.
             Message::Workspaces(workspaces::Event::Ready(tx)) => self.workspaces = Some(tx),
             Message::Workspaces(workspaces::Event::Tiling(on)) => self.tiling = Some(on),
+            Message::Workspaces(workspaces::Event::Spaces(spaces)) => self.spaces = spaces,
+            Message::Windowing(change) => self.windowing_changed(change),
             Message::Workspaces(workspaces::Event::Layout(i)) => self.layout = i,
             // A preview shows none of the user's windows.
             Message::Workspaces(workspaces::Event::Windows(_) | workspaces::Event::WindowThumb(_)) if private() => {}
@@ -7328,7 +7450,8 @@ impl cosmic::Application for App {
         let content = if main {
             // All the cards rising as one; in a side panel they come in with it.
             let rise = match (self.prefs.entrance, layout.side()) {
-                (Entrance::Whole, None) if self.prefs.animate => (1.0 - self.entered(self.opened.elapsed().as_secs_f32())) * 24.0,
+                // Its bounce no higher than the room above it (see `edge_room`).
+                (Entrance::Whole, None) if self.prefs.animate => ((1.0 - self.entered(self.opened.elapsed().as_secs_f32())) * 24.0).max(-self.edge_room()),
                 _ => 0.0,
             };
             if rise.abs() > 0.1 { shift(self.main_page(), rise).into() } else { self.main_page() }
