@@ -13,7 +13,7 @@ use cosmic::{
     widget::{self, button, container, icon, text},
 };
 use jiff::{ZonedDateTime, civil};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::{
     agent,
@@ -48,6 +48,8 @@ mod cards;
 mod demo;
 mod desktop_widgets;
 mod pages;
+#[cfg(test)]
+mod smoke;
 mod search;
 
 /// Normal 2-slot column width.
@@ -656,7 +658,7 @@ pub struct App {
     /// The connection's name servers: ours, or (None) its own or unknown.
     dns: Option<sys::Dns>,
     /// The battery's charge limit, where it has one: its path, on, and where it stops.
-    charge_limit: Option<(zbus::zvariant::OwnedObjectPath, bool, u8)>,
+    charge_limit: Option<(zbus::OwnedObjectPath, bool, u8)>,
     /// Whether "charged, you can unplug" was told for this charge.
     charge_alert: sys::ChargeAlert,
     /// The keyboard's backlight: name, level, most.
@@ -1103,7 +1105,7 @@ pub enum Message {
     /// A card set to a profile.
     BtProfile(String, String),
     /// The extras read when the popup opens.
-    Extras(Option<sys::Dns>, Option<(zbus::zvariant::OwnedObjectPath, bool, u8)>, Option<(String, u32, u32)>, Option<bool>),
+    Extras(Option<sys::Dns>, Option<(zbus::OwnedObjectPath, bool, u8)>, Option<(String, u32, u32)>, Option<bool>),
     SetDns(sys::Dns),
     SetChargeLimit(bool),
     KeyboardLight(f32),
@@ -1442,7 +1444,7 @@ impl App {
                 };
                 let icon = match ap {
                     Some(ap) => wifi_icon(ap.strength),
-                    None if self.net.wifi_enabled => "network-wireless-offline-symbolic",
+                    None if self.net.wifi_enabled => "network-wireless-disconnected-symbolic",
                     None => "network-wireless-disabled-symbolic",
                 };
                 (named(icon), self.net.wifi_enabled, subtitle, Some(Page::Wifi))
@@ -1481,7 +1483,7 @@ impl App {
             Tile::Airplane => (named("airplane-mode-symbolic"), self.airplane(), on_off(self.airplane()), None),
             Tile::Mic => {
                 let muted = self.audio.mic_muted;
-                let icon = if muted { "microphone-disabled-symbolic" } else { "audio-input-microphone-symbolic" };
+                let icon = if muted { "microphone-sensitivity-muted-symbolic" } else { "audio-input-microphone-symbolic" };
                 let subtitle = if muted { T.muted } else { T.on };
                 (named(icon), muted, subtitle.into(), None)
             }
@@ -2362,22 +2364,13 @@ impl App {
             let slider = wheeled(slider.into(), level, 0.05, 0.02, Message::SetBrightness);
             column = column.push(line(brightness_icon(level), None, slider, level, None));
         }
-        let multi_monitors = self.monitors.len() > 1;
         for m in &self.monitors {
             let level = m.level as f32 / m.max as f32;
             let display = m.bus;
             let slider = widget::slider(0.0..=1.0, level, move |v| Message::MonitorLevel(display, v)).step(0.01_f32).on_release(Message::Released);
             let slider = wheeled(slider.into(), level, 0.0, 0.02, move |v| Message::MonitorLevel(display, v));
             let row = line("video-display-symbolic", None, slider, level, None);
-            if multi_monitors && !m.name.is_empty() {
-                let labeled = widget::Column::new()
-                    .spacing(2)
-                    .push(container(text::caption(m.name.clone()).wrapping(iced::widget::text::Wrapping::None)).width(Length::Fill).clip(true))
-                    .push(row);
-                column = column.push(labeled);
-            } else {
-                column = column.push(widget::tooltip(row, text::caption(m.name.clone()), widget::tooltip::Position::Top));
-            }
+            column = column.push(widget::tooltip(row, text::caption(m.name.clone()), widget::tooltip::Position::Top));
         }
         if let Some((_, level, max)) = &self.keyboard_light {
             let step = 1.0 / *max as f32;
@@ -2463,7 +2456,9 @@ impl App {
                         .on_press(Message::Page(page)),
                 );
             }
-            row.into()
+            // In the tile's middle whatever its height: a name alone is
+            // shorter than a name over its state.
+            widget::container(row).width(Length::Fill).center_y(Length::Fill).into()
         };
         // A scene's wave passing over it.
         let glow = match &self.waved {
@@ -3196,15 +3191,7 @@ impl App {
         self.usage_reading = true;
         if preview().is_some() {
             // Its screenshots go public: made-up numbers.
-            let soon = |hours| jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_hours(hours)).ok();
-            let limit = |window, percent, hours| usage::Limit { window, percent, resets: soon(hours), severe: percent >= 90.0 };
-            let claude = usage::Provider {
-                name: "Claude",
-                limits: vec![limit(usage::Window::Session, 31.0, 2), limit(usage::Window::Weekly, 70.0, 50), limit(usage::Window::Model("Opus".into()), 38.0, 50)],
-            };
-            let named = |name: &str, percent| limit(usage::Window::Named(name.into()), percent, 3);
-            let antigravity = usage::Provider { name: "Antigravity", limits: vec![named("Gemini", 82.0), named("Claude", 12.0)] };
-            return run(async { Message::Usage(vec![claude, antigravity]) });
+            return run(async { Message::Usage(usage::preview()) });
         }
         run(async { Message::Usage(usage::read().await) })
     }
@@ -3714,6 +3701,10 @@ fn meeting_details(event: &Event) -> String {
 
 /// ORBIT_PREVIEW's options, when set (cached once per process).
 fn preview() -> Option<&'static str> {
+    // A test is a preview: nothing of the user's read, shown or saved.
+    if cfg!(test) {
+        return Some("test");
+    }
     static PREVIEW: std::sync::LazyLock<Option<String>> =
         std::sync::LazyLock::new(|| std::env::var("ORBIT_PREVIEW").ok().filter(|v| !v.is_empty()));
     PREVIEW.as_deref()
@@ -7159,9 +7150,9 @@ impl cosmic::Application for App {
                 let strength = ap.map_or(0, |a| a.strength);
                 tip(icon(wifi_icon(strength), Shade::Plain), format!("{} · {strength}%", ap.map_or(p.name.as_str(), |a| a.ssid.as_str())))
             }
-            None if self.wifi_lost.is_some() => tip(icon("network-wireless-offline-symbolic", Shade::Alert), T.wifi_dropped.to_string()),
-            None if self.net.wifi_enabled => tip(icon("network-wireless-offline-symbolic", Shade::Plain), T.not_connected.to_string()),
-            None => tip(icon("network-offline-symbolic", Shade::Plain), T.not_connected.to_string()),
+            None if self.wifi_lost.is_some() => tip(icon("network-wireless-disconnected-symbolic", Shade::Alert), T.wifi_dropped.to_string()),
+            None if self.net.wifi_enabled => tip(icon("network-wireless-disconnected-symbolic", Shade::Plain), T.not_connected.to_string()),
+            None => tip(icon("network-disconnected-symbolic", Shade::Plain), T.not_connected.to_string()),
         });
         // The network's speed: each figure in a box as wide as the widest
         // it may be, so nothing beside it moves as it changes.

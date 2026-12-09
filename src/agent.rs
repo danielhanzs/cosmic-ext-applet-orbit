@@ -14,9 +14,9 @@ use std::{
 
 use cosmic::iced::{Subscription, stream};
 use futures::{SinkExt, StreamExt, channel::{mpsc, oneshot}};
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
-type Settings = HashMap<String, HashMap<String, OwnedValue>>;
+type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
 
 /// What the user typed: the password, and whether to keep it in the keyring.
 pub type Answer = Option<(String, bool)>;
@@ -134,10 +134,10 @@ impl Agent {
         }
         let secret = secret.ok_or_else(|| zbus::fdo::Error::Failed("user canceled".into()))?;
 
-        let value: OwnedValue = if setting_name == "vpn" {
-            Value::from(HashMap::from([(key.to_string(), secret)])).try_into()
+        let value: OwnedVariant = if setting_name == "vpn" {
+            Variant::from(HashMap::from([(key.to_string(), secret)])).try_into()
         } else {
-            Value::from(secret).try_into()
+            Variant::from(secret).try_into()
         }
         .map_err(|_| no())?;
         let field = if setting_name == "vpn" { "secrets" } else { key };
@@ -253,10 +253,10 @@ mod keyring {
                 "/org/freedesktop/secrets",
                 Some("org.freedesktop.Secret.Service"),
                 "OpenSession",
-                &("plain", Value::from("")),
+                &("plain", Variant::from("")),
             )
             .await?;
-        let (_, session): (OwnedValue, OwnedObjectPath) = reply.body().deserialize()?;
+        let (_, session): (OwnedVariant, OwnedObjectPath) = reply.body().deserialize()?;
         Ok(session)
     }
 
@@ -312,7 +312,7 @@ mod keyring {
                 _ => return Ok(false),
             }
         };
-        let (dismissed, _): (bool, OwnedValue) = message.body().deserialize()?;
+        let (dismissed, _): (bool, OwnedVariant) = message.body().deserialize()?;
         Ok(!dismissed)
     }
 
@@ -373,11 +373,11 @@ mod keyring {
             let props = HashMap::from([
                 (
                     "org.freedesktop.Secret.Item.Label",
-                    Value::from(format!("Network secret for {label}/{setting}/{key}")),
+                    Variant::from(format!("Network secret for {label}/{setting}/{key}")),
                 ),
                 (
                     "org.freedesktop.Secret.Item.Attributes",
-                    Value::from(attributes(uuid, setting, key)),
+                    Variant::from(attributes(uuid, setting, key)),
                 ),
             ]);
             let secret = (
@@ -431,9 +431,9 @@ mod tests {
     #[test]
     fn extracts_text_from_settings_map() {
         let mut conn = HashMap::new();
-        conn.insert("uuid".into(), OwnedValue::try_from(Value::from("abc-123")).unwrap());
-        conn.insert("id".into(), OwnedValue::try_from(Value::from("Home Wi-Fi")).unwrap());
-        conn.insert("autoconnect".into(), OwnedValue::from(true));
+        conn.insert("uuid".into(), OwnedVariant::try_from(Variant::from("abc-123")).unwrap());
+        conn.insert("id".into(), OwnedVariant::try_from(Variant::from("Home Wi-Fi")).unwrap());
+        conn.insert("autoconnect".into(), OwnedVariant::from(true));
         let settings = HashMap::from([("connection".into(), conn)]);
         assert_eq!(text(&settings, "connection", "uuid").as_deref(), Some("abc-123"));
         assert_eq!(text(&settings, "connection", "id").as_deref(), Some("Home Wi-Fi"));

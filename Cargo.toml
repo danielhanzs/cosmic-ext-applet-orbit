@@ -45,6 +45,23 @@ opt-level = 3
 panic = "abort"
 lto = "thin"
 
+# The tests draw every view in software (src/headless.rs): unoptimized, a
+# picture takes a third of a second, and there are hundreds.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.iced_tiny_skia]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.cosmic-text]
+opt-level = 3
+[profile.dev.package.swash]
+opt-level = 3
+[profile.dev.package.zeno]
+opt-level = 3
+
 # Same pins as cosmic-applets 1.12, to match the installed panel and its theme format.
 [patch."https://github.com/smithay/client-toolkit.git"]
 sctk = { package = "smithay-client-toolkit", version = "0.20.0" }

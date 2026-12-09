@@ -20,7 +20,7 @@ use std::{
 use cosmic::iced::{Subscription, stream};
 use futures::{SinkExt, StreamExt, channel::mpsc};
 use tokio::sync::OnceCell;
-use zbus::{connection::Builder, zvariant::Value};
+use zbus::{Variant, connection::Builder};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Notification {
@@ -176,7 +176,7 @@ pub fn load() -> Vec<Notification> {
 pub fn save<'a>(notifications: impl IntoIterator<Item = &'a Notification>) {
     // A preview has none of the user's: saved, its empty list would be
     // written over theirs.
-    if std::env::var_os("ORBIT_PREVIEW").is_some() {
+    if crate::config::previewing() {
         return;
     }
     let Some(file) = history_file() else {
@@ -214,7 +214,7 @@ trait NotificationsApplet {
         summary: &str,
         body: &str,
         actions: Vec<&str>,
-        hints: HashMap<&str, Value<'_>>,
+        hints: HashMap<&str, Variant<'_>>,
         expire_timeout: i32,
     ) -> zbus::Result<()>;
 
@@ -277,7 +277,7 @@ pub fn subscription() -> Subscription<Event> {
                     })
                     .collect();
                 let hint = |key: &str| match args.hints.get(key) {
-                    Some(Value::Str(value)) => Some(value.to_string()),
+                    Some(Variant::Str(value)) => Some(value.to_string()),
                     _ => None,
                 };
                 let summary = args.summary.to_owned();
@@ -305,7 +305,7 @@ pub fn subscription() -> Subscription<Event> {
                     restored: false,
                     key: 0,
                     snoozed_until: None,
-                    transient: matches!(args.hints.get("transient"), Some(Value::Bool(true))),
+                    transient: matches!(args.hints.get("transient"), Some(Variant::Bool(true))),
                     otp,
                 }))
             });

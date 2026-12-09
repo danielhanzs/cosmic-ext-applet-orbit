@@ -352,9 +352,61 @@ fn parse(data: &Value, place: &str, fahrenheit: bool) -> Option<Weather> {
     })
 }
 
+/// A week's made-up forecast from that day, with every kind of weather
+/// in it and two days by the hour: for the tests that draw it.
+#[cfg(test)]
+pub fn sample(today: civil::Date) -> Weather {
+    let codes = [0, 2, 3, 45, 61, 71, 95];
+    let day = |n: usize| today.saturating_add(jiff::Span::new().days(n as i64));
+    let days: Vec<usize> = (0..7).collect();
+    let hours: Vec<usize> = (0..48).collect();
+    let hour = |h: &usize| day(h / 24).at((h % 24) as i8, 0, 0, 0).to_string();
+    let per_day = |f: &dyn Fn(usize) -> Value| Value::Array(days.iter().map(|&n| f(n)).collect());
+    let per_hour = |f: &dyn Fn(usize) -> Value| Value::Array(hours.iter().map(|&h| f(h)).collect());
+    let data = serde_json::json!({
+        "utc_offset_seconds": 3600,
+        "current": {
+            "time": day(0).at(9, 15, 0, 0).to_string(), "temperature_2m": 21.4, "apparent_temperature": 19.8, "weather_code": 2,
+            "is_day": 1, "wind_speed_10m": 12.0, "relative_humidity_2m": 55, "uv_index": 4.2,
+        },
+        "daily": {
+            "time": per_day(&|n| day(n).to_string().into()),
+            "weather_code": per_day(&|n| codes[n].into()),
+            "temperature_2m_max": per_day(&|n| (18.0 + n as f64 * 1.5).into()),
+            "temperature_2m_min": per_day(&|n| (6.0 - n as f64).into()),
+            "precipitation_probability_max": per_day(&|n| (n * 15).into()),
+            "precipitation_sum": per_day(&|n| (n as f64 * 0.8).into()),
+            "wind_speed_10m_max": per_day(&|n| (8.0 + n as f64 * 3.0).into()),
+            "uv_index_max": per_day(&|n| (1.0 + n as f64).into()),
+            "sunrise": per_day(&|n| day(n).at(6, 20, 0, 0).to_string().into()),
+            "sunset": per_day(&|n| day(n).at(19, 40, 0, 0).to_string().into()),
+        },
+        "hourly": {
+            "time": Value::Array(hours.iter().map(|h| hour(h).into()).collect()),
+            "weather_code": per_hour(&|h| codes[h % codes.len()].into()),
+            "temperature_2m": per_hour(&|h| (12.0 + 8.0 * ((h % 24) as f64 / 24.0 * std::f64::consts::TAU).sin()).into()),
+            "precipitation_probability": per_hour(&|h| ((h * 7) % 100).into()),
+            "precipitation": per_hour(&|h| (((h * 3) % 10) as f64 * 0.3).into()),
+            "wind_speed_10m": per_hour(&|h| (5.0 + (h % 12) as f64).into()),
+            "is_day": per_hour(&|h| u64::from((7..20).contains(&(h % 24))).into()),
+            "relative_humidity_2m": per_hour(&|h| (40 + h % 50).into()),
+            "uv_index": per_hour(&|h| ((h % 24) as f64 / 4.0).into()),
+        },
+    });
+    parse(&data, "Vienna", false).expect("a forecast")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sample_is_a_week_and_two_days_of_hours() {
+        let w = sample(civil::date(2026, 12, 9));
+        assert_eq!((w.days.len(), w.hours.len()), (7, 48));
+        assert_eq!(w.days[6].condition, Condition::Storm);
+        assert_eq!(w.hours[25].at, civil::date(2026, 12, 10).at(1, 0, 0, 0));
+    }
 
     #[test]
     fn reads_a_forecast() {

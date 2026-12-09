@@ -104,7 +104,7 @@ pub const SCENE_ICONS: [&str; 8] = [
     "camera-video-symbolic",
     "weather-clear-night-symbolic",
     "weather-clear-symbolic",
-    "view-reveal-symbolic",
+    "image-red-eye-symbolic",
     "audio-headphones-symbolic",
     "applications-games-symbolic",
     "user-home-symbolic",
@@ -881,7 +881,17 @@ impl Seen {
 }
 
 fn config() -> Option<Config> {
+    // A test's settings are the defaults: the user's are neither read nor written.
+    if cfg!(test) {
+        return None;
+    }
     Config::new(crate::APP_ID, 1).ok()
+}
+
+/// A preview (`ORBIT_PREVIEW`) shows nothing of the user's and saves
+/// nothing, and so does every test.
+pub fn previewing() -> bool {
+    cfg!(test) || std::env::var_os("ORBIT_PREVIEW").is_some()
 }
 
 impl Prefs {
@@ -1373,7 +1383,7 @@ impl Prefs {
 
     pub fn save(&self) {
         // A preview's settings are for that run only.
-        if std::env::var_os("ORBIT_PREVIEW").is_some() {
+        if previewing() {
             return;
         }
         let Some(c) = config() else { return };
@@ -1389,7 +1399,7 @@ impl Prefs {
     /// Saves `Prefs` on a background thread with latest-wins ordering so card
     /// fold/open animations and UI interactions never block on disk I/O.
     pub fn save_later(&self) {
-        if std::env::var_os("ORBIT_PREVIEW").is_some() {
+        if previewing() {
             return;
         }
         use std::sync::{LazyLock, Mutex, atomic::{AtomicU64, Ordering}};
@@ -1497,6 +1507,10 @@ pub(crate) fn private(name: &str) -> Option<std::path::PathBuf> {
 }
 
 fn config_home() -> Option<std::path::PathBuf> {
+    // A test's files are in a folder of its own, never the user's.
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join(format!("orbit-test-{}", std::process::id())));
+    }
     std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join(".config")))
@@ -1590,7 +1604,7 @@ pub fn save_note(text: &str, at: std::time::Instant) {
 /// Written whole and then moved into place, readable by the user alone.
 /// Not in a preview: its changes are for that run only.
 pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    if std::env::var_os("ORBIT_PREVIEW").is_some() {
+    if previewing() {
         return Ok(());
     }
     write_atomic(path, bytes, true)
@@ -1599,7 +1613,7 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
 /// Schedules a private write on a background worker thread, preserving per-path
 /// ordering so the UI thread never blocks on disk I/O or `fsync`.
 pub(crate) fn write_private_later(path: std::path::PathBuf, bytes: Vec<u8>) {
-    if std::env::var_os("ORBIT_PREVIEW").is_some() {
+    if previewing() {
         return;
     }
     use std::{

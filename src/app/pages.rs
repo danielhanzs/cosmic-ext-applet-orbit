@@ -359,7 +359,7 @@ impl App {
                     column = column.push(
                         container(
                             button::standard(T.share_wifi)
-                                .leading_icon(icon::from_name("qr-code-symbolic"))
+                                .leading_icon(crate::icons::qr_code())
                                 .on_press_maybe(sharable.then_some(Message::ShowQr(!self.show_qr))),
                         )
                         .padding([8, INSET]),
@@ -646,7 +646,9 @@ fn item_body(icon_handle: icon::Handle, title: String, subtitle: Option<String>,
         .push(icon::icon(icon_handle).size(20))
         .push(widget::container(label).width(Length::Fill));
     if checked {
-        row = row.push(icon::from_name("object-select-symbolic").size(16));
+        // The tick in the accent, as COSMIC marks what's picked.
+        let accent = |theme: &cosmic::Theme| iced::widget::svg::Style { color: Some(theme.cosmic().accent_color().into()) };
+        row = row.push(icon::from_name("object-select-symbolic").size(16).icon().class(theme::Svg::Custom(std::rc::Rc::new(accent))));
     }
     row.into()
 }

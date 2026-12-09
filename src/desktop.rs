@@ -264,7 +264,7 @@ pub async fn remind(summary: String, body: String) {
 async fn send(summary: String, body: String, actions: Vec<(&'static str, String)>, replaces: u32) -> Option<u32> {
     let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let conn = crate::bus::session().await.ok()?;
-    let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
+    let hints: std::collections::HashMap<&str, zbus::Variant<'_>> =
         std::collections::HashMap::from([("desktop-entry", crate::APP_ID.into())]);
     let actions: Vec<String> = actions.into_iter().flat_map(|(key, label)| [key.to_string(), label]).collect();
     let reply = conn
@@ -362,7 +362,7 @@ pub async fn gamemode() -> Option<bool> {
         )
         .await
         .ok()?;
-    let value: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
+    let value: zbus::OwnedVariant = reply.body().deserialize().ok()?;
     bool::try_from(value).ok()
 }
 

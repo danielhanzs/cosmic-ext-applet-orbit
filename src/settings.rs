@@ -1239,6 +1239,7 @@ impl Settings {
                         .push(tip(
                             widget::toggler(p.hidden_in_popup(sec))
                                 .label(T.desktop_only.to_string())
+                                .spacing(8)
                                 .on_toggle(move |_| set(move |p| p.toggle_popup_also(sec))),
                             T.desktop_only_hint,
                             widget::tooltip::Position::Top,
@@ -1246,6 +1247,7 @@ impl Settings {
                         .push_maybe((p.hidden_in_popup(sec) && sec.has_panel_info()).then(|| {
                             widget::toggler(!p.hidden_on_panel(sec))
                                 .label(T.desktop_panel_info.to_string())
+                                .spacing(8)
                                 .on_toggle(move |_| set(move |p| p.toggle_desktop_panel_info(sec)))
                         }))
                         .push(tip(
@@ -3007,7 +3009,7 @@ impl Application for Settings {
             desktop_card_category: CardCategory::Everyday,
             desktop_card_filter: String::new(),
             copied: None,
-            super_key: std::env::var_os("ORBIT_PREVIEW").is_none() && crate::shortcut::super_key_enabled(),
+            super_key: !crate::config::previewing() && crate::shortcut::super_key_enabled(),
             super_key_failed: false,
             taps: flourish::Taps::default(),
             orbiting: None,
@@ -3077,7 +3079,7 @@ impl Application for Settings {
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         // A preview's screenshot is the page alone: the side may be under
         // another window, which mustn't end up in it.
-        if std::env::var_os("ORBIT_PREVIEW").is_some() {
+        if crate::config::previewing() {
             return None;
         }
         Some(&self.nav)
@@ -3737,7 +3739,7 @@ impl Application for Settings {
             Message::Frame => {}
             Message::OpenShortcuts => crate::host::spawn("cosmic-settings", &["keyboard"]),
             Message::SuperKey(on) => {
-                if std::env::var_os("ORBIT_PREVIEW").is_some() {
+                if crate::config::previewing() {
                     self.super_key = on;
                 } else {
                     let set = crate::shortcut::set_super_key(on);
@@ -3750,7 +3752,7 @@ impl Application for Settings {
                 }
             }
             // Back at this window: COSMIC's settings may have given the key to something else.
-            Message::SuperKeyRead if std::env::var_os("ORBIT_PREVIEW").is_none() => self.super_key = crate::shortcut::super_key_enabled(),
+            Message::SuperKeyRead if !crate::config::previewing() => self.super_key = crate::shortcut::super_key_enabled(),
             Message::SuperKeyRead => {}
             Message::OpenDesktopGrid => widgets::ensure_running(true),
             Message::SetPinTarget(target) => self.pin_target_output = target,
@@ -3838,7 +3840,7 @@ impl Application for Settings {
             .into();
         // ORBIT_PREVIEW: a magenta line around the page, to find the window by
         // in a screenshot of the whole screen and cut it out.
-        if std::env::var_os("ORBIT_PREVIEW").is_none() {
+        if !crate::config::previewing() {
             return page;
         }
         widget::container(page)
@@ -4063,13 +4065,13 @@ fn find(query: &str, index: &[Setting]) -> Vec<usize> {
 /// into or to open: none if cancelled. From a Flatpak it's a path of the
 /// document portal's, that one file the sandbox may read and write.
 async fn pick_file(save: bool) -> Result<Option<std::path::PathBuf>, String> {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
     let (method, title) = if save { ("SaveFile", T.export_settings) } else { ("OpenFile", T.import_settings) };
     let title = title.trim_end_matches(['…', '.']);
     let options = |token: String| {
-        let mut options = std::collections::HashMap::from([("handle_token", Value::from(token))]);
+        let mut options = std::collections::HashMap::from([("handle_token", Variant::from(token))]);
         if save {
-            options.insert("current_name", Value::from("Orbit-settings.json"));
+            options.insert("current_name", Variant::from("Orbit-settings.json"));
         }
         options
     };
@@ -5036,6 +5038,9 @@ fn search_note<'a>(status: CityStatus) -> Option<Element<'a, Message>> {
     };
     Some(widget::container(text::caption(note)).padding([6, 10]).into())
 }
+
+#[cfg(test)]
+mod smoke;
 
 #[cfg(test)]
 mod tests {

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use jiff::{ZonedDateTime, civil, tz::TimeZone};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 const SOURCES: &str = "org.gnome.evolution.dataserver.Sources5";
 const FACTORY: &str = "org.gnome.evolution.dataserver.Calendar8";
@@ -205,7 +205,7 @@ async fn open_marked(
         else {
             continue;
         };
-        let props: &HashMap<String, OwnedValue> = props;
+        let props: &HashMap<String, OwnedVariant> = props;
         let string = |key: &str| props.get(key).and_then(|v| String::try_from(v.try_clone().ok()?).ok());
         let (Some(uid), Some(data)) = (string("UID"), string("Data")) else { continue };
         if !is_shown(&data, kind) || hidden.contains(&uid) {

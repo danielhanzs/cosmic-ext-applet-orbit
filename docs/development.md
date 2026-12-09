@@ -11,6 +11,20 @@ sudo ./install.sh /usr  # or system wide
 
 Rust 1.93 or newer is needed, as libcosmic asks.
 
+Among the tests, `src/app/smoke.rs` and `src/settings/smoke.rs` build and
+draw every view with no display, in the software renderer the panel runs the
+applet with: each card (and the moves of its demo), page, layout, tile style,
+the panel's button, the desktop's stacks and their editor, every page of the
+settings window. A view that an update of libcosmic or iced breaks panics
+there. To look at what they draw, keep the pictures:
+
+```sh
+ORBIT_SHOTS=/tmp/orbit-shots cargo test smoke
+```
+
+A test is a preview (see Screenshots below): what it shows is made up, the
+settings are the defaults, and nothing of yours is read, started or saved.
+
 ## Where things are
 
 | File | What it does |
@@ -59,6 +73,7 @@ Rust 1.93 or newer is needed, as libcosmic asks.
 | `src/updates.rs` | counting updates |
 | `src/config.rs` | saved preferences, your tiles and note, COSMIC settings |
 | `src/check.rs` | `--check`: what Orbit finds on this system |
+| `src/headless.rs` | tests only: a view drawn with no display, and its picture |
 | `src/i18n.rs` | loading translations, date formats |
 | `src/icons.rs`, `src/style.rs` | drawn icons and QR codes; tile and button styles |
 | `src/swipe.rs` | lets sideways swipes reach sideways lists inside the popup |

@@ -11,10 +11,10 @@ use futures::{SinkExt, StreamExt};
 use zbus::{
     MatchRule, MessageStream,
     proxy::{CacheProperties, Defaults},
-    zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
+    ObjectPath, OwnedObjectPath, OwnedVariant, Variant,
 };
 
-type Settings = HashMap<String, HashMap<String, OwnedValue>>;
+type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
 
 /// A proxy that reads properties fresh instead of caching them.
 async fn proxy<T>(conn: &zbus::Connection, path: Option<OwnedObjectPath>) -> zbus::Result<T>
@@ -49,7 +49,7 @@ trait Nm {
     ) -> zbus::Result<OwnedObjectPath>;
     fn add_and_activate_connection(
         &self,
-        connection: HashMap<&str, HashMap<&str, Value<'_>>>,
+        connection: HashMap<&str, HashMap<&str, Variant<'_>>>,
         device: &ObjectPath<'_>,
         specific_object: &ObjectPath<'_>,
     ) -> zbus::Result<(OwnedObjectPath, OwnedObjectPath)>;
@@ -118,7 +118,7 @@ trait NmDevice {
     default_path = "/"
 )]
 trait NmWireless {
-    fn request_scan(&self, options: HashMap<&str, Value<'_>>) -> zbus::Result<()>;
+    fn request_scan(&self, options: HashMap<&str, Variant<'_>>) -> zbus::Result<()>;
     #[zbus(property)]
     fn access_points(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
     #[zbus(property)]
@@ -342,21 +342,21 @@ pub async fn start_hotspot(device: OwnedObjectPath, saved: Option<OwnedObjectPat
         (
             "connection",
             HashMap::from([
-                ("id", Value::from("Hotspot")),
-                ("type", Value::from("802-11-wireless")),
-                ("autoconnect", Value::from(false)),
+                ("id", Variant::from("Hotspot")),
+                ("type", Variant::from("802-11-wireless")),
+                ("autoconnect", Variant::from(false)),
             ]),
         ),
         (
             "802-11-wireless",
-            HashMap::from([("ssid", Value::from(ssid.into_bytes())), ("mode", Value::from("ap"))]),
+            HashMap::from([("ssid", Variant::from(ssid.into_bytes())), ("mode", Variant::from("ap"))]),
         ),
         (
             "802-11-wireless-security",
-            HashMap::from([("key-mgmt", Value::from("wpa-psk")), ("psk", Value::from(password().ok_or_else(|| zbus::Error::Failure("no random source".into()))?))]),
+            HashMap::from([("key-mgmt", Variant::from("wpa-psk")), ("psk", Variant::from(password().ok_or_else(|| zbus::Error::Failure("no random source".into()))?))]),
         ),
-        ("ipv4", HashMap::from([("method", Value::from("shared"))])),
-        ("ipv6", HashMap::from([("method", Value::from("ignore"))])),
+        ("ipv4", HashMap::from([("method", Variant::from("shared"))])),
+        ("ipv6", HashMap::from([("method", Variant::from("ignore"))])),
     ]);
     nm.add_and_activate_connection(settings, &device, &root()).await.map(drop)
 }
@@ -406,7 +406,7 @@ pub struct BtDevice {
     pub headphones: bool,
 }
 
-type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedValue>>>;
+type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>>;
 
 pub async fn bluetooth() -> zbus::Result<Bluetooth> {
     let conn = crate::bus::system().await?;
@@ -420,10 +420,10 @@ pub async fn bluetooth() -> zbus::Result<Bluetooth> {
         .into_iter()
         .map(|(path, ifaces)| (path, ifaces.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
         .collect();
-    let flag = |props: &HashMap<String, OwnedValue>, key: &str| {
+    let flag = |props: &HashMap<String, OwnedVariant>, key: &str| {
         props.get(key).and_then(|v| bool::try_from(v).ok()).unwrap_or(false)
     };
-    let string = |props: &HashMap<String, OwnedValue>, key: &str| {
+    let string = |props: &HashMap<String, OwnedVariant>, key: &str| {
         props.get(key).and_then(|v| String::try_from(v.try_clone().ok()?).ok())
     };
     let mut bt = Bluetooth::default();
@@ -471,7 +471,7 @@ async fn set_property(
     path: &ObjectPath<'_>,
     iface: &str,
     name: &str,
-    value: Value<'_>,
+    value: Variant<'_>,
 ) -> zbus::Result<()> {
     zbus::fdo::PropertiesProxy::builder(conn)
         .destination(service)
@@ -751,7 +751,7 @@ trait PowerProfiles {
     #[zbus(property)]
     fn set_active_profile(&self, profile: &str) -> zbus::Result<()>;
     #[zbus(property)]
-    fn profiles(&self) -> zbus::Result<Vec<HashMap<String, OwnedValue>>>;
+    fn profiles(&self) -> zbus::Result<Vec<HashMap<String, OwnedVariant>>>;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1004,20 +1004,20 @@ pub async fn set_dns(choice: Dns) -> zbus::Result<()> {
     let ipv6 = uses_ipv6(&settings);
     // Ours instead of the network's, not added to them; over IPv6 too, or
     // lookups would still go to the network's servers that way.
-    let mut put = |family: &str, servers: Value<'static>| -> zbus::Result<()> {
+    let mut put = |family: &str, servers: Variant<'static>| -> zbus::Result<()> {
         let section = settings.entry(family.into()).or_default();
         // Read back, NetworkManager refuses these; it keeps them its side.
         section.remove("addresses");
         section.remove("routes");
-        section.insert("dns".into(), OwnedValue::try_from(servers).map_err(|e| zbus::Error::Failure(e.to_string()))?);
-        section.insert("ignore-auto-dns".into(), OwnedValue::from(choice != Dns::Automatic));
+        section.insert("dns".into(), OwnedVariant::try_from(servers).map_err(|e| zbus::Error::Failure(e.to_string()))?);
+        section.insert("ignore-auto-dns".into(), OwnedVariant::from(choice != Dns::Automatic));
         Ok(())
     };
-    put("ipv4", Value::from(choice.servers().iter().map(|s| u32::from_ne_bytes(*s)).collect::<Vec<u32>>()))?;
+    put("ipv4", Variant::from(choice.servers().iter().map(|s| u32::from_ne_bytes(*s)).collect::<Vec<u32>>()))?;
     if ipv6 {
         let servers: Vec<Vec<u8>> =
             choice.servers6().iter().map(|groups| groups.iter().flat_map(|g| g.to_be_bytes()).collect()).collect();
-        put("ipv6", Value::from(servers))?;
+        put("ipv6", Variant::from(servers))?;
     }
     connection.update(settings).await?;
     // Saved; the running connection takes it in place, without dropping.
@@ -1029,7 +1029,7 @@ pub async fn set_dns(choice: Dns) -> zbus::Result<()> {
             &device,
             Some("org.freedesktop.NetworkManager.Device"),
             "Reapply",
-            &(HashMap::<&str, HashMap<&str, Value<'_>>>::new(), 0u64, 0u32),
+            &(HashMap::<&str, HashMap<&str, Variant<'_>>>::new(), 0u64, 0u32),
         )
         .await;
     if reapplied.is_err() {
@@ -1111,7 +1111,7 @@ pub async fn user() -> Option<User> {
                 .call_method(Some(accounts), path, Some("org.freedesktop.DBus.Properties"), "Get", &("org.freedesktop.Accounts.User", name))
                 .await
                 .ok()?;
-            String::try_from(reply.body().deserialize::<OwnedValue>().ok()?).ok().filter(|s| !s.is_empty())
+            String::try_from(reply.body().deserialize::<OwnedVariant>().ok()?).ok().filter(|s| !s.is_empty())
         }
     };
     let name = get("RealName").await.unwrap_or(login);
@@ -1232,7 +1232,7 @@ fn size(bytes: u64) -> String {
 /// powered off (or ejected) so it can be pulled out.
 pub async fn eject(drive: Drive) -> zbus::Result<()> {
     let conn = crate::bus::system().await?;
-    let none: HashMap<&str, Value<'_>> = HashMap::new();
+    let none: HashMap<&str, Variant<'_>> = HashMap::new();
     for fs in &drive.mounted {
         done(conn.call_method(Some(UDISKS), fs, Some("org.freedesktop.UDisks2.Filesystem"), "Unmount", &(&none,)).await)?;
     }
@@ -1280,13 +1280,13 @@ pub async fn details() -> Option<Details> {
                 )
                 .await
                 .ok()?;
-            reply.body().deserialize::<OwnedValue>().ok()
+            reply.body().deserialize::<OwnedVariant>().ok()
         }
     };
     // Lists of {address, prefix} dictionaries.
-    let addresses = |value: Option<OwnedValue>| -> Vec<(String, Option<u32>)> {
+    let addresses = |value: Option<OwnedVariant>| -> Vec<(String, Option<u32>)> {
         value
-            .and_then(|v| Vec::<HashMap<String, OwnedValue>>::try_from(v).ok())
+            .and_then(|v| Vec::<HashMap<String, OwnedVariant>>::try_from(v).ok())
             .unwrap_or_default()
             .into_iter()
             .filter_map(|entry| {

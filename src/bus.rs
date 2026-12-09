@@ -8,7 +8,7 @@ use std::{collections::HashMap, time::Duration};
 
 use futures::StreamExt;
 use tokio::sync::OnceCell;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 pub async fn system() -> zbus::Result<zbus::Connection> {
     static BUS: OnceCell<zbus::Connection> = OnceCell::const_new();
@@ -37,7 +37,7 @@ pub async fn name_owner(conn: &zbus::Connection, name: &'static str) -> zbus::Re
 /// Asks the desktop portal and waits for the answer: its results, None if
 /// the user cancelled. `body` makes the call's arguments from the request's
 /// handle_token, which goes in its options.
-pub async fn portal<B>(interface: &str, method: &str, body: impl FnOnce(String) -> B) -> Result<Option<HashMap<String, OwnedValue>>, String>
+pub async fn portal<B>(interface: &str, method: &str, body: impl FnOnce(String) -> B) -> Result<Option<HashMap<String, OwnedVariant>>, String>
 where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
@@ -74,7 +74,7 @@ where
             _ => return Ok(None),
         }
     };
-    let (code, results): (u32, HashMap<String, OwnedValue>) = message.body().deserialize().map_err(fail)?;
+    let (code, results): (u32, HashMap<String, OwnedVariant>) = message.body().deserialize().map_err(fail)?;
     match code {
         0 => Ok(Some(results)),
         1 => Ok(None),

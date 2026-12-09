@@ -1365,7 +1365,7 @@ impl App {
             .push(level(volume_icon(self.audio.muted, self.audio.volume), Message::Mute, self.audio.volume, Message::Volume))
             .push(device(&self.audio.outputs, false));
         if !self.audio.inputs.is_empty() {
-            let mic = if self.audio.mic_muted { "microphone-disabled-symbolic" } else { "audio-input-microphone-symbolic" };
+            let mic = if self.audio.mic_muted { "microphone-sensitivity-muted-symbolic" } else { "audio-input-microphone-symbolic" };
             column = column
                 .push(level(mic, Message::TileClick(Tile::Mic), self.audio.mic_volume, Message::MicVolume))
                 .push(device(&self.audio.inputs, true));

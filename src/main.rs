@@ -25,6 +25,8 @@ mod docker;
 mod frost;
 mod git;
 mod habits;
+#[cfg(test)]
+mod headless;
 mod homeassistant;
 mod host;
 mod i18n;

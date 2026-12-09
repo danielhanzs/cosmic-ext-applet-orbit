@@ -124,6 +124,14 @@ pub fn orbit_settings() -> icon::Handle {
     HANDLE.clone()
 }
 
+/// A QR code's corners and a few dots: no icon theme COSMIC reaches has one.
+pub fn qr_code() -> icon::Handle {
+    static HANDLE: LazyLock<icon::Handle> = LazyLock::new(|| {
+        svg(r#"<path fill-rule="evenodd" d="M1 1h6v6H1zm2 2v2h2V3zM9 1h6v6H9zm2 2v2h2V3zM1 9h6v6H1zm2 2v2h2v-2z"/><path d="M9 9h2v2H9zm4 0h2v2h-2zm-2 2h2v2h-2zm-2 2h2v2H9zm4 0h2v2h-2z"/>"#)
+    });
+    HANDLE.clone()
+}
+
 pub fn dark_style() -> icon::Handle {
     static HANDLE: LazyLock<icon::Handle> = LazyLock::new(|| svg(r#"<path d="M6.2 1.3a6.8 6.8 0 1 0 8.5 8.5A5.6 5.6 0 0 1 6.2 1.3z"/>"#));
     HANDLE.clone()
@@ -211,6 +219,52 @@ pub fn memory() -> icon::Handle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every symbolic icon the source names is in COSMIC's own icon theme,
+    /// by that very name: one that isn't draws as nothing (libcosmic falls
+    /// back to that theme whatever the user's is, and gives an empty picture
+    /// for a name it doesn't find), or as another, full-color one. Where
+    /// the theme isn't installed there is nothing to look in.
+    #[test]
+    fn every_symbolic_icon_named_is_in_cosmics_theme() {
+        if !std::path::Path::new("/usr/share/icons/Cosmic/index.theme").exists() {
+            return;
+        }
+        // Names that are not Orbit's to draw: an example of what a script
+        // card may say, an app's icon in made-up data, a test's.
+        let others = ["drive-harddisk-symbolic", "web-browser-symbolic", "chat-symbolic", "mail-message-new-symbolic"];
+        fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).expect("the source folder").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut missing = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("a source file");
+            // Each "…-symbolic" between quotes, a whole icon name.
+            for (end, _) in text.match_indices("-symbolic\"") {
+                let Some(start) = text[..end].rfind('"') else { continue };
+                let name = &text[start + 1..end + "-symbolic".len()];
+                let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+                if !plain || others.contains(&name) {
+                    continue;
+                }
+                if icon::from_name(name).fallback(None).path().is_none() {
+                    missing.push(format!("{name} ({})", file.file_name().unwrap_or_default().to_string_lossy()));
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "not in the Cosmic icon theme: {}", missing.join(", "));
+    }
 
     #[test]
     fn qr_valid_and_too_large() {

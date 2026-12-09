@@ -6,7 +6,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use cosmic::widget::image;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -28,7 +28,7 @@ pub struct Media {
     pub position: std::time::Duration,
     pub read_at: std::time::Instant,
     /// The track's id, which seeking names.
-    track: zbus::zvariant::OwnedObjectPath,
+    track: zbus::OwnedObjectPath,
     /// Every player with something on, this one among them, by bus name.
     pub players: Vec<String>,
 }
@@ -45,7 +45,7 @@ pub fn preview(title: &str, artist: &str, playing: bool, at: u64) -> Media {
         length: Some(std::time::Duration::from_secs(214)),
         position: std::time::Duration::from_secs(at),
         read_at: std::time::Instant::now(),
-        track: zbus::zvariant::OwnedObjectPath::try_from("/").expect("a path"),
+        track: zbus::OwnedObjectPath::try_from("/").expect("a path"),
         players: Vec::new(),
     }
 }
@@ -76,7 +76,7 @@ pub async fn seek(media: Media, position: std::time::Duration) {
     }
 }
 
-async fn props(conn: &zbus::Connection, bus: &str) -> zbus::Result<HashMap<String, OwnedValue>> {
+async fn props(conn: &zbus::Connection, bus: &str) -> zbus::Result<HashMap<String, OwnedVariant>> {
     let reply = conn
         .call_method(Some(bus), PATH, Some("org.freedesktop.DBus.Properties"), "GetAll", &(PLAYER,))
         .await?;
@@ -96,7 +96,7 @@ pub async fn read(chosen: Option<String>) -> Option<Media> {
         if status == "Stopped" {
             continue;
         }
-        let meta: HashMap<String, OwnedValue> = props
+        let meta: HashMap<String, OwnedVariant> = props
             .get("Metadata")
             .and_then(|v| v.try_clone().ok()?.try_into().ok())
             .unwrap_or_default();
@@ -108,15 +108,15 @@ pub async fn read(chosen: Option<String>) -> Option<Media> {
             .and_then(|v| Vec::<String>::try_from(v.try_clone().ok()?).ok())
             .map(|a| a.join(", "))
             .unwrap_or_default();
-        let micros = |v: Option<&OwnedValue>| {
+        let micros = |v: Option<&OwnedVariant>| {
             let v = v?.try_clone().ok()?;
             i64::try_from(v.try_clone().ok()?).ok().or_else(|| u64::try_from(v).ok().map(|u| u as i64))
         };
         let can_seek = props.get("CanSeek").and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
         let track = meta
             .get("mpris:trackid")
-            .and_then(|v| zbus::zvariant::OwnedObjectPath::try_from(v.try_clone().ok()?).ok())
-            .or_else(|| zbus::zvariant::OwnedObjectPath::try_from(string("mpris:trackid")).ok());
+            .and_then(|v| zbus::OwnedObjectPath::try_from(v.try_clone().ok()?).ok())
+            .or_else(|| zbus::OwnedObjectPath::try_from(string("mpris:trackid")).ok());
         let length = micros(meta.get("mpris:length"))
             // A stream says "forever" (i64::MAX): no length then.
             .filter(|l| *l > 0 && *l < 24 * 3600 * 1_000_000 && can_seek && track.is_some())
@@ -130,7 +130,7 @@ pub async fn read(chosen: Option<String>) -> Option<Media> {
             length,
             position: std::time::Duration::from_micros(micros(props.get("Position")).unwrap_or(0).max(0) as u64),
             read_at: std::time::Instant::now(),
-            track: track.unwrap_or_else(|| zbus::zvariant::OwnedObjectPath::try_from("/").expect("a path")),
+            track: track.unwrap_or_else(|| zbus::OwnedObjectPath::try_from("/").expect("a path")),
             players: Vec::new(),
         };
         if media.title.is_empty() {

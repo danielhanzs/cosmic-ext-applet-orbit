@@ -100,7 +100,7 @@ pub fn remove_image(file: &str) {
     if !is_safe_image_name(file) {
         return;
     }
-    if std::env::var_os("ORBIT_PREVIEW").is_none()
+    if !crate::config::previewing()
         && let Some(dir) = images_dir()
     {
         let path = dir.join(file);

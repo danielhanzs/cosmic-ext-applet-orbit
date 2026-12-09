@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 const FLATPAK: &str = "com.dec05eba.gpu_screen_recorder";
 
@@ -94,7 +94,7 @@ pub async fn pick_color() -> Result<Option<String>, String> {
 
 async fn portal_color() -> Result<Option<(f64, f64, f64)>, String> {
     let results = crate::bus::portal("org.freedesktop.portal.Screenshot", "PickColor", |token| {
-        ("", HashMap::from([("handle_token", Value::from(token))]))
+        ("", HashMap::from([("handle_token", Variant::from(token))]))
     })
     .await?;
     let Some(results) = results else { return Ok(None) };
@@ -127,8 +127,8 @@ pub async fn ocr_screen() -> Result<Option<String>, String> {
         (
             "",
             HashMap::from([
-                ("handle_token", Value::from(token)),
-                ("interactive", Value::from(true)),
+                ("handle_token", Variant::from(token)),
+                ("interactive", Variant::from(true)),
             ]),
         )
     })

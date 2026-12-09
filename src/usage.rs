@@ -250,6 +250,19 @@ pub fn curve(samples: &[(i64, f32)], now: Timestamp) -> Vec<f32> {
 
 /// A made-up curve for a preview: sessions filling up and starting over,
 /// the last one at `percent` now.
+/// Made-up limits, for a preview: its screenshots go public.
+pub fn preview() -> Vec<Provider> {
+    let soon = |hours| jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_hours(hours)).ok();
+    let limit = |window, percent, hours| Limit { window, percent, resets: soon(hours), severe: percent >= 90.0 };
+    let claude = Provider {
+        name: "Claude",
+        limits: vec![limit(Window::Session, 31.0, 2), limit(Window::Weekly, 70.0, 50), limit(Window::Model("Opus".into()), 38.0, 50)],
+    };
+    let named = |name: &str, percent| limit(Window::Named(name.into()), percent, 3);
+    let antigravity = Provider { name: "Antigravity", limits: vec![named("Gemini", 82.0), named("Claude", 12.0)] };
+    vec![claude, antigravity]
+}
+
 pub fn sample_curve(percent: f32) -> Vec<f32> {
     let peaks = [0.55, 0.9, 0.35, 0.7, percent / 100.0];
     (0..POINTS as usize).map(|i| peaks[i / 8] * (i % 8 + 1) as f32 / 8.0).collect()

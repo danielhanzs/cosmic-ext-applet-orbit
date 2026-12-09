@@ -9,7 +9,7 @@ use cosmic::iced::{Subscription, stream};
 use futures::{FutureExt, SinkExt, StreamExt};
 use zbus::{
     MatchRule, MessageStream,
-    zvariant::{OwnedValue, Value},
+    OwnedVariant, Variant,
 };
 
 /// The daemon's name: older releases took the first, newer ones the second.
@@ -95,7 +95,7 @@ pub async fn send(id: String, plugin: &'static str, method: &'static str, text: 
 pub async fn send_files(id: String, title: &str) -> Result<(), String> {
     let conn = crate::bus::session().await.map_err(|e| e.to_string())?;
     let service = service(&conn).await.ok_or(crate::i18n::T.phone_not_running)?;
-    let options = |token| HashMap::from([("handle_token", Value::from(token)), ("multiple", Value::from(true))]);
+    let options = |token| HashMap::from([("handle_token", Variant::from(token)), ("multiple", Variant::from(true))]);
     let picked = crate::bus::portal("org.freedesktop.portal.FileChooser", "OpenFile", |token| ("", title, options(token))).await?;
     let uris = picked.and_then(|r| Vec::<String>::try_from(r.get("uris")?.try_clone().ok()?).ok()).unwrap_or_default();
     let path = format!("{ROOT}/devices/{id}/share");
@@ -158,7 +158,7 @@ async fn service(conn: &zbus::Connection) -> Option<&'static str> {
     None
 }
 
-type Props = HashMap<String, OwnedValue>;
+type Props = HashMap<String, OwnedVariant>;
 
 async fn call<R>(conn: &zbus::Connection, service: &str, path: &str, interface: &str, method: &str, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> zbus::Result<R>
 where

@@ -5,7 +5,7 @@
 //! ticking them off.
 
 use jiff::civil;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 #[derive(Debug, Clone)]
 pub struct Task {
