@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "cosmic-ext-applet-orbit"
-version = "2.2.7"
+version = "2.2.8"
 dependencies = [
  "cosmic-settings-a11y-manager-subscription",
  "cosmic-settings-accessibility-subscription",
