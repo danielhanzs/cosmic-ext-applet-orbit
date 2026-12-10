@@ -318,6 +318,15 @@ fn the_panel_button_is_drawn() {
                 }
             }
         }
+        // The clock in the middle, the shorter side padded.
+        app.prefs.clock_middle = true;
+        app.prefs.panel_icons = PanelIcons::None;
+        for (theme_name, theme) in themes() {
+            let name = format!("panel-{anchor:?}-middle-{theme_name}").to_lowercase();
+            let shot = shoot(&name, app.view(), size, &theme);
+            assert!(shot.colors() > 1, "the panel's button drawn ({name}): {} colors", shot.colors());
+        }
+        app.prefs.clock_middle = false;
     }
 }
 

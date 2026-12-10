@@ -7,6 +7,7 @@ mod app;
 mod apps;
 mod audio;
 mod autoscene;
+mod balance;
 mod backups;
 mod bus;
 mod calc;

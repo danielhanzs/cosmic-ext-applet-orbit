@@ -16,7 +16,7 @@ use jiff::{ZonedDateTime, civil};
 use zbus::OwnedObjectPath;
 
 use crate::{
-    agent,
+    agent, balance,
     audio::{self, Audio},
     calendar::{self, Event},
     capture,
@@ -142,6 +142,8 @@ const REREAD: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Tile {
     Wifi,
+    /// The cable's connection.
+    Wired,
     Bluetooth,
     Vpn,
     Power,
@@ -175,8 +177,9 @@ pub enum Tile {
 }
 
 impl Tile {
-    pub const ALL: [Tile; 27] = [
+    pub const ALL: [Tile; 28] = [
         Tile::Wifi,
+        Tile::Wired,
         Tile::Bluetooth,
         Tile::Vpn,
         Tile::Power,
@@ -221,6 +224,7 @@ impl Tile {
     pub(crate) fn glyph(self) -> icon::Handle {
         match self {
             Tile::Wifi => named("network-wireless-signal-excellent-symbolic"),
+            Tile::Wired => named("network-wired-symbolic"),
             Tile::Bluetooth => named("bluetooth-active-symbolic"),
             Tile::Vpn => named("network-vpn-symbolic"),
             Tile::Power => icons::power_profile("balanced"),
@@ -255,6 +259,7 @@ impl Tile {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Tile::Wifi => T.wifi,
+            Tile::Wired => T.wired,
             Tile::Bluetooth => T.bluetooth,
             Tile::Vpn => T.vpn,
             Tile::Power => T.power,
@@ -1441,7 +1446,9 @@ impl App {
     fn tile(&self, tile: Tile) -> TileView {
         let on_off = |on: bool| if on { T.on } else { T.off }.to_string();
         let (icon, on, subtitle, page) = match tile {
-            Tile::Wifi if self.net.wifi_device.is_none() => {
+            // Without Wi-Fi, its tile is the cable's.
+            Tile::Wifi if self.net.wifi_device.is_none() => return self.tile(Tile::Wired),
+            Tile::Wired => {
                 let wired = self.net.primary.as_ref().filter(|p| p.wired);
                 return TileView {
                     icon: named("network-wired-symbolic"),
@@ -1612,6 +1619,7 @@ impl App {
 
     fn click(&mut self, tile: Tile) -> app::Task<Message> {
         match tile {
+            Tile::Wired => Task::none(),
             Tile::Wifi if self.net.wifi_device.is_none() => Task::none(),
             Tile::Wifi => {
                 let on = !self.net.wifi_enabled;
@@ -7165,7 +7173,7 @@ impl cosmic::Application for App {
         Subscription::batch(subs)
     }
 
-    fn view(&self) -> Element<'_, Message> {
+    fn view<'a>(&'a self) -> Element<'a, Message> {
         if self.mode_widgets {
             return text::body("").into();
         }
@@ -7186,6 +7194,8 @@ impl cosmic::Application for App {
         let mut steady: Vec<Element<'_, Message>> = Vec::new();
         // The last of the steady ones: the meters, the weather and the clock.
         let mut readouts: Vec<Element<'_, Message>> = Vec::new();
+        // The clock, when it's to stand in the middle.
+        let mut middle: Option<Element<'_, Message>> = None;
         // Do not disturb: no bell either; they still wait in the center.
         if !self.notifications.is_empty() && !self.dnd && !self.prefs.hidden_on_panel(Section::Notifications) {
             let text = format!("{}: {}", T.notifications, self.notifications.len());
@@ -7390,6 +7400,8 @@ impl cosmic::Application for App {
                     (false, true) => i18n::clock_seconds(now.time()),
                     (false, false) => i18n::clock(now.time()),
                 };
+                // "Thu Dec 2, 14:30": the day of the week before, if set.
+                let time = if self.prefs.clock_weekday { format!("{} {time}", i18n::weekday_short(date)) } else { time };
                 // "14:30 · 08:30 EST": the second time zone's after ours (no
                 // seconds again: they're the same).
                 let time = match self.zone.as_ref().filter(|_| !self.prefs.hidden_on_panel(Section::Clocks)) {
@@ -7406,7 +7418,8 @@ impl cosmic::Application for App {
                 let hour = if i18n::twelve_hours() { "%I" } else { "%H" };
                 now.strftime(&format!("{hour}\n%M{}", if seconds { "\n%S" } else { "" })).to_string()
             };
-            readouts.push(tip(applet.text(clock).into(), i18n::long_date(date)));
+            let clock = tip(applet.text(clock).into(), i18n::long_date(date));
+            if self.prefs.clock_middle { middle = Some(clock) } else { readouts.push(clock) }
         }
         // Three groups, with a wider gap between when asked for: what's come
         // up, the system's state, and the readouts with the clock. Twice the
@@ -7420,8 +7433,14 @@ impl cosmic::Application for App {
                 widget::column::with_children(children).spacing(spacing).align_x(Alignment::Center).into()
             }
         }
-        let groups = [icons, steady, readouts].into_iter().filter(|g| !g.is_empty()).map(|g| line(g, gap, horizontal)).collect();
-        let content = line(groups, between, horizontal);
+        let group = |groups: Vec<Vec<Element<'a, Message>>>| -> Element<'a, Message> {
+            line(groups.into_iter().filter(|g| !g.is_empty()).map(|g| line(g, gap, horizontal)).collect(), between, horizontal)
+        };
+        let content = match middle {
+            // What's come up and the system's state before it, the readouts after.
+            Some(clock) => balance::balanced(group(vec![icons, steady]), clock, group(vec![readouts]), between.into(), horizontal).into(),
+            None => group(vec![icons, steady, readouts]),
+        };
         let (major, minor) = applet.suggested_padding(true);
         let button = button::custom(content)
             .padding(if horizontal { [minor, major] } else { [major, minor] })

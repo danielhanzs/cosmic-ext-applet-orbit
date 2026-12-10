@@ -166,14 +166,25 @@ pub fn speed((before, (was_down, was_up)): Traffic, (at, (down, up)): Traffic) -
     (down.saturating_sub(was_down) as f64 / secs, up.saturating_sub(was_up) as f64 / secs)
 }
 
-/// Temperatures in °C and how busy the graphics card is, where the
+/// Temperatures in °C and how busy the graphics cards are, where the
 /// machine tells.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Sensors {
     pub cpu_temp: Option<f32>,
-    pub gpu_temp: Option<f32>,
+    /// Each card with something to tell, in the order the system numbers them.
+    pub gpus: Vec<Gpu>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gpu {
+    /// Its maker: "AMD", "NVIDIA", "Intel".
+    pub name: &'static str,
+    pub temp: Option<f32>,
     /// 0..1
-    pub gpu_busy: Option<f32>,
+    pub busy: Option<f32>,
+    /// Powered down by the system (a laptop's discrete card at rest): not
+    /// read, as reading would wake it.
+    pub asleep: bool,
 }
 
 /// Where the readings are, looked for once: the hwmon numbers stay put
@@ -181,10 +192,19 @@ pub struct Sensors {
 #[derive(Default)]
 struct Places {
     cpu: Option<PathBuf>,
-    gpu_temp: Option<PathBuf>,
-    gpu_busy: Option<PathBuf>,
-    /// An NVIDIA card's power state: asked only while it's awake.
-    nvidia: Option<PathBuf>,
+    cards: Vec<Card>,
+}
+
+struct Card {
+    name: &'static str,
+    /// Its PCI address, "0000:01:00.0": what nvidia-smi names it by.
+    pci: String,
+    temp: Option<PathBuf>,
+    busy: Option<PathBuf>,
+    /// Its power state: "suspended" while asleep.
+    status: PathBuf,
+    /// NVIDIA's own driver tells sysfs nothing: asked through nvidia-smi.
+    smi: bool,
 }
 
 static PLACES: LazyLock<Places> = LazyLock::new(places);
@@ -193,29 +213,44 @@ static NO_SMI: AtomicBool = AtomicBool::new(false);
 
 fn places() -> Places {
     let mut found = Places::default();
-    let dirs = |at: &str| std::fs::read_dir(at).into_iter().flatten().flatten().map(|e| e.path());
-    for dir in dirs("/sys/class/hwmon") {
+    let dirs = |at: &Path| std::fs::read_dir(at).into_iter().flatten().flatten().map(|e| e.path());
+    for dir in dirs(Path::new("/sys/class/hwmon")) {
         match std::fs::read_to_string(dir.join("name")).unwrap_or_default().trim() {
             "coretemp" | "k10temp" | "zenpower" if found.cpu.is_none() => found.cpu = labelled(&dir, &["Package id 0", "Tdie", "Tctl"]),
-            "amdgpu" if found.gpu_temp.is_none() => found.gpu_temp = labelled(&dir, &["edge", "junction"]),
             _ => {}
         }
     }
     if found.cpu.is_none() {
-        found.cpu = dirs("/sys/class/thermal")
+        found.cpu = dirs(Path::new("/sys/class/thermal"))
             .find(|z| std::fs::read_to_string(z.join("type")).is_ok_and(|t| t.trim() == "x86_pkg_temp"))
             .map(|z| z.join("temp"));
     }
     // card0, card1: not their outputs (card1-eDP-1).
     let card = |c: &PathBuf| c.file_name().is_some_and(|n| n.to_string_lossy().starts_with("card") && !n.to_string_lossy().contains('-'));
-    for card in dirs("/sys/class/drm").filter(card) {
+    let mut cards: Vec<PathBuf> = dirs(Path::new("/sys/class/drm")).filter(card).collect();
+    cards.sort_by_key(|c| c.file_name().and_then(|n| n.to_str()?.strip_prefix("card")?.parse::<u32>().ok()));
+    for card in cards {
         let device = card.join("device");
-        if found.gpu_busy.is_none() && device.join("gpu_busy_percent").exists() {
-            found.gpu_busy = Some(device.join("gpu_busy_percent"));
+        let vendor = std::fs::read_to_string(device.join("vendor")).unwrap_or_default();
+        let temp = dirs(&device.join("hwmon")).find_map(|h| labelled(&h, &["edge", "junction"]).or_else(|| Some(h.join("temp1_input")).filter(|t| t.exists())));
+        let busy = Some(device.join("gpu_busy_percent")).filter(|b| b.exists());
+        let smi = vendor.trim() == "0x10de" && temp.is_none() && busy.is_none();
+        if temp.is_none() && busy.is_none() && !smi {
+            continue;
         }
-        if std::fs::read_to_string(device.join("vendor")).is_ok_and(|v| v.trim() == "0x10de") {
-            found.nvidia = Some(device.join("power/runtime_status"));
-        }
+        found.cards.push(Card {
+            name: match vendor.trim() {
+                "0x1002" => "AMD",
+                "0x10de" => "NVIDIA",
+                "0x8086" => "Intel",
+                _ => "GPU",
+            },
+            pci: std::fs::canonicalize(&device).ok().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned())).unwrap_or_default(),
+            temp,
+            busy,
+            status: device.join("power/runtime_status"),
+            smi,
+        });
     }
     found
 }
@@ -239,34 +274,55 @@ pub async fn sensors() -> Sensors {
     let (mut s, ask_nvidia) = tokio::task::spawn_blocking(|| {
         let p = &*PLACES;
         let read = |path: &Option<PathBuf>| path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()?.trim().parse::<f32>().ok());
-        let s = Sensors {
-            cpu_temp: read(&p.cpu).map(|t| t / 1000.0),
-            gpu_temp: read(&p.gpu_temp).map(|t| t / 1000.0),
-            gpu_busy: read(&p.gpu_busy).map(|b| b / 100.0),
-        };
-        let ask_nvidia = s.gpu_temp.is_none()
-            && !NO_SMI.load(Ordering::Relaxed)
-            && p.nvidia.as_ref().is_some_and(|status| std::fs::read_to_string(status).is_ok_and(|st| st.trim() != "suspended"));
-        (s, ask_nvidia)
+        let mut ask_nvidia = false;
+        let gpus = p
+            .cards
+            .iter()
+            .map(|c| {
+                // Asking a sleeping card would wake it, and spend the battery.
+                let asleep = std::fs::read_to_string(&c.status).is_ok_and(|st| st.trim() == "suspended");
+                ask_nvidia |= c.smi && !asleep;
+                let (temp, busy) = if asleep { (None, None) } else { (read(&c.temp).map(|t| t / 1000.0), read(&c.busy).map(|b| b / 100.0)) };
+                Gpu { name: c.name, temp, busy, asleep }
+            })
+            .collect();
+        (Sensors { cpu_temp: read(&p.cpu).map(|t| t / 1000.0), gpus }, ask_nvidia && !NO_SMI.load(Ordering::Relaxed))
     })
     .await
-    .unwrap_or((Sensors::default(), false));
-    // Asking a sleeping card would wake it, and spend the battery.
+    .unwrap_or_default();
     if ask_nvidia {
-        let args = ["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"];
-        match crate::host::output("nvidia-smi", &args, 2).await.ok().and_then(|out| nvidia(&out)) {
-            Some((temp, busy)) => (s.gpu_temp, s.gpu_busy) = (Some(temp), Some(busy)),
+        let args = ["--query-gpu=pci.bus_id,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"];
+        let read = crate::host::output("nvidia-smi", &args, 2).await.ok().map(|out| nvidia(&out)).unwrap_or_default();
+        if read.is_empty() {
             // ponytail: one failure (or timeout) stops asking until a restart.
-            None => NO_SMI.store(true, Ordering::Relaxed),
+            NO_SMI.store(true, Ordering::Relaxed);
+        }
+        for (gpu, card) in s.gpus.iter_mut().zip(&PLACES.cards).filter(|(g, c)| c.smi && !g.asleep) {
+            if let Some(&(_, temp, busy)) = read.iter().find(|(bus, ..)| same_bus(bus, &card.pci)) {
+                (gpu.temp, gpu.busy) = (Some(temp), Some(busy));
+            }
         }
     }
     s
 }
 
-/// "59, 7": °C and percent busy, of the first card.
-fn nvidia(out: &str) -> Option<(f32, f32)> {
-    let (temp, busy) = out.lines().next()?.split_once(',')?;
-    Some((temp.trim().parse().ok()?, busy.trim().parse::<f32>().ok()? / 100.0))
+/// "00000000:01:00.0, 59, 7" a line: each card's PCI address, °C and
+/// percent busy.
+fn nvidia(out: &str) -> Vec<(String, f32, f32)> {
+    out.lines()
+        .filter_map(|line| {
+            let mut parts = line.split(',').map(str::trim);
+            let (bus, temp, busy) = (parts.next()?, parts.next()?, parts.next()?);
+            Some((bus.to_string(), temp.parse().ok()?, busy.parse::<f32>().ok()? / 100.0))
+        })
+        .collect()
+}
+
+/// Whether two PCI addresses are the same card: nvidia-smi writes the
+/// domain with eight digits and in capitals, sysfs with four.
+fn same_bus(a: &str, b: &str) -> bool {
+    let split = |s: &str| s.split_once(':').and_then(|(domain, rest)| Some((u32::from_str_radix(domain, 16).ok()?, rest.to_ascii_lowercase())));
+    split(a).is_some_and(|a| split(b) == Some(a))
 }
 
 /// "66 °C", or °F where the region reads that.
@@ -377,8 +433,12 @@ mod tests {
 
     #[test]
     fn reads_sensors_and_disks() {
-        assert_eq!(nvidia("59, 7\n"), Some((59.0, 0.07)));
-        assert_eq!(nvidia("[N/A], [N/A]"), None);
+        assert_eq!(nvidia("00000000:01:00.0, 59, 7\n"), vec![("00000000:01:00.0".into(), 59.0, 0.07)]);
+        assert_eq!(nvidia("00000000:01:00.0, [N/A], [N/A]"), vec![]);
+        assert!(same_bus("00000000:01:00.0", "0000:01:00.0"));
+        assert!(same_bus("00000000:0A:00.0", "0000:0a:00.0"));
+        assert!(!same_bus("00000000:02:00.0", "0000:01:00.0"));
+        assert!(!same_bus("", ""));
         assert_eq!(degrees(20.0, true), "68 °F");
         let out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
                    /dev/nvme0n1p3 1000 600 300 67% /\n/dev/nvme0n1p3 1000 600 300 67% /\n/dev/sda1 50 10 40 20% /home\n";

@@ -543,10 +543,15 @@ pub struct Prefs {
     pub week_start: Option<u8>,
     /// Days the agenda looks ahead, today with them.
     pub agenda_days: u8,
-    /// The panel's clock: with the date, the seconds, the week of the year.
+    /// The panel's clock: with the date, the day of the week, the seconds,
+    /// the week of the year.
     pub clock_date: bool,
+    pub clock_weekday: bool,
     pub clock_seconds: bool,
     pub clock_week: bool,
+    /// The clock in the middle of the panel's button, the icons on one side
+    /// and the readouts on the other, the shorter side padded.
+    pub clock_middle: bool,
     /// On the panel: the network's speed down and up.
     pub net_panel: bool,
     /// On the panel: the time the battery has left, beside its icon.
@@ -788,8 +793,10 @@ impl Default for Prefs {
             week_start: None,
             agenda_days: 7,
             clock_date: true,
+            clock_weekday: false,
             clock_seconds: false,
             clock_week: false,
+            clock_middle: false,
             net_panel: false,
             battery_time_panel: false,
             clock_zone: None,

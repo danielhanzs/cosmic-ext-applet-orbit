@@ -1451,8 +1451,10 @@ impl Settings {
         if p.clock {
             clock = clock
                 .add(settings::item(T.clock_date, switch(p.clock_date, |p, on| p.clock_date = on)))
+                .add(settings::item(T.clock_weekday, switch(p.clock_weekday, |p, on| p.clock_weekday = on)))
                 .add(settings::item(T.clock_seconds, switch(p.clock_seconds, |p, on| p.clock_seconds = on)))
                 .add(settings::item(T.calendar_week, switch(p.clock_week, |p, on| p.clock_week = on)))
+                .add(settings::item(T.clock_middle, switch(p.clock_middle, |p, on| p.clock_middle = on)))
                 .add(if p.clocks.is_empty() {
                     settings::item::builder(T.clock_zone).description(T.clock_zone_hint).control(tip(
                         button::icon(icon::from_name("preferences-system-symbolic"))
@@ -1580,6 +1582,8 @@ impl Settings {
         // As on the panel: what comes and goes first, what's always there
         // after, the readouts and the clock last; each a group.
         let mut groups = Vec::new();
+        // The clock, when it's to stand in the middle.
+        let mut middle: Option<Element<'static, Message>> = None;
         let mut items = Vec::new();
         if p.meeting_panel && !p.hidden_on_panel(Section::Calendar) {
             items.push(with_text(named("x-office-calendar-symbolic"), format!("{} · 5 min", T.meeting_sample)));
@@ -1622,6 +1626,9 @@ impl Settings {
                 (false, true) => i18n::clock_seconds(now.time()),
                 (false, false) => i18n::clock(now.time()),
             };
+            if p.clock_weekday {
+                clock = format!("{} {clock}", i18n::weekday_short(now.date()));
+            }
             // The second time zone after it, as on the panel.
             if !p.hidden_on_panel(Section::Clocks)
                 && let Some(there) = p.clock_zone.as_ref().filter(|zone| p.clocks.contains(zone)).and_then(|zone| now.in_tz(zone).ok())
@@ -1631,7 +1638,11 @@ impl Settings {
             if p.clock_week {
                 clock = format!("{}  {clock}", i18n::week(now.date()));
             }
-            items.push(text::body(clock).into());
+            if p.clock_middle {
+                middle = Some(text::body(clock).into());
+            } else {
+                items.push(text::body(clock).into());
+            }
         }
         groups.push(items);
         let gap = p.spacing.gap(cosmic::theme::spacing().space_xs);
@@ -1639,8 +1650,17 @@ impl Settings {
         let row = |children: Vec<Element<'static, Message>>, spacing: u16| -> Element<'static, Message> {
             widget::row::with_children(children).spacing(spacing).align_y(Alignment::Center).into()
         };
-        let groups = groups.into_iter().filter(|g| !g.is_empty()).map(|g| row(g, gap)).collect();
-        let bar = widget::container(row(groups, if p.group_icons { gap + gap.max(6) } else { gap }))
+        let between = if p.group_icons { gap + gap.max(6) } else { gap };
+        let group = |groups: Vec<Vec<Element<'static, Message>>>| row(groups.into_iter().filter(|g| !g.is_empty()).map(|g| row(g, gap)).collect(), between);
+        // The clock in the middle, as on the panel: the readouts after it.
+        let content = match middle {
+            Some(clock) => {
+                let readouts = groups.pop().unwrap_or_default();
+                crate::balance::balanced(group(groups), clock, group(vec![readouts]), between.into(), true).into()
+            }
+            None => group(groups),
+        };
+        let bar = widget::container(content)
             .padding([6, 12])
             .class(cosmic::theme::Container::custom(|theme| {
                 let cosmic = theme.cosmic();
@@ -3941,6 +3961,8 @@ static INDEX: std::sync::LazyLock<Vec<Setting>> = std::sync::LazyLock::new(|| {
         (T.meeting_ahead, None, Page::Panel, None),
         (T.desktop_hide_panel_info, Some(T.desktop_hide_panel_info_hint), Page::Panel, None),
         (T.clock_date, None, Page::Panel, None),
+        (T.clock_weekday, None, Page::Panel, None),
+        (T.clock_middle, None, Page::Panel, None),
         (T.clock_seconds, None, Page::Panel, None),
         (T.clock_zone, Some(T.clock_zone_hint), Page::Panel, None),
         (T.net_panel, None, Page::Panel, None),

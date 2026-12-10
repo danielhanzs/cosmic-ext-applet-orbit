@@ -250,7 +250,9 @@ pub async fn network() -> zbus::Result<Network> {
                     vpn.active = Some((path, up));
                 }
             }
-            "802-3-ethernet" | "802-11-wireless" if net.primary.is_none() && up => {
+            // The cable before Wi-Fi when both are up: it's the one the
+            // traffic takes.
+            "802-3-ethernet" | "802-11-wireless" if up && net.primary.as_ref().is_none_or(|p| !p.wired && kind == "802-3-ethernet") => {
                 net.primary = Some(Primary {
                     name: active.id().await.unwrap_or_default(),
                     wired: kind == "802-3-ethernet",

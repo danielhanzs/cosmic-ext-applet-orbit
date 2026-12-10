@@ -1393,7 +1393,7 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fixed(32.0));
         let (used, total) = self.sample.map_or((0, 1), |s| s.memory);
-        let (s, fahrenheit) = (self.sensors, self.prefs.fahrenheit());
+        let (s, fahrenheit) = (&self.sensors, self.prefs.fahrenheit());
         // "12% · 66 °C": the load, and the heat where it's known.
         let busy = |load: f32, temp: Option<f32>| {
             let mut value = format!("{:.0}%", load * 100.0 * grow);
@@ -1416,18 +1416,22 @@ impl App {
                 widget::determinate_linear(su as f32 / st.max(1) as f32 * grow).width(Length::Fill).into(),
             ));
         }
-        if s.gpu_busy.is_some() || s.gpu_temp.is_some() {
-            let value = match s.gpu_busy {
-                Some(b) => busy(b, s.gpu_temp),
-                None => s.gpu_temp.map(|t| system::degrees(t, fahrenheit)).unwrap_or_default(),
+        // One row a card; named by its maker only when there's more than one.
+        for gpu in &s.gpus {
+            let name = if s.gpus.len() > 1 { format!("{} GPU", gpu.name) } else { "GPU".into() };
+            let value = match (gpu.asleep, gpu.busy) {
+                (true, _) => T.off.to_string(),
+                (false, Some(b)) => busy(b, gpu.temp),
+                (false, None) => gpu.temp.map(|t| system::degrees(t, fahrenheit)).unwrap_or_default(),
             };
-            if let Some(b) = s.gpu_busy {
-                column = column.push(metric(
-                    line(named("video-display-symbolic"), "GPU".into(), value),
-                    widget::determinate_linear(b * grow).width(Length::Fill).into(),
-                ));
-            } else {
-                column = column.push(line(named("video-display-symbolic"), "GPU".into(), value));
+            match gpu.busy {
+                Some(b) => {
+                    column = column.push(metric(
+                        line(named("video-display-symbolic"), name, value),
+                        widget::determinate_linear(b * grow).width(Length::Fill).into(),
+                    ));
+                }
+                None => column = column.push(line(named("video-display-symbolic"), name, value)),
             }
         }
         for d in &self.disks {
@@ -2441,11 +2445,37 @@ impl App {
         let mut column = self
             .card_head(named("preferences-system-time-symbolic"), T.section_clocks, None)
             .spacing(8);
+        let dial = |at: &jiff::ZonedDateTime| {
+            iced::widget::canvas(sky::Kept(sky::Dial { hour: at.hour() as f32, minute: at.minute() as f32, second: at.second() as f32 }))
+                .width(Length::Fixed(30.0))
+                .height(Length::Fixed(30.0))
+        };
+        // Here first: where the zone says (a preview's made up, as its
+        // weather), and today's date in full.
+        let city = |zone: &str| zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
+        let here = if super::private() {
+            "Vienna".to_string()
+        } else {
+            self.now.time_zone().iana_name().map_or_else(|| self.now.strftime("%Z").to_string(), city)
+        };
+        column = column.push(
+            widget::Row::new()
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .push(dial(&self.now))
+                .push(
+                    widget::Column::new()
+                        .push(text::body(here))
+                        .push(text::caption(i18n::long_date(self.now.date())))
+                        .width(Length::Fill),
+                )
+                .push(text::title4(i18n::clock(self.now.time()))),
+        );
         let here = self.now.offset().seconds();
         for zone in &self.prefs.clocks {
             let Some(tz) = cached_timezone(zone) else { continue };
             let there = self.now.with_time_zone(tz);
-            let city = zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
+            let city = city(zone);
             let apart = there.offset().seconds() - here;
             let mut note = match (apart / 3600, (apart % 3600).abs() / 60) {
                 (h, 0) => format!("{h:+} h"),
@@ -2458,18 +2488,12 @@ impl App {
                 widget::Row::new()
                     .spacing(8)
                     .align_y(Alignment::Center)
-                    .push(
-                        iced::widget::canvas(sky::Kept(sky::Dial { hour: there.hour() as f32, minute: there.minute() as f32, second: there.second() as f32 }))
-                            .width(Length::Fixed(30.0))
-                            .height(Length::Fixed(30.0)),
-                    )
+                    .push(dial(&there))
                     .push(widget::Column::new().push(text::body(city)).push(text::caption(note)).width(Length::Fill))
                     .push(text::title4(i18n::clock(there.time()))),
             );
         }
-        if !self.prefs.clocks.is_empty() {
-            column = column.push(widget::divider::horizontal::light());
-        }
+        column = column.push(widget::divider::horizontal::light());
         let preset_btns: Vec<Element<'_, Message>> = [5u64, 10, 15, 30]
             .into_iter()
             .map(|minutes| {
