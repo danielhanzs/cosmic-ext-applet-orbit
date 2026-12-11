@@ -1825,6 +1825,11 @@ impl App {
         if self.read_on_open.is_none_or(|at| at.elapsed() > REREAD) {
             self.read_on_open = Some(Instant::now());
             tasks.extend(self.read_shown());
+            // Waiting updates counted again: they may have been installed
+            // since (the hourly count would show them for up to an hour).
+            if self.updates > 0 {
+                tasks.push(self.update(Message::CheckUpdates));
+            }
         }
         tasks.push(cosmic::surface::surface_task(surface::action::app_popup(
             // Orbit asks for the blur itself, behind its surfaces only (see
