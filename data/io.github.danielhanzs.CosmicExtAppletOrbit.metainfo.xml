@@ -69,19 +69,19 @@
   <screenshots>
     <screenshot type="default">
       <caption>Quick tiles, sliders, the calendar and the weather with air quality, in one popup</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.8/data/screenshots/dropdown.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.9/data/screenshots/dropdown.png</image>
     </screenshot>
     <screenshot>
       <caption>Three columns: calendar, weather, clocks, tasks, a note, system and AI usage</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.8/data/screenshots/columns.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.9/data/screenshots/columns.png</image>
     </screenshot>
     <screenshot>
       <caption>As separate islands, with medium-contrast tiles, the AI usage and world clocks</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.8/data/screenshots/islands.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.9/data/screenshots/islands.png</image>
     </screenshot>
     <screenshot>
       <caption>The settings window: how the popup opens and how its cards come in</caption>
-      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.8/data/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/danielhanzs/cosmic-ext-applet-orbit/v2.2.9/data/screenshots/settings.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.danielhanzs.CosmicExtAppletOrbit.desktop</launchable>
@@ -126,6 +126,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.9" date="2026-12-11">
+      <description>
+        <p>Clear the updates badge once the updates are installed: opening the popup counts them again instead of waiting up to an hour.</p>
+      </description>
+    </release>
     <release version="2.2.8" date="2026-12-10">
       <description>
         <p>Show every graphics card in the System card, your own time and date at the top of the Clocks card, an optional day of the week and centred clock on the panel, and a Wired tile, with the cable&#x27;s icon on the panel when both cable and Wi-Fi are connected.</p>
